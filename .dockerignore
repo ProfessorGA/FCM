@@ -1,0 +1,14 @@
+.git
+.env*
+**/bin
+**/obj
+**/.local
+frontend
+docs
+database
+deployment
+.github
+**/*.log
+**/*.pem
+**/*.key
+**/*.dump*

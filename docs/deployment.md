@@ -1,0 +1,73 @@
+# Local development and manual deployment
+
+## Native development
+
+With PostgreSQL 17 running locally, create a development database, set the environment variables below, and start the API. Generate two independent random 32-byte values. In PowerShell, `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))` generates one value. Store these keys privately and reuse them between development runs.
+
+| Variable | Local value |
+| --- | --- |
+| `ASPNETCORE_ENVIRONMENT` | `Development` |
+| `ASPNETCORE_URLS` | `http://localhost:8080` |
+| `ConnectionStrings__Platform` | `Host=127.0.0.1;Port=5432;Database=fcm;Username=YOUR_USER;Password=YOUR_PASSWORD` |
+| `Database__Migrate` | `true` |
+| `Identity__DataKey` and `Social__DataKey` | Independent private Base64 keys |
+| `Identity__PublicUrl` | `http://localhost:4200` |
+| `Identity__Email__Mode` | `Pickup` |
+| `Identity__Email__PickupPath` | An absolute private path under the Git-ignored `.local` directory |
+
+```sh
+dotnet run --project backend/FriendsPlatform.Api
+npm --prefix frontend start
+```
+
+The default Angular development proxy routes API and hub traffic to port 8080. Apply database migrations separately with `dotnet run --project backend/FriendsPlatform.Api -- --migrate`.
+
+## Neon Free
+
+1. Create a Free PostgreSQL project in a region close to the Render service. Use the direct endpoint for migrations and backups.
+2. In Render, set `ConnectionStrings__Platform` to an Npgsql connection string with `SSL Mode=VerifyFull`. Copy the host, database, role and password from the Neon dashboard. Quote values when they contain connection-string delimiters. The API caps its Npgsql pool at 16 and allows it to shrink to zero.
+3. Store the connection string in the Render environment. Keep it out of Vercel, Git, and logs. Review storage, compute, and egress in the provider console before enabling traffic. [Neon plan announcement](https://neon.com/blog/neon-free-plan-1-gb-per-project)
+
+## Render Free
+
+1. Create a Blueprint from the repository's `render.yaml`. It provisions one Free Docker web service. Select your region and verify that the service plan is Free before submitting. Keep manual deployment enabled.
+2. Set `Frontend__Origins__0` to the exact Vercel origin that browsers will use. Set `Identity__PublicUrl` to the same Angular origin. Additional approved origins use the next numeric index. Configure `Ingress__TrustedProxies__0` only for a verified immediate ingress address. Origin checks, secure production cookies, and same-origin rewrites do not require trusting arbitrary forwarded headers.
+3. Keep the generated `Identity__DataKey` and `Social__DataKey` outside ephemeral storage. Back them up separately from the database. Replacing them without a managed rewrite makes encrypted data unreadable.
+4. For first admin provisioning, set `Identity__Bootstrap__AdminUsername`, `Identity__Bootstrap__AdminPassword`, `Identity__Bootstrap__SuperUsername`, `Identity__Bootstrap__SuperPassword`, and `Identity__Bootstrap__SuperTotpSecret`. Use distinct accounts and credentials. The Super Admin TOTP seed is an authenticator-compatible Base32 value containing at least 20 random bytes. Set optional suspension and session-revocation permission flags only for admins who need them. The initializer creates missing accounts. Existing accounts retain their credentials and grants. At first successful provisioning, remove bootstrap secrets from the Render environment.
+5. Deploy manually and check `/api/v1/health` and `/api/v1/health/ready`. Keep the live health check on the database-independent endpoint. The application applies its three EF migration histories at startup when `Database__Migrate=true`. Back up before upgrading. [Render Blueprint reference](https://render.com/docs/blueprint-spec)
+
+The API authenticates from hashed, database-backed opaque session tokens. Account-scoped encryption relies on the environment keys, which survive container replacement. ASP.NET Core Data Protection stores its encrypted key XML in the Social schema using the stable Social key. Opaque session authentication is independent of the ASP.NET cookie-ticket format.
+
+## Vercel Hobby
+
+1. Import the repository as a personal Hobby project with `frontend` as the root, Node.js 22.x, and the committed `vercel.json`.
+2. With the default Vercel and Render hostnames, use same-origin HTTP. Copy the two path rewrites in `deployment/vercel-rewrites.example.json` to the start of the Vercel project's `rewrites` array, before the SPA fallback, and set the actual Render hostname. Keep these deployment-specific values in your deployment configuration. They are public hostnames.
+3. If you already own a domain and have same-site frontend and API subdomains, you can set `FCM_PUBLIC_API_ORIGIN` and `FCM_PUBLIC_HUB_ORIGIN` to the deployed API origin. Set the allowed Render frontend origin to your exact Vercel custom origin. Test the callback links, session cookies, cross-origin credentials, and direct WebSocket negotiation with your browser before sharing the app.
+4. Check service-worker installation over HTTPS and verify a route refresh under both /app and /admin. Hosted WebSocket upgrade behavior through external rewrites must be verified on your project. Non-WebSocket SignalR transports can reconnect if the proxy closes a long request. [Vercel rewrites](https://vercel.com/docs/routing/rewrites) · [Vercel Hobby terms](https://vercel.com/legal/terms)
+
+## Email and Web Push
+
+For arbitrary recipient addresses, configure a verified existing domain in Resend, set `Identity__Email__Mode=Resend`, and enter the restricted sending API key and verified From address in Render. Registration and recovery require working email. Without a verified sender, leave email blocked while you configure a provider. Do not use a real email provider for local tests. [Resend pricing](https://resend.com/pricing) · [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction)
+
+For optional Web Push, generate a VAPID pair locally and enter `Push__Subject` (contact URI), `Push__PublicKey`, and `Push__PrivateKey` in Render. The browser prompts after an explicit user action. Payloads are generic. Support varies by browser and installation state. Browser or email delivery may be delayed until the API runs.
+
+## Backups, restore, and portability
+
+1. Install PostgreSQL client tools compatible with the target server and GnuPG. Create an encrypted backup location and import the intended recipient's public key. Keep its private key separately.
+2. Set `PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`, and `PGSSLMODE=verify-full`. Supply authentication using a private PostgreSQL password file or the host's secret manager.
+3. Run `bash database/backup.sh /private/backup/fcm.dump.gpg YOUR_GPG_RECIPIENT`. The script streams directly from `pg_dump` into encryption.
+4. Create a fresh empty PostgreSQL database. Point the `PG*` settings there and run `bash database/restore.sh /private/backup/fcm.dump.gpg`. Check row counts and EF migration-history tables, then verify login, old chat content, and game state in an isolated app using the same data encryption keys. Leave mail and push disabled during verification.
+5. To migrate providers, start your destination PostgreSQL, restore a verified backup, run `--migrate`, and update the API's database connection. Run the same Docker image on a host that supports TLS ingress and WebSockets. Point the static Angular build at the new API, adjust frontend origins and email callback URL, and verify before changing DNS. Pause writes during the final dump and cutover.
+
+Run `dotnet FriendsPlatform.Api.dll --maintenance` with destination environment variables in a trusted local shell or runner. It performs bounded batches and can be repeated. A scheduled job or free host can run late. The application does not send traffic solely to keep either provider awake.
+
+## Free-tier facts checked 27 November 2026
+
+| Provider | Checked allowance and implication |
+| --- | --- |
+| Vercel Hobby | Personal, noncommercial use. Plan documentation lists 100 GB Fast Data Transfer. External HTTP requests have a 120-second proxy timeout. [Plans](https://vercel.com/docs/plans) · [Limits](https://vercel.com/docs/limits) |
+| Render Free | 750 instance hours per workspace per month. Idle after 15 minutes without inbound traffic, including WebSocket messages. Cold starts can take about a minute. Local storage is ephemeral. Check bandwidth and build-minute limits in the dashboard and avoid enabling paid overages. [Free services](https://render.com/docs/free) |
+| Neon Free | The October 2026 announcement lists 1 GB storage and 100 CU-hours per project per month, ten branches, and a six-hour restore window. [Neon announcement](https://neon.com/blog/neon-free-plan-1-gb-per-project) |
+| Resend Free | 100 transactional emails per day and 3,000 per month. Live delivery depends on a verified sender domain. [Resend pricing](https://resend.com/pricing) |
+
+These are published plan limits as checked. This project has no measured hosted usage yet.

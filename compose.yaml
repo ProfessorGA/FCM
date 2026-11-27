@@ -1,0 +1,35 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: fcm
+      POSTGRES_USER: fcm
+      POSTGRES_PASSWORD: ${FCM_POSTGRES_PASSWORD:?Set FCM_POSTGRES_PASSWORD in .env}
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U fcm -d fcm]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+  api:
+    build: .
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      Database__Migrate: "true"
+      ConnectionStrings__Platform: "Host=postgres;Database=fcm;Username=fcm;Password=${FCM_POSTGRES_PASSWORD:?Set FCM_POSTGRES_PASSWORD in .env}"
+      Identity__DataKey: ${FCM_IDENTITY_DATA_KEY:?Set FCM_IDENTITY_DATA_KEY in .env}
+      Social__DataKey: ${FCM_SOCIAL_DATA_KEY:?Set FCM_SOCIAL_DATA_KEY in .env}
+      Identity__PublicUrl: http://localhost:4200
+      Identity__Email__Mode: Pickup
+      Identity__Email__PickupPath: /var/fcm/mail
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - maildrop:/var/fcm/mail
+volumes:
+  postgres-data:
+  maildrop:

@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: fcm-api
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ASPNETCORE_ENVIRONMENT
+        value: Production
+      - key: ASPNETCORE_HTTP_PORTS
+        value: "10000"
+      - key: Database__Migrate
+        value: "true"
+      - key: ConnectionStrings__Platform
+        sync: false
+      - key: Frontend__Origins__0
+        sync: false
+      - key: Identity__PublicUrl
+        sync: false
+      - key: Identity__DataKey
+        generateValue: true
+      - key: Social__DataKey
+        generateValue: true
+      - key: Identity__Email__Mode
+        value: Resend
+      - key: Identity__Email__ApiKey
+        sync: false
+      - key: Identity__Email__From
+        sync: false

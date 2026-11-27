@@ -1,0 +1,4 @@
+[
+  { "source": "/api/:path*", "destination": "https://YOUR-SERVICE.onrender.com/api/:path*" },
+  { "source": "/hubs/:path*", "destination": "https://YOUR-SERVICE.onrender.com/hubs/:path*" }
+]

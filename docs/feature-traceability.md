@@ -1,0 +1,57 @@
+# V1 feature traceability
+
+Routes below use the `/api/v1` prefix except for the SignalR hub and CLI commands. Implemented-but-unverified paths remain open.
+
+| Requirement | UI route | API or entry point | Data | Test IDs | Status |
+| --- | --- | --- | --- | --- | --- |
+| BUILD-01 | — | Git origin/main | — | GIT-01 | Release checks recorded. See current Git refs for publication state. |
+| BUILD-02 | — | /health | Provider configuration | OPS-01 | Public quotas verified. Hosted stack still requires manual setup. |
+| BUILD-03 | — | /health/ready | Five Social migrations plus Identity and Games histories | OPS-02, OPS-03 | Local migrations and encrypted restore verified. Docker build configured in CI. |
+| BUILD-04 | — | — | — | DOC-01 | This matrix and the limitations register cover the checkpoint. |
+| PUB-01 | /, /help, /privacy, /login, /register, /verify, /reset-password | /auth/* | users, credentials, identity_mail_outbox | ID-HTTP, WEB-01 | Local verification and login exercised. Live email depends on configuration. |
+| IAM-01 | /register, /verify, /app | /auth/register, /auth/verify, /auth/login | users, consent_records, email_verification_tokens | ID-HTTP, SOC-01 | Verified locally. |
+| IAM-02 | /login, /app, /demo | /auth/login, /auth/demo, /rooms | users, role_grants, sessions, game_participants | ID-HTTP, SOC-06, GAME-DB | Verified at HTTP and database boundaries. |
+| IAM-03 | /login, /forgot-password, /reset-password | /auth/login, /auth/forgot, /auth/reset | credentials, password_reset_tokens, identity_mail_outbox | ID-CRYPTO, ID-HTTP | Verified locally for cryptographic and selected HTTP cases. |
+| IAM-04 | Session menu | /auth/session, /auth/extend, /auth/logout, /sessions | sessions, security_events | ID-HTTP, WEB-01 | Revocation and duration verified locally. Extended deployment/browser matrix pending. |
+| IAM-05 | /app/devices | /devices/*, /sessions, /users/me | trusted_devices, device_transfer_requests, sessions | ID-HTTP | Trusted history transfer verified locally. |
+| IAM-06 | /admin/elevate, /super-admin, /app/profile | /admin/elevate, /super-admin/exit, /auth/mfa/* | admin_elevations, credentials, mfa_credentials, recovery_codes | ID-HTTP, ID-CRYPTO | TOTP and recovery flows verified. Passkeys pending. |
+| IAM-07 | /privacy, /app/privacy | /privacy, /auth, /super-admin/audit | consent_records, security_events, social.data_protection_keys | ID-HTTP, OPS-02 | Application encryption and durable key repository implemented. Dedicated key rotation and restore checks pending. |
+| IAM-08 | /admin/users | /admin/users/* | roles, permissions, role_grants, sessions | ID-HTTP | Approval, permission denials, timed suspension and session expiry verified. |
+| SOC-01 | /app/friends, /app/requests, /app/search, /app/blocked | /users/search, /friends/* | social.friend_requests, friendships, user_blocks, support_tickets | SOC-01 | Requests and discovery verified. Additional negative paths pending. |
+| SOC-02 | /app/chats, /app/groups | /conversations/direct, /groups/* | social.conversations, conversation_members, group_invitations | SOC-05 | Direct room, invitation, join history and removal verified. |
+| SOC-03 | /app/chats | /conversations/*, /messages/*, /hubs/realtime | social.messages, message_edits, message_reactions, conversation_members | SOC-03, SOC-04 | Message actions verified. Presence, multi-tab and full keyboard coverage pending. |
+| SOC-04 | /app/chats, /app/groups, /app/privacy | /conversations/*/retention, --maintenance | social.conversations, messages, message_edits | SOC-05, OPS-04 | History gate verified. Retention cases summarized in Verification. |
+| SOC-05 | /app/chats | /conversations/*/messages, /conversations/events | social.messages, delivery_outbox | SOC-02, SOC-03 | Concurrent duplicate-write and missed-event cursor verified locally. |
+| SOC-06 | /app/notifications, /app/activity, /app/settings views | /notifications, /activity, /preferences, /support | social.notifications, activity_events, user_preferences, support_tickets | SOC-07, WEB-01 | Preferences verified. Some list views use bounded result sets. |
+| GAME-01 | /app/games, /demo/games | /games, /rooms/* | games.game_definitions, game_snapshots | GAME-RULES, WEB-01 | All seven engines tested. Tic-Tac-Toe played in browser. |
+| GAME-02 | /app/games, /demo/games, /app/invitations | /rooms/* | games.game_rooms, game_participants, game_results, game_invitations | GAME-DB, WEB-01 | Invitations/deadlines verified in PostgreSQL. Browser multiplayer and every game UI pending. |
+| GAME-03 | /app/games/rooms, /demo/games/rooms | /rooms/{id}/moves | games.game_moves, game_snapshots, game_results | GAME-DB | Concurrent version and duplicate-move tests passed. |
+| GAME-04 | Main and Demo room views and /login | /rooms/{id}/resume-ticket, /rooms/resume | games.resume_tickets, game_participants | GAME-DB | Same-slot transfer and replay rejection verified. |
+| RT-01 | Workspace connection indicator | /hubs/realtime, /auth/session | sessions | WEB-01, LOAD-01 | Client state and backoff implemented. Full hosted state validation pending. |
+| RT-02 | Chat and game views | /conversations/events, /rooms/{id}, /hubs/realtime | social.delivery_outbox, games.game_snapshots | SOC-03, GAME-DB, LOAD-01 | Tested across a real local API restart. |
+| RT-03 | Chat and game views | /hubs/realtime, --maintenance | social.delivery_outbox, games.game_rooms | SOC-02, GAME-DB, LOAD-01 | Local restart and reconnect passed. Managed host limits unverified. |
+| PWA-01 | All Angular routes | /manifest.webmanifest, /ngsw.json | — | WEB-01, WEB-02 | Narrow desktop Chromium and keyboard smoke passed. Device install matrix pending. |
+| PWA-02 | /app/appearance | /preferences, /auth/logout | social.user_preferences | SOC-07, WEB-01, WEB-02 | Account settings and logout reset verified. |
+| PWA-03 | /app/notification-settings | /notifications/push/* | social.push_subscriptions, push_outbox, notification_preferences | WEB-02, HOST-01 | Code complete; live VAPID delivery unverified. |
+| ADM-01 | /admin | /admin/overview, /admin/users, /admin/support, /admin/health | users, sessions, social.support_tickets | ID-HTTP | Role isolation tested. Aggregate coverage is partial. |
+| ADM-02 | /super-admin/users, /super-admin/audit | /super-admin/users/{id}/investigation, /super-admin/conversations/{id}/review | social.chat_review_audit, security_events | ID-HTTP, OPS-02 | Privileged authorization tested. Live investigation monitoring pending. |
+| ADM-03 | /super-admin | /super-admin/* | role_grants, games.game_moderation_actions, social.support_tickets | ID-HTTP, GAME-DB | Admin provisioning and grants verified through HTTP. Game and support controls implemented. Group and global policy workflows remain. |
+| AN-01 | /privacy, /app/privacy | /analytics/*, /privacy, --maintenance | social.guest_sessions, guest_activity_events, activity_events, monthly_aggregates | OPS-04 | Consent and retention implemented. Location enrichment omitted pending a privacy-preserving provider. |
+| AN-02 | /admin | /admin/analytics, /admin/overview, /admin/games/overview | social.monthly_aggregates, sessions, game_results | OPS-04, LOAD-01 | Basic aggregate endpoints implemented. Delivery, latency and quota dashboards incomplete. |
+| DATA-01 | — | --migrate | Identity, Social and Games schema | OPS-02, OPS-03, GAME-DB | Migrations and encrypted backup/restore verified locally. |
+| DATA-02 | /app/privacy | /conversations/*/retention, --maintenance | social.messages, conversation_members | OPS-04 | Message-level rules implemented. Account exports, erasure and legal holds pending. |
+| API-01 | — | /api/v1/openapi/v1.json, /hubs/realtime | All modules | OPS-02, SOC-01–07, GAME-DB, ID-HTTP | OpenAPI generated successfully. Validation and pagination vary by endpoint. |
+| TEST-01 | — | Local acceptance and restore tooling | All modules | ID-HTTP, SOC-01–07, GAME-DB, OPS-03, OPS-04 | Core scenarios exercised. See Verification for exact outcomes. |
+| TEST-02 | — | Local load and browser verification | Test fixtures only | LOAD-01, WEB-01, WEB-02 | See Verification. Full device accessibility and managed hosting validation pending. |
+
+## Verification
+
+- **ID-CRYPTO, ID-HTTP** cover Argon2id, TOTP, consented signup and email verification, temporary session behavior, Demo and admin mode isolation, devices, recovery, and elevation.
+- **SOC-01–07** run `deployment/smoke-social.py` against an isolated development API and pickup mailbox. They cover friendship, concurrent retry, durable event cursor, chat actions, membership privacy, Demo denials and preferences.
+- **GAME-RULES, GAME-DB** run the tests in `backend/FriendsPlatform.Tests/Games`. Set `FCM_TEST_POSTGRES` for transaction and migration verification.
+- **WEB-01** checks the public and authenticated surfaces in real Chromium, including the small viewport, a keyboard move, theme title persistence and logout branding. **WEB-02** covers Angular tests and its production build.
+- **OPS-01** records verified official provider limits. **OPS-02** covers build, OpenAPI and migrations. **OPS-03** exercises encrypted backup, restores into a new database, compares row counts, and checks EF migration histories. **OPS-04** covers bounded retention and repeatability.
+- **LOAD-01** is a laptop loopback benchmark against disposable data. It does not estimate hosted capacity. **HOST-01** remains a manual post-deployment check.
+- **GIT-01** records pre-push secret scanning and comparison of local and remote commit hashes.
+
+See the [requirements](requirements-v1.md), [verification evidence](verification.md), and [known limitations](known-limitations.md).
