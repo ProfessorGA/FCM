@@ -1,0 +1,74 @@
+<fcm-public-header />
+<main id="main-content" class="auth-wrap wrap">
+  <div class="auth-panel">
+    <span class="brand-mark auth-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+    <h1>{{title}}</h1><p class="muted auth-description">{{description}}</p>
+    @if (isLogin && session.unauthorized()) {
+      <div class="notice" role="status">Your session ended. Sign in to continue.</div>
+    }
+    @if (unavailable) {
+      <div class="notice" role="status">The server did not respond. It may take a moment to wake up.</div>
+    }
+    @if (success()) {
+      <div class="notice positive" role="status"><lucide-icon [img]="icons.CircleCheck" [size]="19" /> {{success()}}</div>
+      <a class="button button-primary full" routerLink="/login">Continue to sign in</a>
+    } @else if ((kind === 'verify' || kind === 'reset') && !token) {
+      <div class="notice error" role="alert">Open the secure link from your email to continue.</div>
+      <a class="button full" routerLink="/login">Back to sign in</a>
+    } @else {
+      <form #form="ngForm" class="form-stack" (ngSubmit)="submit()">
+        @if (kind === 'register') {
+          <label>Full name<input name="fullName" autocomplete="name" maxlength="120" [(ngModel)]="fullName" required></label>
+        }
+        @if (kind === 'register' || isLogin) {
+          <label>Username<input name="username" autocomplete="username" pattern="[a-zA-Z][a-zA-Z0-9_.-]{2,29}" maxlength="30" [(ngModel)]="username" required spellcheck="false" autocapitalize="none"></label>
+        }
+        @if (kind === 'register' || kind === 'forgot') {
+          <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" [(ngModel)]="email" required></label>
+        }
+        @if (hasPassword) {
+          <label>Password<input name="password" type="password" [autocomplete]="isLogin ? 'current-password' : 'new-password'" [minlength]="minPasswordLength" maxlength="128" [(ngModel)]="password" required></label>
+          @if (!isLogin) { <p class="help-text">Use at least 12 characters.</p> }
+        }
+        @if (factor()) {
+          <label>Authenticator or recovery code<input name="factor" type="text" autocomplete="one-time-code" pattern="([0-9]{6}|[A-Za-z0-9_-]{43})" maxlength="43" [(ngModel)]="factorCode" required></label>
+        }
+        @if (isLogin) {
+          <label>Session duration
+            <select name="duration" [(ngModel)]="duration" required>
+              <option value="15">15 minutes</option><option value="30">30 minutes</option>
+              <option value="60">1 hour</option><option value="120">2 hours</option>
+              <option value="480">8 hours</option><option value="custom">Custom</option>
+            </select>
+          </label>
+          @if (duration === 'custom') {
+            <label>Custom minutes<input name="customMinutes" type="number" min="5" max="480" [(ngModel)]="customMinutes" required></label>
+          }
+        }
+        @if (kind === 'register') {
+          <label class="check-label"><input type="checkbox" name="consent" [(ngModel)]="consentAccepted" required><span>I acknowledge the <a routerLink="/privacy">privacy notice</a>, including server-readable chats and audited Super Admin review.</span></label>
+        }
+        @if (problem()) { <div class="notice error" role="alert">{{problem()}}</div> }
+        <button type="submit" class="button button-primary full" [disabled]="form.invalid || busy()">
+          @if (busy()) { <span class="spinner" aria-hidden="true"></span> Working… }
+          @else {
+            @switch (kind) {
+              @case ('register') { Create account }
+              @case ('verify') { Verify email }
+              @case ('forgot') { Send reset link }
+              @case ('reset') { Change password }
+              @default { Sign in }
+            }
+          }
+        </button>
+      </form>
+    }
+    @if (!success()) {
+      <div class="auth-meta">
+        @if (kind === 'login') { <a routerLink="/forgot-password">Forgot password?</a><a routerLink="/register">Create account</a> }
+        @else if (kind === 'admin') { <a routerLink="/login">User sign in</a> }
+        @else { <a routerLink="/login">Back to sign in</a> }
+      </div>
+    }
+  </div>
+</main>

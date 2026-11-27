@@ -1,0 +1,150 @@
+<header class="page-head chat-page-head">
+  <div><h1>{{groupListOnly ? 'Groups' : 'Chats'}}</h1><p>{{groupListOnly ? 'Keep the whole crew in the loop.' : 'Catch up with the people in your circle.'}}</p></div>
+  <button class="button" type="button" (click)="openCreate()" [attr.aria-expanded]="groupCreate()"><lucide-icon [img]="icons.Plus" [size]="17" /> New group</button>
+</header>
+@if (problem()) { <div class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" (click)="reload()">Refresh</button></div> }
+@if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+@if (groupCreate()) {
+  <section class="card chat-create">
+    <h2 class="section-heading">Create a group</h2>
+    <form #newGroup="ngForm" class="form-stack" (ngSubmit)="createGroup()">
+      <label>Group name<input name="title" [(ngModel)]="groupName" maxlength="80" required></label>
+      <label>Message retention<select name="retention" [(ngModel)]="groupHours">
+        <option value="">Save messages</option><option value="24">Expire after 1 day</option><option value="168">Expire after 7 days</option>
+      </select></label>
+      @if (friends().length) {
+        <fieldset><legend>Invite friends</legend>
+          @for (friend of friends(); track friend.id) {
+            <label class="check-label"><input type="checkbox" [name]="'friend-' + friend.id" [(ngModel)]="chosenFriends[friend.id]"><span>{{friend.displayName}}</span></label>
+          }
+        </fieldset>
+      }
+      <div class="row"><button class="button button-primary" type="submit" [disabled]="newGroup.invalid || !groupName.trim() || busy()">Create group</button><button class="button" type="button" (click)="groupCreate.set(false)">Cancel</button></div>
+    </form>
+  </section>
+}
+<div class="chat-layout" [class.show-conversations]="showConversations()">
+  <aside class="chat-sidebar" aria-label="Conversations">
+    <div class="chat-list-head"><h2>{{groupListOnly ? 'Your groups' : 'Conversations'}}</h2><a class="icon-button" routerLink="/app/friends" aria-label="Find a friend to message"><lucide-icon [img]="icons.Users" [size]="18" /></a></div>
+    @if (loading()) { <p class="empty" role="status"><span class="spinner" aria-hidden="true"></span> Loading…</p> }
+    @else {
+      <div class="chat-list">
+        @for (item of filtered(); track item.id) {
+          <a class="chat-list-item" [class.selected]="conversationId() === item.id" [attr.aria-current]="conversationId() === item.id ? 'page' : null" [routerLink]="['/app/chats', item.id]" (click)="showConversations.set(false)">
+            <span class="avatar" aria-hidden="true">{{item.title[0]?.toUpperCase()}}</span>
+            <div class="chat-list-copy"><strong>{{item.title}}</strong><span>{{item.lastMessage || (isGroup(item) ? 'Group conversation' : 'Direct message')}}</span></div>
+            @if (item.unreadCount) { <span class="pill" [attr.aria-label]="item.unreadCount + ' unread'">{{item.unreadCount}}</span> }
+            @else if (item.isPinned) { <lucide-icon [img]="icons.Pin" [size]="14" aria-label="Pinned" /> }
+          </a>
+        } @empty {
+          <div class="empty"><lucide-icon [img]="icons.Inbox" [size]="24" /><h3>{{groupListOnly ? 'No groups yet' : 'No chats yet'}}</h3><p>{{groupListOnly ? 'Create a group or accept an invitation.' : 'Start from your friends list.'}}</p></div>
+        }
+      </div>
+    }
+  </aside>
+  <section class="chat-thread" aria-label="Open conversation">
+    @if (current(); as item) {
+      <header class="thread-head">
+        <button type="button" class="icon-button back-to-chats" aria-label="Back to conversations" (click)="showConversations.set(true)"><lucide-icon [img]="icons.ArrowLeft" [size]="19" /></button>
+        <span class="avatar" aria-hidden="true">{{item.title[0]?.toUpperCase()}}</span>
+        <div class="grow"><h2>{{item.title}}</h2><p class="line-meta">{{item.retentionHours ? 'New messages expire after ' + item.retentionHours + ' hours' : 'Saved messages'}}</p></div>
+        <button type="button" class="icon-button" [attr.aria-label]="item.isPinned ? 'Unpin conversation' : 'Pin conversation'" [attr.aria-pressed]="item.isPinned" [disabled]="busy()" (click)="pin(item)"><lucide-icon [img]="icons.Pin" [size]="18" /></button>
+        <button type="button" class="icon-button" aria-label="Conversation settings" [attr.aria-expanded]="groupPanel()" (click)="openGroup()"><lucide-icon [img]="icons.Settings2" [size]="18" /></button>
+      </header>
+      @if (groupPanel()) {
+        <section class="thread-settings stack" aria-label="Conversation settings">
+          @if (isGroup(item)) {
+            <h3>Members</h3>
+            @for (member of members(); track member.user.id) {
+              <div class="row">
+                <span class="grow">{{member.user.displayName}} <span class="pill">{{member.role}}</span></span>
+                @if (member.user.id === session.current()?.ownerId) {
+                  @if (member.role !== 'owner') { <button class="button" type="button" [disabled]="busy()" (click)="removeMember(member)">Leave group</button> }
+                } @else if (myRole() === 'owner' || myRole() === 'admin') {
+                  <select [attr.aria-label]="'Role for ' + member.user.displayName" [value]="member.role" (change)="changeRole(member, $any($event.target).value)" [disabled]="busy()"><option value="member">Member</option><option value="moderator">Moderator</option>@if (myRole() === 'owner') { <option value="admin">Admin</option> }</select>
+                  <button class="button button-danger" type="button" [disabled]="busy()" (click)="removeMember(member)">Remove</button>
+                }
+              </div>
+            }
+            @if (['owner','admin','moderator'].includes(myRole())) {
+              <form class="row" (ngSubmit)="groupInvite()">
+                <div class="grow"><label class="sr-only" for="invite-member">Choose a friend</label><select id="invite-member" name="invite" [(ngModel)]="inviteId"><option value="">Choose a friend</option>
+                  @for (person of friends(); track person.id) { <option [value]="person.id">{{person.displayName}}</option> }
+                </select></div><button class="button" type="submit" [disabled]="busy() || !inviteId">Invite to group</button>
+              </form>
+            }
+          }
+          @if (!isGroup(item) || ['owner','admin'].includes(myRole())) {
+            <form class="form-stack" (ngSubmit)="setRetention()">
+              <label>Retention for new messages<select name="retentionHours" [(ngModel)]="retentionHours"><option value="">Save messages</option><option value="24">Expire after 1 day</option><option value="168">Expire after 7 days</option></select></label>
+              <p class="help-text">Expiration applies on the server. Recipients can keep a copy.</p>
+              <button class="button" type="submit" [disabled]="busy()">Save retention</button>
+            </form>
+          }
+        </section>
+      }
+      <form class="thread-search row" (ngSubmit)="searchMessages()"><div class="grow"><label class="sr-only" for="thread-query">Search this conversation</label><input id="thread-query" name="term" placeholder="Search this conversation" maxlength="100" [(ngModel)]="threadQuery" /></div><button class="button button-quiet" type="submit" [disabled]="busy()">Search</button>
+        @if (activeQuery) { <button class="button button-quiet" type="button" (click)="threadQuery = ''; searchMessages()">Clear</button> }
+      </form>
+      <div #messageLog class="message-log" aria-label="Messages" aria-live="polite" aria-relevant="additions text">
+        @if (pagination()) { <button type="button" class="button button-quiet more-messages" [disabled]="busy()" (click)="moreMessages()">Load older messages</button> }
+        @if (loadingThread()) { <p class="empty" role="status">Loading messages…</p> }
+        @for (message of messages(); track message.id) {
+          <article class="message-row" [class.mine]="mine(message)">
+            <div class="message-meta"><strong>{{mine(message) ? 'You' : message.senderName}}</strong> <time [attr.datetime]="message.createdAt">{{message.createdAt | date:'MMM d, h:mm a'}}</time>@if (message.editedAt) { <span>Edited</span> }</div>
+            <div class="message-bubble" [class.deleted]="message.deletedAt">
+              @if (message.deletedAt) { <p>Message deleted</p> }
+              @else if (editing()?.id === message.id) {
+                <form class="form-stack" (ngSubmit)="saveEdit()"><label>Edit message<textarea name="edit" [(ngModel)]="editText" maxlength="4000" rows="2" required></textarea></label><div class="row"><button type="submit" class="button button-primary" [disabled]="busy() || !editText.trim()">Save</button><button type="button" class="button" (click)="editing.set(null)">Cancel</button></div></form>
+              } @else {
+                @if (message.replyToId) {
+                  @if (repliedTo(message.replyToId); as parent) { <p class="reply-preview">{{parent.deletedAt ? 'Deleted message' : (parent.body || '').slice(0,100)}}</p> }
+                  @else { <p class="reply-preview">Reply to an earlier message</p> }
+                }
+                @if (isRoomLink(message.body)) { <a class="text-button" [routerLink]="message.body">Join game room</a> }
+                @else { <p class="message-text">{{message.body}}</p> }
+              }
+            </div>
+            @if (!message.deletedAt && editing()?.id !== message.id) {
+              <div class="message-actions">
+                @for (reactionItem of message.reactions; track reactionItem.emoji) {
+                  <button type="button" class="pill interactive" [class.selected]="reactionItem.mine" [attr.aria-pressed]="reactionItem.mine" [disabled]="busy()" (click)="reaction(message, reactionItem.emoji)">{{reactionItem.emoji}} {{reactionItem.count}}</button>
+                }
+                <button type="button" class="pill interactive" (click)="emojiFor.set(emojiFor() === message.id ? null : message.id)" [attr.aria-expanded]="emojiFor() === message.id">React</button>
+                <button type="button" class="pill interactive" (click)="reply.set(message)">Reply</button>
+                @if (mine(message)) { <button type="button" class="pill interactive" [attr.aria-expanded]="actionFor() === message.id" (click)="actionFor.set(actionFor() === message.id ? null : message.id)">More</button> }
+                @if (actionFor() === message.id && mine(message)) { <button type="button" class="pill interactive" (click)="edit(message)">Edit</button><button type="button" class="pill interactive button-danger" [disabled]="busy()" (click)="remove(message)">Delete</button> }
+              </div>
+              @if (emojiFor() === message.id) {
+                <div class="message-actions" aria-label="Choose reaction">@for (emoji of emojis; track emoji) { <button type="button" class="pill interactive" [attr.aria-label]="'React with ' + emoji" [disabled]="busy()" (click)="reaction(message, emoji)">{{emoji}}</button> }</div>
+              }
+            }
+            @if (mine(message) && message.isRead && !message.deletedAt) { <span class="line-meta">Read</span> }
+          </article>
+        } @empty {
+          @if (!loadingThread()) { <p class="empty">{{activeQuery ? 'No messages match this search.' : 'Send the first message.'}}</p> }
+        }
+        @if (!activeQuery) {
+          @for (message of pending(); track message.clientOperationId) {
+            <article class="message-row mine"><div class="message-bubble pending-bubble"><p class="message-text">{{message.body}}</p></div>
+              <div class="message-actions">
+                @if (message.state === 'pending') { <span class="line-meta">Sending…</span> }
+                @else { <span class="line-meta">Send failed</span><button type="button" class="pill interactive" (click)="send(message)">Retry</button><button type="button" class="pill interactive" (click)="discard(message)">Discard</button> }
+              </div>
+            </article>
+          }
+        }
+      </div>
+      <div class="composer">
+        <p class="typing-label line-meta" aria-live="polite">{{typing() ? 'Someone is typing…' : ''}}</p>
+        @if (reply(); as message) {
+          <div class="reply-composing row row-spaced"><span>Replying to {{mine(message) ? 'your message' : message.senderName}}</span><button type="button" class="icon-button" aria-label="Cancel reply" (click)="reply.set(null)"><lucide-icon [img]="icons.X" [size]="16" /></button></div>
+        }
+        <form class="row" (ngSubmit)="enqueue()"><div class="grow"><label class="sr-only" for="new-message">New message</label><textarea id="new-message" name="draft" [ngModel]="draft" (ngModelChange)="changeDraft($event)" maxlength="4000" rows="2" placeholder="Write a message…"></textarea></div><button type="submit" class="button button-primary" [disabled]="!draft.trim()"><lucide-icon [img]="icons.Send" [size]="16" /> Send</button></form>
+      </div>
+    } @else {
+      @if (conversationId()) { <button type="button" class="icon-button back-to-chats" aria-label="Back to conversations" (click)="showConversations.set(true)"><lucide-icon [img]="icons.ArrowLeft" [size]="19" /></button> }
+      <div class="empty empty-thread"><span class="feature-icon violet"><lucide-icon [img]="icons.MessageCircle" [size]="22" /></span><h2>{{loading() ? 'Loading conversations' : 'Open a conversation'}}</h2><p>{{loading() ? 'Your messages will appear here.' : 'Select a chat, or start one from Friends.'}}</p></div>
+    }
+  </section>
+</div>

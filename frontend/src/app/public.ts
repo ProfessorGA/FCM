@@ -1,0 +1,211 @@
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { ArrowUpRight, Bell, CircleCheck, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
+import { Api, errorMessage, homeFor, Session, SessionStore } from './core';
+import { Analytics } from './analytics';
+
+@Component({
+  selector: 'fcm-public-header',
+  imports: [RouterLink],
+  template: `
+    <header class="public-header wrap">
+      <a class="brand" routerLink="/" aria-label="FCM home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> FCM</a>
+      <nav aria-label="Public navigation">
+        <a class="public-nav-link" routerLink="/privacy">Privacy</a>
+        <a class="public-nav-link" routerLink="/help">Help</a>
+        <a class="button button-quiet" routerLink="/login">Sign in</a>
+      </nav>
+    </header>
+  `,
+})
+export class PublicHeader {}
+
+@Component({
+  selector: 'fcm-landing',
+  imports: [PublicHeader, RouterLink, LucideAngularModule],
+  templateUrl: './public-landing.html',
+})
+export class Landing {
+  readonly icons = { ArrowUpRight, Bell, Gamepad2, LockKeyhole, MessageCircle, ShieldCheck, Sparkles, Users };
+}
+
+type AuthKind = 'login' | 'register' | 'verify' | 'forgot' | 'reset' | 'admin';
+const titles: Record<AuthKind, string> = {
+  login: 'Good to see you.',
+  register: 'Make yourself at home.',
+  verify: 'Verify your email.',
+  forgot: 'Recover your account.',
+  reset: 'Set a new password.',
+  admin: 'Admin sign in.',
+};
+const descriptions: Record<AuthKind, string> = {
+  login: 'Use the username and password for your account.',
+  register: 'Join your friends for private chats and game nights.',
+  verify: 'Confirm this email address before signing in.',
+  forgot: 'Enter the email address you used to register.',
+  reset: 'Choose a new password for your account.',
+  admin: 'Use your assigned FCM administrator credentials.',
+};
+
+@Component({
+  selector: 'fcm-auth-page',
+  imports: [PublicHeader, FormsModule, RouterLink, LucideAngularModule],
+  templateUrl: './public-auth.html',
+})
+export class AuthPage {
+  private readonly api = inject(Api);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  readonly session = inject(SessionStore);
+  readonly kind = this.route.snapshot.data['kind'] as AuthKind;
+  readonly title = titles[this.kind];
+  readonly description = descriptions[this.kind];
+  readonly icons = { CircleCheck, LockKeyhole, Sparkles };
+  readonly busy = signal(false);
+  readonly success = signal('');
+  readonly problem = signal('');
+  readonly factor = signal(false);
+  readonly unavailable = this.route.snapshot.queryParamMap.has('unavailable');
+  readonly token = this.route.snapshot.queryParamMap.get('token');
+  readonly isLogin = this.kind === 'login' || this.kind === 'admin';
+  readonly hasPassword = this.isLogin || this.kind === 'register' || this.kind === 'reset';
+  readonly minPasswordLength = this.isLogin ? 1 : 12;
+  username = '';
+  password = '';
+  fullName = '';
+  email = '';
+  consentAccepted = false;
+  duration = '60';
+  customMinutes = 90;
+  factorCode = '';
+
+  async submit() {
+    if (this.busy() || this.success()) return;
+    this.problem.set('');
+    this.busy.set(true);
+    let keepPassword = false;
+    try {
+      switch (this.kind) {
+        case 'login':
+        case 'admin': {
+          const duration = this.duration === 'custom' ? this.customMinutes : Number(this.duration);
+          const active = await this.session.login(this.username.trim(), this.password, duration, this.kind === 'admin', this.factorCode.trim() || undefined);
+          await this.enter(active);
+          break;
+        }
+        case 'register':
+          await this.api.post('/auth/register', {
+            fullName: this.fullName.trim(), username: this.username.trim(), email: this.email.trim(),
+            password: this.password, consentAccepted: this.consentAccepted,
+          });
+          this.success.set('Check your inbox for a verification link.');
+          break;
+        case 'verify':
+          await this.api.post('/auth/verify', { token: this.token });
+          this.success.set('Your email is verified. You can sign in now.');
+          break;
+        case 'forgot':
+          await this.api.post('/auth/forgot', { email: this.email.trim() });
+          this.success.set('If a matching account exists, a reset link will arrive by email.');
+          break;
+        case 'reset':
+          await this.api.post('/auth/reset', { token: this.token, password: this.password });
+          this.success.set('Your new password is ready. Sign in to continue.');
+          break;
+      }
+    } catch (error) {
+      if (this.kind === 'login' && error instanceof HttpErrorResponse && error.status === 428) {
+        this.factor.set(true);
+        this.problem.set('Enter your authenticator code or an unused recovery code.');
+        keepPassword = true;
+      } else {
+        this.problem.set(errorMessage(error));
+      }
+    } finally {
+      if (!keepPassword) this.password = '';
+      this.factorCode = '';
+      this.busy.set(false);
+    }
+  }
+
+  private async enter(active: Session) {
+    const home = homeFor(active.mode);
+    const ticket = sessionStorage.getItem('fcm:room-resume');
+    if (ticket && (active.mode === 'main' || active.mode === 'demo')) {
+      try {
+        const room = await this.api.post<{ id: string }>('/rooms/resume', { ticket });
+        sessionStorage.removeItem('fcm:room-resume');
+        await this.router.navigateByUrl(home + '/games/' + room.id, { replaceUrl: true });
+        return;
+      } catch (error) {
+        if (error instanceof HttpErrorResponse && error.status >= 400 && error.status < 500) {
+          sessionStorage.removeItem('fcm:room-resume');
+        }
+      }
+    }
+    const next = this.route.snapshot.queryParamMap.get('returnTo');
+    const join = next?.startsWith('/join/') && (active.mode === 'main' || active.mode === 'demo');
+    const allowed = !next?.includes('\\') && (next === home || next?.startsWith(home + '/') || join);
+    await this.router.navigateByUrl(allowed && next ? next : home, { replaceUrl: true });
+  }
+}
+
+@Component({
+  selector: 'fcm-public-info',
+  imports: [PublicHeader, FormsModule, RouterLink],
+  template: `
+    <fcm-public-header />
+    <main id="main-content" class="public-info wrap">
+      @switch (kind()) {
+        @case ('privacy') {
+          <p class="kicker">Your account</p><h1>Privacy &amp; consent</h1>
+          <section><h2>Chats and rooms</h2><p>FCM processes chat messages on the server to deliver, store and search messages. Authorized Super Admins can review private chat content for safety and support. Access is audited. People in the conversation may keep their own copies.</p></section>
+          <section><h2>Activity and analytics</h2><p>Essential logs keep sign-in and the service working. Optional analytics are limited to activity within FCM and require your consent. Guest detail is retained for 7 days and registered detail for 30 days. Aggregates may be kept longer.</p></section>
+          @if (!session.current()) {
+            <section class="stack">
+              <h2>Optional guest analytics</h2>
+              <p>Allow FCM to record the public sections you visit, time spent, and broad browser and operating system types.</p>
+              <div class="row"><span class="pill">{{analytics.guestAccepted() ? 'Enabled' : 'Off'}}</span><button type="button" class="button" [disabled]="busy()" (click)="saveGuestConsent()">{{analytics.guestAccepted() ? 'Turn off' : 'Allow analytics'}}</button></div>
+              @if (problem()) { <p class="notice error" role="alert">{{problem()}}</p> }
+            </section>
+          }
+          <section><h2>Session and notification controls</h2><p>See active sessions, review trusted devices and manage consent from the Privacy center after signing in. Notification previews are generic unless you choose otherwise.</p></section>
+          <a class="button" routerLink="/app/privacy">Open privacy center</a>
+        }
+        @case ('help') {
+          <p class="kicker">Support</p><h1>Help with FCM</h1>
+          <section><h2>Access your account</h2><p>Verify your email before your first sign-in. Use your assigned username and duration when starting each session.</p><a routerLink="/forgot-password">Reset your password</a></section>
+          <section><h2>Join a game</h2><p>Open Games after signing in and enter the room code your friend shared. The same link works with either eligible credential.</p></section>
+          <section><h2>When the server wakes up</h2><p>Sign-in and chat can take longer after the service has been idle. Keep the page open while it connects and retry any failed messages using their existing draft in the conversation.</p></section>
+          <a class="button" routerLink="/app/help">Open support</a>
+        }
+        @default {
+          <h1>Page not found</h1><p>Check the address or return to the FCM homepage.</p>
+          <a class="button" routerLink="/">Go home</a>
+        }
+      }
+    </main>
+  `,
+})
+export class PublicInfo {
+  private readonly route = inject(ActivatedRoute);
+  readonly kind = computed(() => this.route.snapshot.data['kind']);
+  readonly session = inject(SessionStore);
+  readonly analytics = inject(Analytics);
+  readonly busy = signal(false);
+  readonly problem = signal('');
+
+  constructor() {
+    if (this.kind() === 'privacy') void this.analytics.loadGuestConsent().catch(() => undefined);
+  }
+
+  async saveGuestConsent() {
+    this.busy.set(true);
+    this.problem.set('');
+    try { await this.analytics.saveGuestConsent(!this.analytics.guestAccepted()); }
+    catch (error) { this.problem.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+}

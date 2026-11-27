@@ -1,0 +1,451 @@
+@if (page() === 'catalog') {
+  <header class="page-head games-header">
+    <div>
+      <h1>Games library</h1>
+      <p>Start a solo game, host a room, or join friends with a room code.</p>
+    </div>
+    <a class="button button-quiet" [routerLink]="['/', mode(), 'invitations']">Invitations</a>
+  </header>
+
+  <form class="card join-strip" (ngSubmit)="join()">
+    <label for="room-code" class="field">Join a room
+      <input id="room-code" name="roomCode" [(ngModel)]="code" maxlength="7" autocomplete="off" spellcheck="false" placeholder="Enter room code" required>
+    </label>
+    <button type="submit" class="button button-primary" [disabled]="busy() || !code.trim()">Join room</button>
+  </form>
+} @else {
+  <a class="game-back" [routerLink]="catalogPath()">Games library</a>
+}
+
+@if (error()) { <p class="notice error game-notice" role="alert">{{ error() }}</p> }
+@if (notice()) { <p class="notice positive game-notice" role="status">{{ notice() }}</p> }
+@if (loading()) { <p class="notice game-notice" role="status"><span class="spinner" aria-hidden="true"></span> Loading games…</p> }
+
+@switch (page()) {
+  @case ('catalog') {
+    @if (selection(); as game) {
+      <form class="card game-config stack" (ngSubmit)="create()">
+        <div class="row row-spaced">
+          <div>
+            <h2 id="game-config-title" tabindex="-1">{{ createSolo ? 'Solo game' : 'New room' }} · {{ game.title }}</h2>
+            <p class="muted">{{ game.rules }}</p>
+          </div>
+          <button type="button" class="button button-quiet" (click)="selection.set(null)">Cancel</button>
+        </div>
+        <div class="game-limits">
+          <label class="field">Turn timer
+            <select name="turnSeconds" [(ngModel)]="turnSeconds">
+              <option [ngValue]="30">30 seconds</option><option [ngValue]="45">45 seconds</option>
+              <option [ngValue]="60">1 minute</option><option [ngValue]="120">2 minutes</option>
+              <option [ngValue]="180">3 minutes</option>
+            </select>
+          </label>
+          <label class="field">Lobby closes after
+            <select name="lobbyMinutes" [(ngModel)]="lobbyMinutes">
+              <option [ngValue]="5">5 minutes</option><option [ngValue]="15">15 minutes</option>
+              <option [ngValue]="30">30 minutes</option><option [ngValue]="60">1 hour</option>
+            </select>
+          </label>
+          <label class="field">Reconnection grace
+            <select name="graceSeconds" [(ngModel)]="graceSeconds">
+              <option [ngValue]="30">30 seconds</option><option [ngValue]="90">90 seconds</option>
+              <option [ngValue]="180">3 minutes</option><option [ngValue]="300">5 minutes</option>
+            </select>
+          </label>
+        </div>
+        <div><button type="submit" class="button button-primary" [disabled]="busy()">{{ createSolo ? 'Create solo game' : 'Create room' }}</button></div>
+      </form>
+    }
+
+    <div class="game-catalog">
+      @for (game of games(); track game.id; let idx = $index) {
+        <article class="card game-tile" [class.tile-violet]="idx % 3 === 1" [class.tile-ember]="idx % 3 === 2">
+          <span class="game-emblem" aria-hidden="true">{{ glyph(game.id) }}</span>
+          <div class="game-tile-copy">
+            <h2>{{ game.title }}</h2>
+            <p class="muted">{{ game.minPlayers === game.maxPlayers ? game.maxPlayers : game.minPlayers + '–' + game.maxPlayers }} players{{ game.supportsSolo ? ' · Solo available' : '' }}</p>
+            <p>{{ game.rules }}</p>
+          </div>
+          <div class="row">
+            <button class="button button-primary" type="button" (click)="select(game, false)" [disabled]="busy()">Host room</button>
+            @if (game.supportsSolo) {
+              <button class="button button-quiet" type="button" (click)="select(game, true)" [disabled]="busy()">Play solo</button>
+            }
+          </div>
+        </article>
+      }
+    </div>
+
+    <section class="card game-history" aria-labelledby="room-history-heading">
+      <div class="card-header">
+        <h2 id="room-history-heading">Recent rooms</h2>
+        <a class="button button-quiet" [routerLink]="['/', mode(), 'game-stats']">Game stats</a>
+      </div>
+      @if (!rooms().length && !loading()) { <p class="muted">Rooms you create or join will appear here.</p> }
+      <div class="divider-list">
+        @for (room of rooms(); track room.id) {
+          <a class="list-row row-spaced history-link" [routerLink]="['/', mode(), 'games', room.id]">
+            <span class="row"><span class="feature-icon mint" aria-hidden="true">{{ glyph(room.gameId) }}</span>
+              <span><strong>{{ title(room.gameId) }}</strong><br><span class="line-meta">{{ room.updatedAt | date:'medium' }}</span></span>
+            </span>
+            <span class="pill">{{ formatRoomStatus(room) }}</span>
+          </a>
+        }
+      </div>
+      @if (canLoadMore()) {
+        <button class="button button-quiet more-history" type="button" (click)="moreHistory()" [disabled]="busy()">Show older rooms</button>
+      }
+    </section>
+  }
+
+  @case ('join') {
+    <header class="page-head">
+      <h1>Join a game room</h1>
+      <p>Enter the room code from your invitation.</p>
+    </header>
+    <form class="card join-strip" (ngSubmit)="join()">
+      <label class="field">Room code
+        <input name="inviteCode" [(ngModel)]="code" maxlength="7" autocomplete="off" spellcheck="false" required>
+      </label>
+      <button type="submit" class="button button-primary" [disabled]="busy() || !code.trim()">Join room</button>
+    </form>
+  }
+
+  @case ('invitations') {
+    <header class="page-head games-header">
+      <div><h1>Game invitations</h1><p>Find the open rooms friends invited you to.</p></div>
+      <button class="button button-quiet" type="button" (click)="refresh(true)" [disabled]="loading() || busy()">Refresh</button>
+    </header>
+    @if (!invites().length && !loading() && !error()) {
+      <div class="card empty"><h2>No open invitations</h2><p>When a friend invites you, their room will appear here.</p></div>
+    }
+    @if (invites().length) {
+      <section class="card divider-list" aria-label="Open game invitations">
+        @for (invite of invites(); track invite.id) {
+          <article class="list-row row-spaced">
+            <span class="row">
+              <span class="feature-icon violet" aria-hidden="true">{{ glyph(invite.gameId) }}</span>
+              <span>
+                <strong>{{ title(invite.gameId) }}</strong><br>
+                <span class="line-meta">From {{ invite.fromNickname }} · Closes {{ invite.expiresAt | date:'shortTime' }}</span>
+              </span>
+            </span>
+            <div class="row">
+              <button type="button" class="button button-primary" (click)="respond(invite, true)" [disabled]="busy()">Join</button>
+              <button type="button" class="button button-quiet" (click)="respond(invite, false)" [disabled]="busy()">Decline</button>
+            </div>
+          </article>
+        }
+      </section>
+    }
+  }
+
+  @case ('stats') {
+    <header class="page-head">
+      <h1>Game stats</h1>
+      <p>See the results of games finished with your current sign-in.</p>
+    </header>
+    @if (stats(); as result) {
+      <div class="score-grid">
+        <div class="card score-tile"><strong>{{ result.played }}</strong><span>Played</span></div>
+        <div class="card score-tile"><strong>{{ result.wins }}</strong><span>Wins</span></div>
+        <div class="card score-tile"><strong>{{ result.losses }}</strong><span>Losses</span></div>
+        <div class="card score-tile"><strong>{{ result.draws }}</strong><span>Draws</span></div>
+      </div>
+      <section class="card game-history" aria-label="Results by game">
+        <div class="card-header"><h2>By game</h2></div>
+        <div class="divider-list">
+          @for (game of games(); track game.id) {
+            <div class="list-row row-spaced">
+              <strong>{{ game.title }}</strong>
+              <span class="line-meta">{{ result.byGame[game.id]?.wins ?? 0 }} wins · {{ result.byGame[game.id]?.played ?? 0 }} played</span>
+            </div>
+          }
+        </div>
+      </section>
+    }
+  }
+
+  @case ('room') {
+    @if (room(); as active) {
+      <header class="page-head games-header">
+        <div>
+          <div class="row"><span class="pill">{{ formatRoomStatus(active) }}</span></div>
+          <h1>{{ title(active.gameId) }}</h1>
+          <p>{{ active.solo ? 'Solo game' : 'Room ' + active.code }}</p>
+        </div>
+        <button type="button" class="button button-quiet" (click)="refresh()" [disabled]="busy() || loading()">Refresh room</button>
+      </header>
+
+      @if (connection() !== 'connected' && active.status === 'playing') {
+        <p class="notice game-notice" role="status">Realtime: {{ connection() }}. The server restores the latest room state when your connection returns.</p>
+      }
+      @if (retry()) {
+        <div class="notice game-notice row row-spaced" role="status">
+          <span>The move confirmation was interrupted.</span>
+          <button class="button" type="button" (click)="retryMove()" [disabled]="busy()">Retry this move</button>
+        </div>
+      }
+
+      <div class="game-room">
+        <section class="card game-stage" aria-label="Game area">
+          @if (active.status === 'lobby') {
+            <div class="lobby-center">
+              <span class="game-emblem" aria-hidden="true">{{ glyph(active.gameId) }}</span>
+              <h2>{{ active.solo ? 'Ready to start?' : 'Gather your players' }}</h2>
+              <p class="muted">{{ active.solo ? 'Mark yourself ready, then start the game.' : 'Share the room link and mark ready when everyone has joined.' }}</p>
+              <div class="row">
+                @for (player of active.players; track player.slot) {
+                  @if (player.slot === active.mySlot) {
+                    <button type="button" class="button button-primary" (click)="ready(!player.ready)" [disabled]="busy()">
+                      {{ player.ready ? 'Mark unready' : 'Mark ready' }}
+                    </button>
+                  }
+                }
+                @if (active.hostSlot === active.mySlot) {
+                  <button type="button" class="button" (click)="start()" [disabled]="busy() || !canStart()">Start game</button>
+                }
+              </div>
+            </div>
+          }
+          @if (active.status === 'playing') {
+            <div class="turn-bar row row-spaced">
+              <strong role="status">{{ active.turnSlot === active.mySlot ? 'Your turn' : playerName(active, active.turnSlot) + ' is playing' }}</strong>
+              @if (secondsLeft() !== null) {
+                <span class="pill timer" [class.low]="(secondsLeft() ?? 0) < 10" aria-label="Seconds remaining">{{ secondsLeft() }} s</span>
+              }
+            </div>
+          }
+          @if (active.status === 'expired' || active.status === 'complete') {
+            <div class="round-end stack-tight">
+              <strong role="status">{{ resultText(active) }}</strong>
+              @if (active.resultReason === 'forfeit' || active.resultReason === 'timeout') {
+                <p class="muted">{{ active.resultReason === 'forfeit' ? 'A player forfeited the game.' : 'A player ran out of reconnection time.' }}</p>
+              }
+              @if (active.status === 'complete' && active.resultReason !== 'moderated') {
+                <div><button type="button" class="button button-primary" (click)="rematch()" [disabled]="busy()">Start a rematch</button></div>
+              }
+            </div>
+          }
+
+          @if (active.state; as state) {
+            @switch (active.gameId) {
+              @case ('tic-tac-toe') {
+                <div class="square-board" role="group" aria-label="Tic-Tac-Toe board">
+                  @for (cell of state.board ?? []; track $index) {
+                    <button type="button" class="tic-cell" [class.slot-one]="cell === 1"
+                      [disabled]="!myTurn() || cell !== null"
+                      [attr.aria-label]="'Square ' + ($index + 1) + (cell === 0 ? ', X' : cell === 1 ? ', O' : ', empty')"
+                      (click)="play('place', $index)">{{ cell === 0 ? '×' : cell === 1 ? '○' : '·' }}</button>
+                  }
+                </div>
+              }
+              @case ('connect-four') {
+                <div class="connect-controls" role="group" aria-label="Drop a piece">
+                  @for (column of columns; track column) {
+                    <button type="button" [attr.aria-label]="'Drop in column ' + (column + 1)"
+                      [disabled]="!myTurn() || state.board?.[column] !== null" (click)="play('place', column)">{{ column + 1 }}</button>
+                  }
+                </div>
+                <div class="connect-board" aria-label="Connect Four board" role="group">
+                  @for (cell of state.board ?? []; track $index) {
+                    <span class="connect-cell" [class.slot-zero]="cell === 0" [class.slot-one]="cell === 1"
+                      [attr.aria-label]="'Cell ' + ($index + 1) + (cell === null ? ', empty' : ', ' + playerName(active, cell))" role="img">
+                      <span aria-hidden="true">{{ cell === 0 ? '●' : cell === 1 ? '◆' : '' }}</span>
+                    </span>
+                  }
+                </div>
+              }
+              @case ('memory-match') {
+                <div class="memory-board" aria-label="Memory Match cards" role="group">
+                  @for (card of state.cards ?? []; track $index) {
+                    <button type="button" class="memory-card" [class.flipped]="card !== null" [class.matched]="state.matched?.includes($index)"
+                      [disabled]="!myTurn() || !!state.matched?.includes($index) || cardUnavailable(state, $index)"
+                      [attr.aria-label]="'Card ' + ($index + 1) + (card === null ? ', face down' : ', symbol ' + (card + 1))"
+                      (click)="play('flip', $index)">{{ card === null ? '•' : cardFaces[card] }}</button>
+                  }
+                </div>
+              }
+              @case ('friends-quiz') {
+                <div class="quiz-stage stack">
+                  @if (state.question) {
+                    <p class="muted">Question {{ state.round }} of {{ state.totalRounds }}</p>
+                    <h2>{{ state.question }}</h2>
+                    <div class="quiz-options">
+                      @for (answer of state.options ?? []; track $index) {
+                        <button class="button quiz-option" type="button" (click)="play('answer', $index)" [disabled]="!myTurn()">
+                          <span aria-hidden="true">{{ ['A','B','C','D'][$index] }}</span>{{ answer }}
+                        </button>
+                      }
+                    </div>
+                  }
+                </div>
+              }
+              @case ('word-puzzle') {
+                <div class="word-stage stack">
+                  <h2>{{ state.clue }}</h2>
+                  @if (state.answer) { <p class="muted">Answer: {{ state.answer }}</p> }
+                  @for (attempt of state.guesses ?? []; track $index) {
+                    <div class="word-attempt">
+                      <span class="line-meta">{{ playerName(active, attempt.slot) }}</span>
+                      <div class="word-row" [attr.aria-label]="attempt.text">
+                        @for (mark of attempt.marks; track $index) {
+                          <span [class.correct]="mark === 'correct'" [class.present]="mark === 'present'"
+                            [attr.aria-label]="attempt.text[$index] + ', ' + mark" role="img">{{ attempt.text[$index] }}</span>
+                        }
+                      </div>
+                    </div>
+                  }
+                  @if (active.status === 'playing') {
+                    <form class="word-entry" (ngSubmit)="sendGuess()">
+                      <label class="field">Your guess
+                        <input name="word" [(ngModel)]="guess" maxlength="5" autocomplete="off" spellcheck="false" placeholder="Five letters" [disabled]="!myTurn()" required>
+                      </label>
+                      <button type="submit" class="button button-primary" [disabled]="!myTurn() || guess.trim().length !== 5">Submit guess</button>
+                    </form>
+                  }
+                </div>
+              }
+              @case ('snakes-and-ladders') {
+                <div class="snake-board" role="group" aria-label="Snakes and Ladders board">
+                  @for (square of snakeSquares; track square) {
+                    @let jump = state.jumps?.[square];
+                    <span class="race-cell" [class.up]="jump && jump > square" [class.down]="jump && jump < square"
+                      [attr.aria-label]="'Square ' + square + (jump ? ' to ' + jump : '')" role="img">
+                      <span>{{ square }}</span>
+                      @if (jump) { <span class="jump-marker" aria-hidden="true">{{ jump > square ? '↑' : '↓' }}{{ jump }}</span> }
+                      @for (player of active.players; track player.slot) {
+                        @if (!player.forfeited && state.positions?.[player.slot] === square) {
+                          <span class="race-marker" [attr.data-slot]="player.slot" [title]="player.nickname">{{ player.slot + 1 }}</span>
+                        }
+                      }
+                    </span>
+                  }
+                </div>
+                <div class="dice-controls row">
+                  @if (state.dice) { <span class="die" [attr.aria-label]="'Rolled ' + state.dice" role="img">{{ dieFaces[state.dice - 1] }}</span> }
+                  <button type="button" class="button button-primary" (click)="play('roll')" [disabled]="!myTurn()">Roll die</button>
+                </div>
+              }
+              @case ('ludo') {
+                <div class="ludo-board" aria-label="Ludo common track" role="group">
+                  @for (cell of ludoTrack; track cell.square) {
+                    <span class="race-cell" [style.grid-row]="cell.row" [style.grid-column]="cell.column"
+                      [class.up]="ludoSafe.has(cell.square)" [attr.aria-label]="'Track square ' + (cell.square + 1)" role="img">
+                      <span>{{ cell.square + 1 }}</span>
+                      @for (player of ludoPlayersAt(active, cell.square); track player.slot) {
+                        <span class="race-marker" [attr.data-slot]="player.slot" [title]="player.nickname">{{ player.slot + 1 }}</span>
+                      }
+                    </span>
+                  }
+                  <div class="ludo-home"><span aria-hidden="true">⚄</span><strong>Ludo</strong><small>Bring all four tokens home</small></div>
+                </div>
+                <div class="dice-controls row">
+                  @if (state.dice) { <span class="die" [attr.aria-label]="'Rolled ' + state.dice" role="img">{{ dieFaces[state.dice - 1] }}</span> }
+                  <button type="button" class="button button-primary" (click)="play('roll')" [disabled]="!myTurn() || state.turnAction !== 'roll'">Roll die</button>
+                </div>
+                <div class="ludo-tokens">
+                  @for (player of active.players; track player.slot) {
+                    <div class="token-panel">
+                      <strong>{{ player.nickname }}</strong>
+                      <div class="row">
+                        @for (progress of state.tokens?.[player.slot] ?? []; track $index) {
+                          <button type="button" class="token" [attr.data-slot]="player.slot"
+                            [disabled]="!myTurn() || player.slot !== active.mySlot || state.turnAction !== 'move' || !state.legalTokens?.includes($index)"
+                            [attr.aria-label]="'Move token ' + ($index + 1) + ', ' + tokenPosition(progress)" (click)="play('move', $index)">
+                            {{ $index + 1 }} · {{ tokenPosition(progress) }}
+                          </button>
+                        }
+                      </div>
+                    </div>
+                  }
+                </div>
+              }
+            }
+          }
+        </section>
+
+        <aside class="room-side stack">
+          <section class="card">
+            <header class="card-header">
+              <h2>Players</h2>
+              @if (active.status === 'lobby' && secondsLeft() !== null) {
+                <span class="pill">Closes in {{ (secondsLeft() ?? 0) < 60 ? secondsLeft() + ' s' : (((secondsLeft() ?? 0) / 60) | number:'1.0-0') + ' min' }}</span>
+              }
+            </header>
+            <div class="divider-list">
+              @for (player of active.players; track player.slot) {
+                <div class="list-row row-spaced">
+                  <div class="row">
+                    <span class="player-token" [attr.data-slot]="player.slot" aria-hidden="true">{{ player.slot + 1 }}</span>
+                    <div><strong>{{ player.nickname }}</strong><br>
+                      <span class="line-meta">{{ player.slot === active.mySlot ? 'You' : player.bot ? 'Computer' : player.slot === active.hostSlot ? 'Host' : 'Player' }}</span>
+                    </div>
+                  </div>
+                  @if (player.forfeited) { <span class="pill">Forfeited</span> }
+                  @else if (active.status === 'lobby') { <span class="pill" [class.ready]="player.ready">{{ player.ready ? 'Ready' : 'Waiting' }}</span> }
+                  @else if (active.state && !active.state.positions) { <span class="pill">{{ active.state.scores[player.slot] }} pts</span> }
+                  @else if (active.state?.positions; as positions) { <span class="pill">Square {{ positions[player.slot] }}</span> }
+                </div>
+              }
+            </div>
+          </section>
+
+          @if (active.status === 'lobby' && !active.solo) {
+            <section class="card stack">
+              <h2>Invite players</h2>
+              <div class="row row-spaced">
+                <strong class="room-code">{{ active.code }}</strong>
+                <button type="button" class="button button-quiet" (click)="copyRoomLink(active)">Copy link</button>
+              </div>
+              @if (shareAddress()) {
+                <label class="field">Room link<input type="url" [value]="shareAddress()" readonly></label>
+              }
+              <form class="stack-tight" (ngSubmit)="invite()">
+                <label class="field">Player username
+                  <input name="inviteUsername" [(ngModel)]="username" maxlength="80" autocomplete="off" placeholder="Enter username" required>
+                </label>
+                <button type="submit" class="button" [disabled]="busy() || !username.trim()">Send invitation</button>
+              </form>
+              @if (mode() === 'app') {
+                <button type="button" class="button button-quiet" (click)="showChatShare()" [attr.aria-expanded]="shareOpen()">Share in chat or group</button>
+                @if (shareOpen()) {
+                  @if (chats()?.length) {
+                    <form class="stack-tight" (ngSubmit)="shareChat(active)">
+                      <label class="field">Conversation
+                        <select name="shareChat" [(ngModel)]="shareChatId" required>
+                          <option value="" disabled>Select a conversation</option>
+                          @for (chat of chats() ?? []; track chat.id) { <option [value]="chat.id">{{ chat.title }}</option> }
+                        </select>
+                      </label>
+                      <button type="submit" class="button" [disabled]="busy() || !shareChatId">Send room link</button>
+                    </form>
+                  } @else if (chats()) { <p class="muted">There are no conversations to share with yet.</p> }
+                }
+              }
+            </section>
+          }
+
+          <section class="card stack-tight">
+            <h2>Rules</h2>
+            @for (game of games(); track game.id) {
+              @if (game.id === active.gameId) { <p class="muted">{{ game.rules }}</p> }
+            }
+            @if (active.status === 'playing') {
+              <p class="muted">Turns last {{ active.turnSeconds }} seconds. The room allows {{ active.graceSeconds }} seconds of reconnection grace before forfeiting an inactive player.</p>
+            }
+          </section>
+
+          @if (active.status === 'lobby' || active.status === 'playing') {
+            <section class="card stack-tight">
+              <button type="button" class="button button-quiet" (click)="switchCredential()" [disabled]="busy()">Switch sign-in and keep my slot</button>
+              <button type="button" class="button button-danger button-quiet" (click)="leave()" [disabled]="busy()">{{ active.status === 'playing' ? 'Leave and forfeit' : 'Leave room' }}</button>
+            </section>
+          }
+        </aside>
+      </div>
+    } @else if (!loading() && error()) {
+      <button class="button" type="button" (click)="refresh(true)">Retry opening room</button>
+    }
+  }
+}

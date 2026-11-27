@@ -1,0 +1,132 @@
+import { Component, computed, effect, HostListener, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import {
+  Activity, Bell, CircleHelp, Compass, DoorOpen, Gamepad2, Globe2, LayoutGrid, ListChecks,
+  LockKeyhole, LucideAngularModule, Menu, MessageCircle, Monitor, Palette, Search, Settings2,
+  Shield, Sparkles, Ticket, Users, X,
+} from 'lucide-angular';
+import { errorMessage, Mode, SessionStore } from './core';
+import { Pwa } from './pwa';
+import { Realtime } from './realtime';
+
+const mainNavigation = [
+  { label: 'Overview', path: '/app', icon: LayoutGrid, exact: true },
+  { label: 'Chats', path: '/app/chats', icon: MessageCircle },
+  { label: 'Friends', path: '/app/friends', icon: Users },
+  { label: 'Groups', path: '/app/groups', icon: Globe2 },
+  { label: 'Games', path: '/app/games', icon: Gamepad2 },
+  { label: 'Invitations', path: '/app/invitations', icon: Ticket },
+];
+const mainTools = [
+  { label: 'Activity', path: '/app/activity', icon: Activity },
+  { label: 'Privacy center', path: '/app/privacy', icon: Shield },
+  { label: 'Settings', path: '/app/profile', icon: Settings2 },
+  { label: 'Help & feedback', path: '/app/help', icon: CircleHelp },
+];
+const demoNavigation = [
+  { label: 'Games', path: '/demo', icon: Gamepad2, exact: true },
+  { label: 'Invitations', path: '/demo/invitations', icon: Ticket },
+  { label: 'Game stats', path: '/demo/game-stats', icon: Activity },
+];
+function adminNav(mode: Mode) {
+  const path = '/' + (mode === 'super' ? 'super-admin' : 'admin');
+  return [
+    { label: 'Overview', path, icon: LayoutGrid, exact: true },
+    { label: 'Users', path: path + '/users', icon: Users },
+    { label: 'Reports & support', path: path + '/support', icon: ListChecks },
+    { label: 'Game monitoring', path: path + '/games', icon: Gamepad2 },
+    { label: 'System health', path: path + '/health', icon: Activity },
+    { label: 'Admin profile', path: path + '/profile', icon: Settings2 },
+    ...(mode === 'super' ? [{ label: 'Admin accounts', path: path + '/admins', icon: Shield }] : []),
+    mode === 'super'
+      ? { label: 'Audit log', path: path + '/audit', icon: LockKeyhole }
+      : { label: 'Elevate access', path: path + '/elevate', icon: LockKeyhole },
+  ];
+}
+
+@Component({
+  selector: 'fcm-shell',
+  imports: [FormsModule, RouterLink, RouterLinkActive, RouterOutlet, LucideAngularModule],
+  templateUrl: './shell.html',
+})
+export class Shell {
+  private readonly pwa = inject(Pwa);
+  private readonly router = inject(Router);
+  readonly session = inject(SessionStore);
+  readonly realtime = inject(Realtime);
+  readonly mode = computed(() => this.session.current()?.mode ?? 'main');
+  readonly links = computed(() => {
+    const mode = this.mode();
+    return mode === 'main' ? mainNavigation : mode === 'demo' ? demoNavigation : adminNav(mode);
+  });
+  readonly tools = mainTools;
+  readonly icons = { Activity, Bell, Compass, DoorOpen, LockKeyhole, Menu, Monitor, Palette, Search, Shield, Sparkles, X };
+  readonly nowLabel = computed(() => {
+    const state = this.realtime.state();
+    return ({
+      connected: 'Connected', connecting: 'Connecting', degraded: 'Connection interrupted',
+      reconnecting: 'Reconnecting', syncing: 'Syncing', offline: 'Offline', expired: 'Session ended',
+    })[state];
+  });
+  readonly remaining = computed(() => {
+    const seconds = Math.ceil(this.session.milliseconds() / 1000);
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  });
+  readonly expanded = signal(false);
+  readonly accountMenu = signal(false);
+  readonly extendOpen = signal(false);
+  readonly busy = signal(false);
+  readonly message = signal('');
+  extendMinutes = 15;
+
+  constructor() {
+    if (this.mode() === 'main') void this.realtime.refreshUnreadNotifications().catch(() => undefined);
+    effect(() => {
+      const remaining = this.session.milliseconds();
+      if (remaining > 0 && remaining <= 120000) this.extendOpen.set(true);
+    });
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  openQuickSearch(event: KeyboardEvent) {
+    if (this.mode() !== 'main' || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+    event.preventDefault();
+    void this.router.navigateByUrl('/app/search').then(() => {
+      requestAnimationFrame(() => document.getElementById('people-query')?.focus());
+    });
+  }
+
+  @HostListener('document:keydown.escape')
+  closeMenus() {
+    this.expanded.set(false);
+    this.accountMenu.set(false);
+    this.extendOpen.set(false);
+  }
+
+  async extend() {
+    this.busy.set(true);
+    this.message.set('');
+    try {
+      await this.session.extend(this.extendMinutes);
+      this.extendOpen.set(false);
+    } catch (error) {
+      this.message.set(errorMessage(error));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  async logout() {
+    this.busy.set(true);
+    this.message.set('');
+    try {
+      if (this.mode() === 'main') await this.pwa.unsubscribe().catch(() => undefined);
+      await this.session.logout();
+    } catch (error) {
+      this.message.set(errorMessage(error, 'Sign out could not be confirmed. Try again when connected.'));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+}

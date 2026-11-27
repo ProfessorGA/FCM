@@ -1,0 +1,84 @@
+<div class="app-shell">
+  @if (expanded()) { <button class="nav-backdrop" type="button" aria-label="Close navigation" (click)="expanded.set(false)"></button> }
+  <aside class="sidebar" [class.is-open]="expanded()">
+    <a class="brand" [routerLink]="links()[0].path" aria-label="FCM home" (click)="expanded.set(false)">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> FCM
+    </a>
+    <nav aria-label="Workspace">
+      <p class="sidebar-label">{{mode() === 'main' ? 'YOUR SPACE' : mode() === 'demo' ? 'GAME SPACE' : mode() === 'super' ? 'ELEVATED ADMIN' : 'ADMIN CONSOLE'}}</p>
+      @for (link of links(); track link.path) {
+        <a [routerLink]="link.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: link.exact ?? false }" ariaCurrentWhenActive="page" (click)="expanded.set(false)">
+          <lucide-icon [img]="link.icon" [size]="19" /> {{link.label}}
+        </a>
+      }
+    </nav>
+    @if (mode() === 'main') {
+      <nav aria-label="Account">
+        <p class="sidebar-label">ACCOUNT</p>
+        @for (link of tools; track link.path) {
+          <a [routerLink]="link.path" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="expanded.set(false)">
+            <lucide-icon [img]="link.icon" [size]="19" /> {{link.label}}
+          </a>
+        }
+      </nav>
+    }
+    <div class="sidebar-foot"><span class="connection-dot" [class.live]="realtime.state() === 'connected'"></span> <span aria-live="polite">{{nowLabel()}}</span></div>
+  </aside>
+
+  <div class="shell-body">
+    <header class="workspace-top">
+      <button class="icon-button mobile-nav" type="button" aria-label="Open navigation" [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+        <lucide-icon [img]="icons.Menu" />
+      </button>
+      @if (mode() === 'main') {
+        <a class="search-button" routerLink="/app/search" aria-label="Find friends" aria-keyshortcuts="Control+K Meta+K">
+          <lucide-icon [img]="icons.Search" [size]="19" /> <span>Find friends</span>
+        </a>
+      } @else {
+        <div class="workspace-context">{{mode() === 'demo' ? 'Games only' : mode() === 'super' ? 'Elevated session' : 'Administration'}}</div>
+      }
+      <div class="workspace-top-actions">
+        <button class="button button-quiet session-button" type="button" aria-label="Session duration" [attr.aria-expanded]="extendOpen()" (click)="extendOpen.set(!extendOpen())">
+          <lucide-icon [img]="icons.LockKeyhole" [size]="15" /> <span>{{remaining()}}</span>
+        </button>
+        @if (mode() === 'main') {
+          <a class="icon-button notification-link" routerLink="/app/notifications" [attr.aria-label]="'Notifications' + (realtime.unreadNotifications() ? ', ' + realtime.unreadNotifications() + ' unread' : '')">
+            <lucide-icon [img]="icons.Bell" [size]="20" />
+            @if (realtime.unreadNotifications()) { <span class="unread-badge" aria-hidden="true">{{realtime.unreadNotifications()}}</span> }
+          </a>
+        }
+        @if (session.current(); as active) {
+          <button class="account-button" type="button" [attr.aria-label]="'Account menu for ' + active.displayName" [attr.aria-expanded]="accountMenu()" (click)="accountMenu.set(!accountMenu())">
+            <span class="avatar" aria-hidden="true">{{active.displayName.slice(0,1).toUpperCase()}}</span><span class="account-name">{{active.displayName}}</span>
+          </button>
+        }
+      </div>
+      @if (accountMenu()) {
+        <div class="menu-panel account-menu">
+          @if (mode() === 'main') {
+            <a routerLink="/app/profile" (click)="accountMenu.set(false)">Profile</a>
+            <a routerLink="/app/devices" (click)="accountMenu.set(false)">Devices &amp; sessions</a>
+            <a routerLink="/app/appearance" (click)="accountMenu.set(false)">Appearance</a>
+            <a routerLink="/app/game-stats" (click)="accountMenu.set(false)">Game stats</a>
+          }
+          <button type="button" [disabled]="busy()" (click)="logout()"><lucide-icon [img]="icons.DoorOpen" [size]="17" /> Sign out</button>
+        </div>
+      }
+    </header>
+    @if (extendOpen()) {
+      <section class="inline-session" aria-label="Session controls">
+        <div><strong>Session ends in {{remaining()}}</strong><p class="muted">{{mode() === 'super' ? 'Elevated access expires automatically.' : 'Extend your session to stay signed in.'}}</p></div>
+        @if (mode() !== 'super') {
+          <form class="row" (ngSubmit)="extend()">
+            <label class="sr-only" for="more-minutes">Minutes to add</label>
+            <input id="more-minutes" type="number" name="minutes" min="5" max="480" required [(ngModel)]="extendMinutes">
+            <button class="button" type="submit" [disabled]="busy() || extendMinutes < 5 || extendMinutes > 480">Extend</button>
+          </form>
+        }
+        <button class="icon-button" type="button" aria-label="Close session controls" (click)="extendOpen.set(false)"><lucide-icon [img]="icons.X" [size]="18" /></button>
+      </section>
+    }
+    @if (message()) { <p class="shell-error notice error" role="alert">{{message()}}</p> }
+    <main id="main-content" class="workspace-main"><router-outlet /></main>
+  </div>
+</div>

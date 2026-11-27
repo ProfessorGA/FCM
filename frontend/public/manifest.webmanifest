@@ -1,0 +1,14 @@
+{
+  "id": "/",
+  "name": "FCM",
+  "short_name": "FCM",
+  "description": "A private place to chat and play with friends.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111019",
+  "theme_color": "#111019",
+  "icons": [
+    { "src": "/icons/fcm-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/fcm-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

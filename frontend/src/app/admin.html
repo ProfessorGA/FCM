@@ -1,0 +1,199 @@
+<header class="page-head chat-page-head"><div><h1>{{heading[0]}}</h1><p>{{heading[1]}}</p></div>
+  @if (session.current()?.mode === 'super') { <button class="button button-quiet" type="button" [disabled]="busy()" (click)="exit()">Exit elevation</button> }
+</header>
+@if (problem()) { <p class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" (click)="load()">Refresh</button></p> }
+@if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+@if (loading()) {
+  <p class="notice" role="status"><span class="spinner" aria-hidden="true"></span> Loading…</p>
+} @else {
+  @switch (page) {
+    @case ('overview') {
+      @if (overview(); as data) {
+        <div class="grid-three admin-metrics">
+          <a class="card overview-link" routerLink="users"><span class="feature-icon violet"><lucide-icon [img]="icons.Users" [size]="20" /></span><h2>{{data.users}}</h2><p>Accounts</p></a>
+          <a class="card overview-link" routerLink="users"><span class="feature-icon ember"><lucide-icon [img]="icons.ClipboardList" [size]="20" /></span><h2>{{data.pending}}</h2><p>Pending review</p></a>
+          <div class="card overview-link"><span class="feature-icon mint"><lucide-icon [img]="icons.Activity" [size]="20" /></span><h2>{{data.activeToday}}</h2><p>Active users today</p></div>
+          <div class="card overview-link"><span class="feature-icon violet"><lucide-icon [img]="icons.MessageCircle" [size]="20" /></span><h2>{{data.conversations}}</h2><p>Conversations</p></div>
+          <div class="card overview-link"><span class="feature-icon mint"><lucide-icon [img]="icons.MessageCircle" [size]="20" /></span><h2>{{data.messageCount}}</h2><p>Messages</p></div>
+          <a class="card overview-link" routerLink="support"><span class="feature-icon ember"><lucide-icon [img]="icons.ShieldCheck" [size]="20" /></span><h2>{{data.openReports}}</h2><p>Open reports</p></a>
+        </div>
+      }
+      @if (gameOverview(); as games) {
+        <section class="card stack admin-section"><h2>Games</h2><p class="muted">{{games.openRooms}} open · {{games.createdIn24Hours}} started and {{games.completedIn24Hours}} completed in the last 24 hours.</p><div><a class="button" routerLink="games">Game monitoring</a></div></section>
+      }
+      @if (analytics(); as data) {
+        <div class="grid-two admin-section">
+          <section class="card stack-tight"><h2>Registration &amp; consent</h2><p class="muted">{{data.verified}} of {{data.registered}} registered accounts have verified email.</p><p class="muted">{{data.optionalAnalyticsAccounts}} opted in to optional analytics.</p></section>
+          <section class="card stack-tight"><h2>Guest visits</h2>
+            @for (area of data.publicAreas; track area.page) { <div class="row row-spaced"><strong>{{readable(area.page)}}</strong><span class="muted">{{area.count}} visits</span></div> }
+            @empty { <p class="muted">No public areas meet the reporting threshold.</p> }
+          </section>
+          <section class="card stack-tight"><h2>Guest browser &amp; system mix</h2>
+            @for (device of data.devices; track device.browser + device.operatingSystem) { <div class="row row-spaced"><strong>{{device.browser}} · {{device.operatingSystem}}</strong><span class="muted">{{device.count}}</span></div> }
+            @empty { <p class="muted">No device categories meet the reporting threshold.</p> }
+          </section>
+        </div>
+      }
+    }
+    @case ('users') {
+      <section class="card stack">
+        <form class="row" (ngSubmit)="search()"><div class="grow"><label class="sr-only" for="admin-search">Search accounts by username</label><input id="admin-search" name="username" placeholder="Search usernames" [(ngModel)]="searchName" maxlength="30"></div><button class="button" type="submit" [disabled]="busy()">Search</button></form>
+        <div class="divider-list">
+          @for (user of users(); track user.id) {
+            <div class="list-row"><span class="avatar" aria-hidden="true">{{user.displayName[0]}}</span><div class="grow"><strong>{{user.displayName}}</strong><p>{{'@' + user.username}}</p></div><span class="pill">{{user.status}}</span>
+              @if (session.current()?.mode === 'super') { <a class="button" [routerLink]="['/super-admin/users',user.id]">Investigate</a> }
+              @if (can('verification.manage') || can('users.suspend')) { <button class="button" type="button" [disabled]="busy()" (click)="statusUser.set(user); statusChoice = ''; statusReason = ''">Change status</button> }
+              @if (can('sessions.revoke')) { <button class="button button-danger" type="button" [disabled]="busy()" (click)="revoke(user)">Revoke sessions</button> }
+            </div>
+          } @empty { <p class="muted">No matching accounts.</p> }
+        </div>
+        @if (userCursor()) { <div><button class="button" type="button" [disabled]="busy()" (click)="search(true)">Load more accounts</button></div> }
+      </section>
+    }
+    @case ('admins') {
+      <div class="stack">
+        <section class="card stack">
+          <div class="row row-spaced"><h2>Normal Admin directory</h2><button type="button" class="button button-primary" [disabled]="busy()" (click)="openAdminForm()">Create admin</button></div>
+          <div class="divider-list">
+            @for (account of adminAccounts(); track account.id) {
+              <div class="list-row">
+                <span class="avatar" aria-hidden="true">{{account.username[0]}}</span>
+                <div class="grow"><strong>{{account.username}}</strong><p>Created {{account.createdAt | date:'mediumDate'}}</p></div>
+                <span class="pill">{{account.status === 'approved' ? 'Active' : 'Disabled'}}</span>
+                @if (account.maySuspend) { <span class="pill">Suspend users</span> }
+                @if (account.mayRevokeSessions) { <span class="pill">Revoke sessions</span> }
+                <button type="button" class="button" [disabled]="busy()" (click)="openAdminForm(account)">Manage</button>
+              </div>
+            } @empty { <p class="muted">No Normal Admin accounts to display.</p> }
+          </div>
+          @if (adminCursor()) { <div><button type="button" class="button" [disabled]="busy()" (click)="moreAdmins()">Load more accounts</button></div> }
+        </section>
+        @if (provisioning() || editingAdmin()) {
+          <section class="card stack" aria-labelledby="admin-form-title">
+            <h2 id="admin-form-title">{{editingAdmin() ? 'Manage ' + editingAdmin()?.username : 'Create a Normal Admin account'}}</h2>
+            <form #adminForm="ngForm" class="form-stack" (ngSubmit)="saveAdmin()">
+              @if (provisioning()) {
+                <label>Username<input type="text" name="username" [(ngModel)]="adminUsername" autocomplete="off" pattern="[a-zA-Z][a-zA-Z0-9_.-]{2,29}" maxlength="30" required></label>
+              } @else {
+                <label class="check-label"><input type="checkbox" name="active" [(ngModel)]="adminActive"><span>Allow sign-in</span></label>
+              }
+              <label>{{provisioning() ? 'Password' : 'Replacement password (optional)'}}<input type="password" name="password" [(ngModel)]="adminPassword" autocomplete="new-password" minlength="16" maxlength="128" [required]="provisioning()"></label>
+              <p class="help-text">Use at least 16 characters.</p>
+              <label class="check-label"><input type="checkbox" name="suspend" [(ngModel)]="adminMaySuspend"><span>Allow temporary user suspensions</span></label>
+              <label class="check-label"><input type="checkbox" name="revoke" [(ngModel)]="adminMayRevoke"><span>Allow revocation of user sessions</span></label>
+              @if (editingAdmin()) { <p class="muted">Changing grants, sign-in status, or the password revokes the affected admin’s sessions.</p> }
+              <div class="row"><button class="button button-primary" type="submit" [disabled]="adminForm.invalid || busy()">{{provisioning() ? 'Create account' : 'Save changes'}}</button><button class="button" type="button" [disabled]="busy()" (click)="closeAdminForm()">Cancel</button></div>
+            </form>
+          </section>
+        }
+      </div>
+    }
+    @case ('support') {
+      <section class="card divider-list">
+        @for (item of support(); track item.id) {
+          <div class="list-row"><div class="grow"><strong>{{readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div><span class="pill">{{item.status}}</span>
+            @if (session.current()?.mode === 'super') { <button class="button" type="button" [disabled]="busy()" (click)="openReport(item.id)">Review</button> }
+          </div>
+        } @empty { <p class="muted">No open reports.</p> }
+      </section>
+      @if (selectedReport(); as report) {
+        <section class="card stack admin-section"><h2>Report details</h2><p>{{report.details}}</p><p class="muted">{{report.status}} · {{report.createdAt | date:'medium'}}</p>
+          <div class="row"><button type="button" class="button button-primary" [disabled]="busy()" (click)="resolveReport(report.status === 'open' ? 'resolved' : 'open')">{{report.status === 'open' ? 'Resolve' : 'Reopen'}}</button><button type="button" class="button" (click)="selectedReport.set(null)">Close</button></div>
+        </section>
+      }
+    }
+    @case ('health') {
+      @if (health(); as status) {
+        <div class="grid-three">
+          <section class="card stack-tight"><h2>Database</h2><p class="muted">{{status.database}}</p></section>
+          <section class="card stack-tight"><h2>Pending deliveries</h2><p class="muted">{{status.pendingDeliveryEvents}}</p></section>
+          <section class="card stack-tight"><h2>Last maintenance</h2><p class="muted">{{status.mostRecentMaintenance ? (status.mostRecentMaintenance | date:'medium') : 'No result available'}}</p></section>
+        </div>
+      }
+    }
+    @case ('profile') {
+      @if (session.current(); as active) {
+        <section class="card stack"><div class="row"><span class="avatar big" aria-hidden="true">{{active.displayName[0]}}</span><div><h2>{{active.displayName}}</h2><p class="muted">{{active.username}}</p></div></div>
+          <p class="muted">{{active.mode === 'super' ? 'Super Admin' : 'Normal Admin'}} · Ends {{active.expiresAt | date:'medium'}}</p>
+          <div class="row" aria-label="Assigned permissions">@for (entry of active.permissions; track entry) { <span class="pill">{{entry}}</span> }</div>
+        </section>
+      }
+    }
+    @case ('elevate') {
+      <form class="card form-stack" #elevation="ngForm" (ngSubmit)="elevate()">
+        <label>Super Admin username<input name="identity" autocomplete="username" [(ngModel)]="username" required></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" [(ngModel)]="password" required></label>
+        <label>Authenticator code<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" [(ngModel)]="mfaCode" required></label>
+        <button type="submit" class="button button-primary" [disabled]="elevation.invalid || busy()">Start elevated session</button>
+      </form>
+    }
+    @case ('investigation') {
+      @if (investigation(); as result) {
+        <section class="card stack">
+          <div class="row row-spaced"><div><h2>{{result.user.displayName}}</h2><p class="muted">{{'@' + result.user.username}} · {{result.user.status}}</p></div><button type="button" class="button" (click)="statusUser.set(result.user); statusChoice = ''; statusReason = ''">Change status</button></div>
+          <nav class="tabs" aria-label="Investigation topics">
+            @for (item of tabs; track item.id) { <button type="button" [class.active]="investigationTab() === item.id" [attr.aria-pressed]="investigationTab() === item.id" (click)="openTab(item.id)">{{item.name}}</button> }
+          </nav>
+          <div class="divider-list">
+            @for (item of result.items; track $index) {
+              <div class="list-row">
+                @if (investigationTab() === 'chats') {
+                  <div class="grow"><strong>{{item['title']}}</strong><p>{{item['kind']}}</p></div>
+                  @if (can('chat.review')) { <button class="button" type="button" (click)="reviewConversationId = $any(item['id']); reviewItems.set(null); reviewCursor.set(null)">Review chat</button> }
+                } @else {
+                  <dl class="record-fields">@for (field of fields(item); track field.key) { <div><dt>{{field.key}}</dt><dd>{{field.value}}</dd></div> }</dl>
+                }
+              </div>
+            } @empty { <p class="muted">No entries recorded for this view.</p> }
+          </div>
+        </section>
+        @if (reviewConversationId) {
+          <section class="card stack admin-section"><h2>Private chat review</h2><p class="muted">Enter a reason. Your identity, the conversation and the reason are recorded in the audit log.</p>
+            <form #reviewForm="ngForm" class="form-stack" (ngSubmit)="inspectChat()"><label>Reason for review<textarea name="reason" [(ngModel)]="reviewReason" minlength="12" maxlength="500" rows="2" required></textarea></label><div class="row"><button class="button button-primary" type="submit" [disabled]="reviewForm.invalid || busy()">Open audited review</button><button class="button" type="button" (click)="reviewConversationId = ''; reviewItems.set(null)">Close</button></div></form>
+            @if (reviewItems(); as messages) {
+              <div class="divider-list">@for (message of messages; track message.id) { <article class="list-row"><div class="grow"><strong>{{message.senderName}}</strong><p>{{message.createdAt | date:'medium'}}</p><p class="message-text">{{message.deletedAt ? 'Message deleted' : message.body}}</p></div></article> } @empty { <p class="muted">No messages available.</p> }</div>
+              @if (reviewCursor()) { <button type="button" class="button" [disabled]="busy()" (click)="inspectChat(reviewCursor())">Review older messages</button> }
+            }
+          </section>
+        }
+      }
+    }
+    @case ('audit') {
+      <section class="card stack">
+        @if (auditIntegrity() !== null) { <p class="notice" role="status">Audit integrity: {{auditIntegrity() === true ? 'Verified' : auditIntegrity() === false ? 'Check failed' : auditIntegrity()}}</p> }
+        <div class="divider-list">
+          @for (entry of audit(); track entry['sequence']) { <div class="list-row"><dl class="record-fields">@for (field of fields(entry); track field.key) { <div><dt>{{field.key}}</dt><dd>{{field.value}}</dd></div> }</dl></div> }
+          @empty { <p class="muted">No audited actions to display.</p> }
+        </div>
+        @if (auditCursor()) { <div><button type="button" class="button" [disabled]="busy()" (click)="moreAudit()">Load older actions</button></div> }
+      </section>
+    }
+    @case ('games') {
+      @if (gameOverview(); as games) {
+        <div class="grid-three">
+          <section class="card stack-tight"><h2>{{games.openRooms}}</h2><p class="muted">Open rooms</p></section>
+          <section class="card stack-tight"><h2>{{games.createdIn24Hours}}</h2><p class="muted">Started in the last 24 hours</p></section>
+          <section class="card stack-tight"><h2>{{games.completedIn24Hours}}</h2><p class="muted">Completed in the last 24 hours</p></section>
+        </div>
+      }
+      @if (session.current()?.mode === 'super') {
+        <section class="card divider-list admin-section" aria-label="Game rooms">
+          @for (room of rooms(); track room.id) {
+            <div class="list-row"><div class="grow"><strong>{{readable(room.gameId)}}</strong><p>{{room.playerCount}} players · {{room.updatedAt | date:'medium'}}</p></div><span class="pill">{{room.status}}</span>@if (room.status === 'lobby' || room.status === 'playing') { <button class="button button-danger" type="button" [disabled]="busy()" (click)="endRoom(room)">End room</button> }</div>
+          } @empty { <p class="muted">No recent rooms.</p> }
+        </section>
+      }
+    }
+  }
+}
+@if (statusUser(); as user) {
+  <section class="card form-stack overlay-card" aria-labelledby="status-label">
+    <h2 id="status-label">Change status for {{user.displayName}}</h2>
+    <form class="form-stack" #statusForm="ngForm" (ngSubmit)="reviewStatus()">
+      <label>Action<select name="status" [(ngModel)]="statusChoice" required><option value="">Choose action</option>@for (option of statuses; track option.id) { @if (can(option.id === 'suspended' ? 'users.suspend' : 'verification.manage')) { <option [value]="option.id">{{option.name}}</option> } }</select></label>
+      @if (statusChoice === 'suspended') { <label>Suspension in minutes<input type="number" name="suspendMinutes" [(ngModel)]="suspendMinutes" min="15" max="10080" required></label> }
+      <label>Reason<textarea name="reason" [(ngModel)]="statusReason" maxlength="300" rows="2"></textarea></label>
+      <div class="row"><button type="submit" class="button button-primary" [disabled]="statusForm.invalid || busy()">Save status</button><button type="button" class="button" (click)="statusUser.set(null)">Cancel</button></div>
+    </form>
+  </section>
+}

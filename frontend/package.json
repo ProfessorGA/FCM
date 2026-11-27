@@ -1,0 +1,35 @@
+{
+  "name": "fcm-web",
+  "version": "1.0.0",
+  "private": true,
+  "engines": { "node": ">=22.12.0 <23" },
+  "scripts": {
+    "start": "ng serve",
+    "build": "ng build",
+    "test": "ng test --watch=false",
+    "check": "tsc --noEmit -p tsconfig.app.json",
+    "vercel-build": "node scripts/configure.mjs && ng build"
+  },
+  "dependencies": {
+    "@angular/common": "~21.2.0",
+    "@angular/core": "~21.2.0",
+    "@angular/forms": "~21.2.0",
+    "@angular/platform-browser": "~21.2.0",
+    "@angular/router": "~21.2.0",
+    "@angular/service-worker": "~21.2.0",
+    "@microsoft/signalr": "^10.0.0",
+    "lucide-angular": "^0.577.0",
+    "rxjs": "^7.8.2",
+    "tslib": "^2.8.1"
+  },
+  "devDependencies": {
+    "@angular/build": "~21.2.0",
+    "@angular/cli": "~21.2.0",
+    "@angular/compiler": "~21.2.0",
+    "@angular/compiler-cli": "~21.2.0",
+    "@types/node": "^22.0.0",
+    "jsdom": "^27.0.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.0.0"
+  }
+}

@@ -1,0 +1,261 @@
+@if (page === 'overview') {
+  <section class="overview-hero">
+    <h1>Welcome, {{firstName()}}.</h1>
+    <p>Pick up a conversation, find your friends, or start a game.</p>
+    <div class="row"><a class="button button-primary" routerLink="/app/chats">Open chats</a><a class="button" routerLink="/app/games">Browse games</a></div>
+  </section>
+  <div class="grid-three overview-links">
+    <a class="card overview-link" routerLink="/app/friends"><span class="feature-icon mint"><lucide-icon [img]="icons.Users" [size]="20" /></span><h2>Your friends</h2><p>{{friends() ? friends()!.friends.length + ' in your circle' : 'Find your circle'}}</p></a>
+    <a class="card overview-link" routerLink="/app/invitations"><span class="feature-icon violet"><lucide-icon [img]="icons.Gamepad2" [size]="20" /></span><h2>Game invitations</h2><p>Pick up where you left off.</p></a>
+    <a class="card overview-link" routerLink="/app/notifications"><span class="feature-icon ember"><lucide-icon [img]="icons.Bell" [size]="20" /></span><h2>Notifications</h2><p>Catch up on new activity.</p></a>
+  </div>
+  @if (session.current()?.status === 'pending') {
+    <p class="notice" role="status">Your email is verified. Account review is pending.</p>
+  }
+} @else {
+  <header class="page-head"><h1>{{heading[0]}}</h1><p>{{heading[1]}}</p></header>
+}
+
+@if (problem()) { <p class="notice error" role="alert">{{problem()}} @if (page !== 'search') { <button class="text-button" type="button" (click)="load()">Refresh</button> }</p> }
+@if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+@if (loading() && page !== 'overview') {
+  <p class="notice" role="status"><span class="spinner" aria-hidden="true"></span> Loading…</p>
+} @else if (page !== 'overview') {
+  @if (['profile','appearance','notification-settings','blocked','devices'].includes(page)) {
+    <nav class="tabs" aria-label="Settings">
+      <a routerLink="/app/profile" routerLinkActive="active" ariaCurrentWhenActive="page">Profile</a>
+      <a routerLink="/app/appearance" routerLinkActive="active" ariaCurrentWhenActive="page">Appearance</a>
+      <a routerLink="/app/notification-settings" routerLinkActive="active" ariaCurrentWhenActive="page">Notifications</a>
+      <a routerLink="/app/devices" routerLinkActive="active" ariaCurrentWhenActive="page">Devices &amp; sessions</a>
+      <a routerLink="/app/blocked" routerLinkActive="active" ariaCurrentWhenActive="page">Blocked users</a>
+      <a routerLink="/app/game-stats">Game stats</a>
+    </nav>
+  }
+  @switch (page) {
+    @case ('friends') {
+      <nav class="tabs" aria-label="Friends"><a routerLink="/app/friends" [class.active]="!requestPath">Your circle</a><a routerLink="/app/requests" [class.active]="requestPath">Requests@if (friends()?.received?.length) { ({{friends()?.received?.length}}) }</a><a routerLink="/app/search">Find friends</a></nav>
+      @if (friends(); as circle) {
+        @if (requestPath) {
+          <div class="grid-two">
+            <section class="card stack-tight"><h2>Received</h2>
+              @for (req of circle.received; track req.id) {
+                <div class="list-row"><span class="avatar" aria-hidden="true">{{req.user.displayName[0]}}</span><div class="grow"><strong>{{req.user.displayName}}</strong><p>{{'@' + req.user.username}}</p></div>
+                  <button type="button" class="button button-primary" [disabled]="actionPending()" (click)="requestAction(req.id, 'accept')">Accept</button>
+                  <button type="button" class="button button-quiet" [disabled]="actionPending()" (click)="requestAction(req.id, 'reject')">Decline</button></div>
+              } @empty { <p class="muted">No incoming requests.</p> }
+            </section>
+            <section class="card stack-tight"><h2>Sent</h2>
+              @for (req of circle.sent; track req.id) {
+                <div class="list-row"><span class="avatar" aria-hidden="true">{{req.user.displayName[0]}}</span><div class="grow"><strong>{{req.user.displayName}}</strong><p>{{'@' + req.user.username}}</p></div><button type="button" class="button button-quiet" [disabled]="actionPending()" (click)="requestAction(req.id, 'cancel')">Cancel</button></div>
+              } @empty { <p class="muted">No outgoing requests.</p> }
+            </section>
+          </div>
+        } @else if (circle.friends.length) {
+          <div class="card divider-list">
+            @for (friend of circle.friends; track friend.id) {
+              <div class="list-row">
+                <span class="avatar" aria-hidden="true">{{friend.displayName[0]}}</span><div class="grow"><strong>{{friend.displayName}}</strong><p>{{'@' + friend.username}} @if (realtime.state() === 'connected' && realtime.presence()[friend.id]) { · Online }</p></div>
+                <button class="button" type="button" [disabled]="actionPending()" (click)="openChat(friend)">Message</button>
+                <button class="button button-quiet" type="button" (click)="reportUser = friend">Report</button>
+                <button class="button button-quiet button-danger" type="button" [disabled]="actionPending()" (click)="block(friend, true)">Block</button>
+              </div>
+            }
+          </div>
+        } @else {
+          <div class="card empty"><lucide-icon [img]="icons.Users" /><h2>Start your circle</h2><p>Find a friend by username to send your first request.</p><a class="button button-primary" routerLink="/app/search">Find friends</a></div>
+        }
+      }
+    }
+    @case ('search') {
+      <div class="card stack">
+        <form class="row" (ngSubmit)="search()"><label class="sr-only" for="people-query">Username</label><div class="grow"><input id="people-query" name="query" placeholder="Search usernames" minlength="2" maxlength="40" [(ngModel)]="searchText" required></div><button class="button" [disabled]="actionPending() || searchText.trim().length < 2" type="submit">Search</button></form>
+        @if (found(); as results) {
+          <div class="divider-list">
+            @for (person of results; track person.id) {
+              <div class="list-row"><span class="avatar" aria-hidden="true">{{person.displayName[0]}}</span><div class="grow"><strong>{{person.displayName}}</strong><p>{{'@' + person.username}}</p></div><button class="button" type="button" [disabled]="actionPending()" (click)="request(person)"><lucide-icon [img]="icons.UserPlus" [size]="16" /> Add friend</button><button class="button button-quiet" type="button" (click)="reportUser = person">Report</button></div>
+            } @empty { <p class="muted">No matching usernames.</p> }
+          </div>
+        }
+      </div>
+      <nav class="tabs admin-section" aria-label="Quick links">
+        <a routerLink="/app/chats">Chats</a><a routerLink="/app/groups">Groups</a><a routerLink="/app/games">Games</a><a routerLink="/app/profile">Settings</a>
+      </nav>
+    }
+    @case ('blocked') {
+      @if (friends(); as circle) {
+        <section class="card divider-list">
+          @for (person of circle.blocked; track person.id) {
+            <div class="list-row"><span class="avatar" aria-hidden="true">{{person.displayName[0]}}</span><div class="grow"><strong>{{person.displayName}}</strong><p>{{'@' + person.username}}</p></div><button class="button" type="button" [disabled]="actionPending()" (click)="block(person, false)">Unblock</button></div>
+          } @empty { <p class="muted">You haven’t blocked any users.</p> }
+        </section>
+      }
+    }
+    @case ('notifications') {
+      <div class="stack">
+        @if (groupInvites().length) {
+          <section class="card stack-tight"><h2>Group invitations</h2>
+            @for (invite of groupInvites(); track invite.id) {
+              <div class="list-row"><div class="grow"><strong>{{invite.title}}</strong><p>Expires {{invite.expiresAt | date:'medium'}}</p></div>
+                <button type="button" class="button button-primary" [disabled]="actionPending()" (click)="acceptGroup(invite, true)">Accept</button>
+                <button type="button" class="button" [disabled]="actionPending()" (click)="acceptGroup(invite, false)">Decline</button>
+              </div>
+            }
+          </section>
+        }
+        <section class="card divider-list" aria-label="Account notifications">
+          @for (item of notifications(); track item.id) {
+            <div class="list-row"><span class="feature-icon violet"><lucide-icon [img]="icons.Bell" [size]="19" /></span><div class="grow"><strong>{{readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div>@if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }</div>
+          } @empty { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> }
+        </section>
+      </div>
+    }
+    @case ('activity') {
+      <section class="card divider-list" aria-label="Recent activity">
+        @for (item of activity(); track item.id) {
+          <div class="list-row"><span class="feature-icon mint"><lucide-icon [img]="icons.Activity" [size]="19" /></span><div class="grow"><strong>{{readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div></div>
+        } @empty { <p class="muted">No recent activity.</p> }
+      </section>
+    }
+    @case ('profile') {
+      <div class="grid-two">
+        @if (profile(); as account) {
+          <section class="card stack">
+            <div class="row"><span class="avatar big" aria-hidden="true">{{account.displayName[0]}}</span><div><h2>{{account.displayName}}</h2><p class="muted">{{'@' + account.username}} · {{account.email}}</p></div></div>
+            <form #profileForm="ngForm" class="form-stack" (ngSubmit)="saveProfile()">
+              <label>Display name<input name="displayName" [(ngModel)]="account.displayName" maxlength="60" required></label>
+              <label>Full name<input name="fullName" [(ngModel)]="account.fullName" maxlength="100" required></label>
+              <label class="check-label"><input type="checkbox" name="discoverable" [(ngModel)]="account.discoverable"><span>Let people find me by username</span></label>
+              <button type="submit" class="button button-primary" [disabled]="actionPending() || profileForm.invalid">Save profile</button>
+            </form>
+          </section>
+        }
+        <section class="card stack"><h2>Game-only credentials</h2><p class="muted">Use a separate username and nickname to enter your games-only space.</p>
+          <form #demoForm="ngForm" class="form-stack" (ngSubmit)="createDemo()">
+            <label>Username<input name="demoUsername" autocomplete="off" [(ngModel)]="demoUsername" pattern="[a-zA-Z][a-zA-Z0-9_.-]{2,29}" maxlength="30" required></label>
+            <label>Public nickname<input name="demoName" [(ngModel)]="demoName" maxlength="40" required></label>
+            <label>Password<input type="password" name="demoPassword" autocomplete="new-password" [(ngModel)]="demoPassword" minlength="12" maxlength="128" required></label>
+            <button class="button" type="submit" [disabled]="actionPending() || demoForm.invalid">Save game-only credentials</button>
+          </form>
+        </section>
+        @if (mfaEnabled() !== null) {
+          <section class="card stack"><h2>Two-step verification</h2>
+            <p class="muted">{{mfaEnabled() ? 'Your authenticator or a recovery code is required at sign-in.' : 'Add an authenticator to protect your Main account.'}}</p>
+            @if (mfaSetup(); as setup) {
+              <div class="notice"><div>Enter this key in your authenticator app. It expires at {{setup.expiresAt | date:'shortTime'}}.<br><code class="wrap-code">{{setup.secret}}</code></div></div>
+            }
+            <form #mfaForm="ngForm" class="form-stack" (ngSubmit)="mfaEnabled() || mfaSetup() ? changeMfa() : beginMfa()">
+              <label>Current password<input name="mfaPassword" type="password" autocomplete="current-password" maxlength="128" [(ngModel)]="mfaPassword" required></label>
+              @if (mfaSetup() || mfaEnabled()) {
+                <label>Authenticator or recovery code<input name="mfaCode" autocomplete="one-time-code" maxlength="43" [(ngModel)]="mfaCode" required></label>
+              }
+              <button type="submit" class="button" [disabled]="mfaForm.invalid || actionPending()">{{mfaEnabled() ? 'Turn off verification' : mfaSetup() ? 'Confirm setup' : 'Set up authenticator'}}</button>
+            </form>
+            @if (mfaRecovery().length) {
+              <div class="notice positive" role="status">Store your recovery codes somewhere safe. Each code works once.</div>
+              <ul>@for (code of mfaRecovery(); track code) { <li><code class="wrap-code">{{code}}</code></li> }</ul>
+              <button class="button button-quiet" type="button" (click)="mfaRecovery.set([])">Done</button>
+            }
+          </section>
+        }
+      </div>
+    }
+    @case ('privacy') {
+      @if (privacy(); as current) {
+        <div class="grid-two">
+          <section class="card stack"><h2>Analytics consent</h2><p class="muted">Essential security and service logs are used to operate FCM. Optional analytics cover visits and feature use within FCM.</p>
+            <form class="stack" (ngSubmit)="savePrivacy()">
+              <label class="check-label"><input type="checkbox" name="analytics" [(ngModel)]="current.analyticsAccepted"><span>Allow optional usage analytics</span></label>
+              <button class="button button-primary" type="submit" [disabled]="actionPending()">Save consent</button>
+            </form>
+          </section>
+          <section class="card stack"><h2>Chat visibility</h2><p class="muted">{{current.chatReviewDisclosure}}</p><a class="button" routerLink="/privacy">Read the privacy notice</a><a class="button button-quiet" routerLink="/app/devices">Review active sessions</a></section>
+        </div>
+      }
+    }
+    @case ('appearance') {
+      @if (preferences(); as current) {
+        <form class="card form-stack" #appearanceForm="ngForm" (ngSubmit)="savePreferences()">
+          <label>Theme<select name="theme" [(ngModel)]="current.theme"><option value="dark">Dark</option><option value="light">Light</option><option value="system">Follow device</option></select></label>
+          <label class="check-label"><input type="checkbox" name="compact" [(ngModel)]="current.compact"><span>Compact spacing</span></label>
+          <label>Browser tab title<input name="tabTitle" [(ngModel)]="current.tabTitle" maxlength="40" placeholder="FCM · Your friends, together."></label>
+          <label>Browser tab icon<select name="tabIcon" [ngModel]="current.tabIcon ?? ''" (ngModelChange)="current.tabIcon = $event || null"><option value="">FCM logo</option>@for (icon of tabIcons; track icon) { <option [value]="icon">{{readable(icon)}}</option> }</select></label>
+          <button class="button button-primary" type="submit" [disabled]="appearanceForm.invalid || actionPending()">Save appearance</button>
+        </form>
+      }
+    }
+    @case ('notification-settings') {
+      @if (preferences(); as current) {
+        <section class="card stack">
+          <h2>Browser notifications</h2>
+          @if (pushSettings(); as push) {
+            @if (push.publicKey && pwa.supported) {
+              <div class="row"><button class="button" type="button" [disabled]="actionPending()" (click)="togglePush()">{{pushSubscribed() ? 'Turn off on this browser' : 'Enable on this browser'}}</button></div>
+            } @else {
+              <p class="muted">{{push.publicKey ? 'Your browser or this installation does not currently support push. You can still read updates in Notifications.' : 'Browser push is unavailable on this server. You can still read updates in Notifications.'}}</p>
+            }
+          }
+          <form class="form-stack" (ngSubmit)="savePreferences()">
+            @if (pushSettings(); as push) {
+              <label class="check-label"><input type="checkbox" name="friendPush" [(ngModel)]="push.categories.friends"><span>Friend updates</span></label>
+              <label class="check-label"><input type="checkbox" name="groupPush" [(ngModel)]="push.categories.groups"><span>Group updates</span></label>
+            }
+            <label class="check-label"><input type="checkbox" name="previews" [(ngModel)]="current.notificationPreviews"><span>Allow sender or content in previews where available</span></label>
+            <button class="button button-primary" type="submit" [disabled]="actionPending()">Save notification preferences</button>
+          </form>
+        </section>
+      }
+    }
+    @case ('devices') {
+      <div class="grid-two">
+        <section class="card stack"><h2>Active sessions</h2>
+          @for (active of sessions(); track active.id) {
+            <div class="list-row"><span class="feature-icon violet"><lucide-icon [img]="icons.Monitor" [size]="19" /></span><div class="grow"><strong>{{active.label}}</strong><p>Expires {{active.expiresAt | date:'medium'}}</p></div>@if (active.isCurrent) { <span class="pill">This session</span> } @else { <button type="button" class="button button-danger" [disabled]="actionPending()" (click)="revokeSession(active)">Revoke</button> }</div>
+          } @empty { <p class="muted">No sessions to display.</p> }
+        </section>
+        <section class="card stack"><h2>Trusted devices</h2>
+          @for (device of devices(); track device.id) {
+            <div class="list-row"><div class="grow"><strong>{{device.label}}</strong><p>{{device.createdAt | date:'mediumDate'}}</p></div>@if (device.isCurrent) { <span class="pill">This device</span> }<button type="button" class="button button-quiet" [disabled]="actionPending()" (click)="removeDevice(device)">Remove</button></div>
+          } @empty { <p class="muted">No trusted devices yet.</p> }
+          <form class="row" (ngSubmit)="enrollDevice()"><div class="grow"><label class="sr-only" for="device-label">Device name</label><input id="device-label" name="label" [(ngModel)]="deviceLabel" placeholder="Name this device" maxlength="60" required></div><button class="button" type="submit" [disabled]="!deviceLabel.trim() || actionPending()">Trust device</button></form>
+        </section>
+        <section class="card stack"><h2>Transfer history access</h2><p class="muted">If your account requires trusted-device verification, use a one-time code on the new device.</p>
+          @if (profile(); as current) {
+            @if (current.requireTrustedHistory !== undefined) {
+              <form class="stack-tight" (ngSubmit)="saveTrustedHistory()">
+                <label class="check-label"><input type="checkbox" name="requireTrustedHistory" [(ngModel)]="current.requireTrustedHistory"><span>Require a trusted device to open chat history</span></label>
+                <button type="submit" class="button" [disabled]="actionPending()">Save history policy</button>
+              </form>
+            }
+          }
+          <button type="button" class="button" [disabled]="actionPending()" (click)="startTransfer()">Generate transfer code</button>
+          @if (transfer(); as value) { <div class="notice" role="status"><div><strong>Expires {{value.expiresAt | date:'shortTime'}}</strong><br><code class="wrap-code">{{value.token}}</code></div></div> }
+          <form class="row" (ngSubmit)="recoverDevice()"><div class="grow"><label class="sr-only" for="recovery-code">Transfer code</label><input id="recovery-code" type="password" name="code" [(ngModel)]="recoveryCode" placeholder="Transfer code" required></div><button class="button" type="submit" [disabled]="!recoveryCode.trim() || actionPending()">Use code</button></form>
+        </section>
+        <section class="card stack"><h2>Security alerts</h2>
+          @for (alert of alerts(); track alert.id) { <div class="list-row"><div><strong>{{readable(alert.kind)}}</strong><p>{{alert.occurredAt | date:'medium'}}</p></div></div> }
+          @empty { <p class="muted">No recent alerts.</p> }
+        </section>
+      </div>
+    }
+    @case ('help') {
+      <div class="grid-two">
+        <section class="card stack"><h2>Send feedback</h2>
+          <form #supportForm="ngForm" class="form-stack" (ngSubmit)="feedbackSupport()"><label>Your message<textarea name="support" [(ngModel)]="supportText" minlength="10" maxlength="2000" rows="5" required></textarea></label><button class="button button-primary" type="submit" [disabled]="supportForm.invalid || actionPending()">Send feedback</button></form>
+        </section>
+        <section class="card stack"><h2>Install FCM</h2><p class="muted">Use your browser’s Install or Add to Home Screen option when available. On iOS, look for Add to Home Screen in Safari’s Share menu.</p>
+          @if (pwa.installEvent()) { <button type="button" class="button" (click)="pwa.install()">Install FCM</button> }
+          <a class="button button-quiet" routerLink="/help">Read help topics</a>
+        </section>
+      </div>
+    }
+  }
+}
+@if (reportUser; as target) {
+  <section class="card form-stack overlay-card" aria-labelledby="report-label">
+    <h2 id="report-label">Report {{target.displayName}}</h2>
+    <form #reportForm="ngForm" class="form-stack" (ngSubmit)="report()">
+      <label>Details<textarea name="reason" [(ngModel)]="reportDetails" minlength="10" maxlength="2000" rows="3" required></textarea></label>
+      <div class="row"><button class="button button-primary" type="submit" [disabled]="reportForm.invalid || actionPending()">Send report</button><button class="button" type="button" (click)="reportUser = null; reportDetails = ''">Cancel</button></div>
+    </form>
+  </section>
+}

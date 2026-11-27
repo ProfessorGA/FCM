@@ -1,0 +1,349 @@
+import { DatePipe } from '@angular/common';
+import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Activity, ClipboardList, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Users } from 'lucide-angular';
+import { Api, errorMessage, query, SessionStore } from './core';
+import { Realtime } from './realtime';
+
+interface AdminOverview {
+  users: number; pending: number; conversations: number; messageCount: number; openReports: number; activeToday: number;
+}
+interface AdminUser {
+  id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string;
+}
+interface UserPage { items: AdminUser[]; nextCursor: string | null }
+interface AdminAccount {
+  id: string; username: string; status: 'approved' | 'suspended'; createdAt: string;
+  maySuspend: boolean; mayRevokeSessions: boolean;
+}
+interface AdminPage { items: AdminAccount[]; nextCursor: string | null }
+interface Support { id: string; kind: string; status: string; createdAt: string; subjectId?: string; reporterId?: string; details?: string }
+interface GamesOverview { openRooms: number; createdIn24Hours: number; completedIn24Hours: number; openByGame: Record<string, number> }
+interface AdminAnalytics {
+  devices: { browser: string; operatingSystem: string; count: number }[];
+  publicAreas: { page: string; count: number; seconds: number }[];
+  registered: number;
+  verified: number;
+  optionalAnalyticsAccounts: number;
+  activeAccountsToday: number;
+}
+interface RoomAdmin { id: string; gameId: string; status: string; playerCount: number; updatedAt: string }
+interface ReviewMessage { id: string; senderName: string; body: string | null; createdAt: string; deletedAt: string | null }
+interface ReviewPage { items: ReviewMessage[]; nextCursor: string | null }
+interface Investigation { user: AdminUser; tab: string; items: Record<string, unknown>[] }
+interface Health { database: string; pendingDeliveryEvents: number; mostRecentMaintenance: string | null }
+interface AuditPage { integrity: boolean | string; items: Record<string, unknown>[]; nextCursor: string | null }
+
+const headings: Record<string, [string, string]> = {
+  overview: ['Operations overview', 'Account verification, service activity, and game health.'],
+  users: ['User management', 'Review verification and account status.'],
+  support: ['Reports & support', 'Review reports and support requests.'],
+  health: ['System health', 'Check whether the API is responding.'],
+  profile: ['Admin profile', 'Review your current access and permissions.'],
+  elevate: ['Elevate access', 'Use your separate Super Admin credential and authenticator code.'],
+  investigation: ['User investigation', 'Sensitive views are recorded in the audit log.'],
+  audit: ['Audit log', 'Review audited administration and security activity.'],
+  games: ['Game rooms', 'Monitor active game rooms and moderation controls.'],
+  admins: ['Admin accounts', 'Provision Normal Admin accounts and manage their permissions.'],
+};
+
+const investigationTabs = [
+  { id: 'overview', name: 'Overview' }, { id: 'sessions', name: 'Logins & sessions' },
+  { id: 'activity', name: 'Activity timeline' }, { id: 'chats', name: 'Chats & groups' },
+  { id: 'games', name: 'Games' }, { id: 'security', name: 'Security' }, { id: 'reports', name: 'Reports' },
+];
+const statusOptions = [
+  { id: 'approved', name: 'Approve' }, { id: 'rejected', name: 'Reject' },
+  { id: 'reverification', name: 'Request reverification' }, { id: 'suspended', name: 'Suspend' },
+];
+const safeDetailKeys = [
+  'id', 'userId', 'sessionId', 'username', 'displayName', 'kind', 'status', 'createdAt', 'occurredAt', 'expiresAt',
+  'revokedAt', 'lastSeenAt', 'label', 'role', 'mode', 'verifiedAt', 'emailVerifiedAt', 'action', 'reason',
+  'updatedAt', 'memberCount', 'gameId', 'nickname', 'result', 'actorId', 'resourceId', 'targetId', 'sequence',
+  'previousHash', 'hash', 'conversationId',
+];
+
+@Component({
+  selector: 'fcm-admin',
+  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule],
+  templateUrl: './admin.html',
+})
+export class Admin {
+  private readonly api = inject(Api);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly realtime = inject(Realtime);
+  private readonly destroyed = inject(DestroyRef);
+  readonly session = inject(SessionStore);
+  readonly page = this.route.snapshot.data['page'] as string;
+  readonly heading = headings[this.page];
+  readonly icons = { Activity, ClipboardList, Gamepad2, LockKeyhole, MessageCircle, ShieldCheck, Users };
+  readonly loading = signal(true);
+  readonly busy = signal(false);
+  readonly problem = signal('');
+  readonly feedback = signal('');
+  readonly overview = signal<AdminOverview | null>(null);
+  readonly users = signal<AdminUser[]>([]);
+  readonly adminAccounts = signal<AdminAccount[]>([]);
+  readonly adminCursor = signal<string | null>(null);
+  readonly provisioning = signal(false);
+  readonly editingAdmin = signal<AdminAccount | null>(null);
+  readonly userCursor = signal<string | null>(null);
+  readonly auditCursor = signal<string | null>(null);
+  readonly support = signal<Support[]>([]);
+  readonly selectedReport = signal<Support | null>(null);
+  readonly gameOverview = signal<GamesOverview | null>(null);
+  readonly analytics = signal<AdminAnalytics | null>(null);
+  readonly rooms = signal<RoomAdmin[]>([]);
+  readonly health = signal<Health | null>(null);
+  readonly audit = signal<Record<string, unknown>[]>([]);
+  readonly auditIntegrity = signal<boolean | string | null>(null);
+  readonly investigation = signal<Investigation | null>(null);
+  readonly investigationTab = signal('overview');
+  readonly reviewItems = signal<ReviewMessage[] | null>(null);
+  readonly reviewCursor = signal<string | null>(null);
+  readonly statusUser = signal<AdminUser | null>(null);
+  readonly statuses = statusOptions;
+  readonly tabs = investigationTabs;
+  readonly adminUserId = this.route.snapshot.paramMap.get('id');
+  private investigationVersion = 0;
+  username = '';
+  password = '';
+  mfaCode = '';
+  statusChoice = '';
+  statusReason = '';
+  suspendMinutes = 1440;
+  searchName = '';
+  reviewReason = '';
+  reviewConversationId = '';
+  adminUsername = '';
+  adminPassword = '';
+  adminActive = true;
+  adminMaySuspend = false;
+  adminMayRevoke = false;
+
+  constructor() {
+    const sync = this.realtime.syncWith(async () => {
+      if (this.page === 'investigation' && this.investigationTab() === 'activity') await this.loadInvestigation();
+    });
+    this.destroyed.onDestroy(sync);
+    effect(() => {
+      const event = this.realtime.event();
+      if (event?.name === 'ActivityChanged' && this.page === 'investigation' && this.investigationTab() === 'activity') {
+        void this.loadInvestigation().catch(() => undefined);
+      }
+    });
+    void this.load();
+  }
+
+  can(permission: string) {
+    const active = this.session.current();
+    return active?.mode === 'super' || !!active?.permissions.includes(permission);
+  }
+
+  async load() {
+    this.loading.set(true);
+    this.problem.set('');
+    try {
+      switch (this.page) {
+        case 'overview': {
+          const [overview, games, analytics] = await Promise.all([
+            this.api.get<AdminOverview>('/admin/overview'),
+            this.api.get<GamesOverview>('/admin/games/overview'),
+            this.api.get<AdminAnalytics>('/admin/analytics').catch(() => null),
+          ]);
+          this.overview.set(overview);
+          this.gameOverview.set(games);
+          this.analytics.set(analytics);
+          break;
+        }
+        case 'users': await this.loadUsers(); break;
+        case 'admins': await this.loadAdminAccounts(); break;
+        case 'support': this.support.set(await this.api.get<Support[]>('/admin/support')); break;
+        case 'health': this.health.set(await this.api.get<Health>('/admin/health')); break;
+        case 'audit': await this.loadAudit(); break;
+        case 'investigation': await this.loadInvestigation(); break;
+        case 'games': await this.loadGames(); break;
+      }
+    } catch (error) { this.problem.set(errorMessage(error)); }
+    finally { this.loading.set(false); }
+  }
+
+  async elevate() {
+    await this.run(async () => {
+      try {
+        await this.session.elevate(this.username.trim(), this.password, this.mfaCode.trim());
+        await this.router.navigateByUrl('/super-admin', { replaceUrl: true });
+      } finally { this.password = this.mfaCode = ''; }
+    });
+  }
+
+  async exit() {
+    await this.run(async () => {
+      await this.session.exitElevation();
+      await this.router.navigateByUrl('/admin', { replaceUrl: true });
+    });
+  }
+
+  async reviewStatus() {
+    const user = this.statusUser();
+    const status = this.statusChoice;
+    if (!user || !status) return;
+    await this.run(async () => {
+      await this.api.patch('/admin/users/' + user.id, {
+        status, reason: this.statusReason.trim() || null, suspendMinutes: status === 'suspended' ? this.suspendMinutes : null,
+      });
+      this.statusUser.set(null);
+      this.statusChoice = this.statusReason = '';
+      if (this.page === 'investigation') await this.loadInvestigation();
+      else await this.loadUsers();
+      this.feedback.set('Account status updated.');
+    });
+  }
+
+  async revoke(user: AdminUser) {
+    await this.run(async () => {
+      await this.api.post('/admin/users/' + user.id + '/revoke-sessions');
+      this.feedback.set('User sessions revoked.');
+    });
+  }
+
+  async search(more = false) { await this.run(() => this.loadUsers(more ? this.userCursor() : null)); }
+  async moreAdmins() { await this.run(() => this.loadAdminAccounts(this.adminCursor())); }
+  openAdminForm(account: AdminAccount | null = null) {
+    this.editingAdmin.set(account);
+    this.provisioning.set(!account);
+    this.adminUsername = account?.username ?? '';
+    this.adminPassword = '';
+    this.adminActive = account?.status !== 'suspended';
+    this.adminMaySuspend = account?.maySuspend ?? false;
+    this.adminMayRevoke = account?.mayRevokeSessions ?? false;
+  }
+
+  closeAdminForm() {
+    this.editingAdmin.set(null);
+    this.provisioning.set(false);
+    this.adminPassword = '';
+  }
+
+  async saveAdmin() {
+    const account = this.editingAdmin();
+    const grants = { maySuspend: this.adminMaySuspend, mayRevokeSessions: this.adminMayRevoke };
+    await this.run(async () => {
+      try {
+        if (account) {
+          const updated = await this.api.patch<AdminAccount>('/super-admin/admins/' + account.id, {
+            ...grants, active: this.adminActive, password: this.adminPassword || undefined,
+          });
+          this.adminAccounts.update(items => items.map(item => item.id === updated.id ? updated : item));
+          this.feedback.set('Admin account updated.');
+        } else {
+          const created = await this.api.post<AdminAccount>('/super-admin/admins', {
+            ...grants, username: this.adminUsername.trim(), password: this.adminPassword,
+          });
+          this.adminAccounts.update(items => [created, ...items]);
+          this.feedback.set('Admin account created.');
+        }
+        this.closeAdminForm();
+      } finally { this.adminPassword = ''; }
+    });
+  }
+  async moreAudit() { await this.run(() => this.loadAudit(this.auditCursor())); }
+  async openReport(id: string) {
+    await this.run(async () => this.selectedReport.set(await this.api.get<Support>('/super-admin/support/' + id)));
+  }
+  async resolveReport(status: 'open' | 'resolved') {
+    const report = this.selectedReport();
+    if (!report) return;
+    await this.run(async () => {
+      await this.api.patch('/super-admin/support/' + report.id, { status });
+      this.selectedReport.set(null);
+      this.support.set(await this.api.get<Support[]>('/admin/support'));
+    });
+  }
+  async openTab(tab: string) {
+    this.investigationTab.set(tab);
+    this.reviewItems.set(null);
+    this.reviewCursor.set(null);
+    this.reviewConversationId = this.reviewReason = '';
+    this.loading.set(true);
+    try { await this.loadInvestigation(); }
+    catch (error) { this.problem.set(errorMessage(error)); }
+    finally { this.loading.set(false); }
+  }
+
+  async inspectChat(before?: string | null) {
+    const conversationId = this.reviewConversationId;
+    const reason = this.reviewReason.trim();
+    if (!conversationId || reason.length < 12) return;
+    await this.run(async () => {
+      const review = await this.api.post<ReviewPage>('/super-admin/conversations/' + conversationId + '/review', { reason, before: before || null });
+      this.reviewItems.update(items => before ? [...(items ?? []), ...review.items] : review.items);
+      this.reviewCursor.set(review.nextCursor);
+    });
+  }
+
+  async endRoom(room: RoomAdmin) {
+    await this.run(async () => {
+      await this.api.post('/super-admin/games/rooms/' + room.id + '/end');
+      await this.loadGames();
+      this.feedback.set('Room ended.');
+    });
+  }
+
+  fields(record: Record<string, unknown>) {
+    return safeDetailKeys.filter(key => typeof record[key] === 'string' || typeof record[key] === 'number')
+      .map(key => ({ key: this.readable(key), value: record[key] }));
+  }
+
+  readable(value: string) {
+    return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, first => first.toUpperCase());
+  }
+
+  private async loadUsers(after?: string | null) {
+    const page = await this.api.get<UserPage>('/admin/users' + query({ after, q: this.searchName.trim() }));
+    this.users.update(previous => after ? [...previous, ...page.items] : page.items);
+    this.userCursor.set(page.nextCursor);
+  }
+
+  private async loadAdminAccounts(after?: string | null) {
+    const page = await this.api.get<AdminPage>('/super-admin/admins' + query({ after }));
+    this.adminAccounts.update(previous => {
+      if (!after) return page.items;
+      const existing = new Set(previous.map(item => item.id));
+      return [...previous, ...page.items.filter(item => !existing.has(item.id))];
+    });
+    this.adminCursor.set(page.nextCursor);
+  }
+
+  private async loadInvestigation() {
+    const sequence = ++this.investigationVersion;
+    const result = await this.api.get<Investigation>('/super-admin/users/' + this.adminUserId + '/investigation' + query({ tab: this.investigationTab() }));
+    if (sequence === this.investigationVersion) this.investigation.set(result);
+  }
+
+  private async loadAudit(after?: string | null) {
+    const result = await this.api.get<AuditPage>('/super-admin/audit' + query({ before: after }));
+    this.audit.update(previous => after ? [...previous, ...result.items] : result.items);
+    this.auditCursor.set(result.nextCursor);
+    this.auditIntegrity.set(result.integrity);
+  }
+
+  private async loadGames() {
+    this.gameOverview.set(await this.api.get<GamesOverview>('/admin/games/overview'));
+    if (this.session.current()?.mode === 'super') {
+      this.rooms.set(await this.api.get<RoomAdmin[]>('/super-admin/games/rooms'));
+    }
+  }
+
+  private async run(action: () => Promise<void>) {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.problem.set('');
+    this.feedback.set('');
+    try { await action(); }
+    catch (error) { this.problem.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
+  }
+}

@@ -1,0 +1,53 @@
+<div class="landing">
+  <fcm-public-header />
+  <main id="main-content" class="wrap">
+    <section class="landing-hero" aria-labelledby="landing-title">
+      <div class="hero-copy">
+        <p class="kicker"><span class="tiny-star" aria-hidden="true">✦</span> THE FRIENDS CLUB</p>
+        <h1 id="landing-title">Your friends,<br><em>together.</em></h1>
+        <p>A private place to catch up, make plans, and turn a quiet night into game night.</p>
+        <div class="hero-actions">
+          <a class="button button-primary" routerLink="/register">Create an account</a>
+          <a class="button" routerLink="/login">Sign in</a>
+        </div>
+      </div>
+      <div class="hero-visual" aria-hidden="true">
+        <div class="hero-grid"></div>
+        <div class="hero-orbit orbit-one"></div><div class="hero-orbit orbit-two"></div>
+        <span class="hero-spark spark-one">✳</span><span class="hero-spark spark-two">✦</span>
+        <div class="hero-card game-preview">
+          <div class="game-preview-head"><span class="preview-icon"><lucide-icon [img]="icons.Gamepad2" [size]="22" /></span><span>Game night<strong>Tic-Tac-Toe</strong></span></div>
+          <div class="preview-board">
+            <span class="x">×</span><span class="o">○</span><span></span>
+            <span></span><span class="x">×</span><span class="o">○</span>
+            <span class="o">○</span><span></span><span class="x">×</span>
+          </div>
+          <div class="game-preview-foot"><span class="preview-dot"></span> Rematch?</div>
+        </div>
+        <div class="hero-card chat-preview">
+          <span class="preview-avatar">M</span>
+          <div><strong>Game Night</strong><span>One more round?</span></div>
+          <lucide-icon [img]="icons.MessageCircle" [size]="20" />
+        </div>
+      </div>
+    </section>
+    <section class="landing-features" aria-label="What you can do in FCM">
+      <article>
+        <span class="feature-icon mint"><lucide-icon [img]="icons.MessageCircle" [size]="21" /></span>
+        <h2>Stay in touch</h2><p>Pick up conversations in direct messages or with the whole group.</p>
+      </article>
+      <article>
+        <span class="feature-icon violet"><lucide-icon [img]="icons.Gamepad2" [size]="21" /></span>
+        <h2>Play a round</h2><p>Join a friend’s room or start a match from seven familiar games.</p>
+      </article>
+      <article>
+        <span class="feature-icon ember"><lucide-icon [img]="icons.LockKeyhole" [size]="21" /></span>
+        <h2>Set your boundaries</h2><p>Choose your session length, privacy settings, and notification preferences.</p>
+      </article>
+    </section>
+  </main>
+  <footer class="public-footer wrap">
+    <a class="brand" routerLink="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> FCM</a>
+    <a routerLink="/privacy">Privacy &amp; consent</a><a routerLink="/help">Help</a>
+  </footer>
+</div>
