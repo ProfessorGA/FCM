@@ -1,0 +1,193 @@
+using FriendsPlatform.Domain.Games;
+using FriendsPlatform.Infrastructure.Games;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace FriendsPlatform.Tests.Games;
+
+public sealed class GamesPostgresTests
+{
+    [GamesDatabaseFact]
+    public async Task ConcurrentMovesCommitOnceAndTheSameOperationCanBeRetriedAfterReconnect()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var (first, _, room) = await MakePlayingRoomAsync(options);
+            var firstMove = new SubmitGameMove(Guid.NewGuid(), room.Version, "place", 0);
+            var secondMove = new SubmitGameMove(Guid.NewGuid(), room.Version, "place", 1);
+            var raced = await Task.WhenAll(TryMoveAsync(options, first, room.Id, firstMove),
+                TryMoveAsync(options, first, room.Id, secondMove));
+            Assert.Single(raced, result => result.Outcome == 200);
+            Assert.Single(raced, result => result.Outcome == 409);
+
+            await using var reopened = new GamesDbContext(options);
+            var rooms = new GameRoomService(reopened, TimeProvider.System);
+            var committed = raced.Single(result => result.Outcome == 200).Move;
+            var after = await rooms.MoveAsync(first, room.Id, committed, default);
+            Assert.Equal(room.Version + 1, after.Version);
+            Assert.Equal(0, after.State!.Board![committed.Index!.Value]);
+            Assert.Equal(1, await reopened.Moves.CountAsync());
+        });
+    }
+
+    [GamesDatabaseFact]
+    public async Task CrossModeResumePreservesTheSlotAndRejectsWrongOwnerReplayAndOldGameAccess()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var (main, _, room) = await MakePlayingRoomAsync(options);
+            var demo = new GameIdentity(Guid.NewGuid(), main.OwnerId, "demo", "Guest Player");
+            var stranger = MakePlayer("Stranger");
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, TimeProvider.System);
+            Assert.Equal(404, (await Assert.ThrowsAsync<GameRequestException>(() => rooms.GetAsync(demo, room.Id, default))).StatusCode);
+            var ticket = await rooms.CreateResumeTicketAsync(main, room.Id, default);
+            Assert.Equal(404, (await Assert.ThrowsAsync<GameRequestException>(() => rooms.ResumeAsync(stranger, ticket.Ticket, default))).StatusCode);
+            var resumed = await rooms.ResumeAsync(demo, ticket.Ticket, default);
+            Assert.Equal(room.MySlot, resumed.MySlot);
+            Assert.Equal("Guest Player", resumed.Players[resumed.MySlot].Nickname);
+            Assert.Equal(404, (await Assert.ThrowsAsync<GameRequestException>(() => rooms.GetAsync(main, room.Id, default))).StatusCode);
+            Assert.Equal(404, (await Assert.ThrowsAsync<GameRequestException>(() => rooms.ResumeAsync(demo, ticket.Ticket, default))).StatusCode);
+            Assert.Empty(await rooms.ListAsync(main, null, null, default));
+            Assert.Single(await rooms.ListAsync(demo, resumed.UpdatedAt.AddSeconds(1), resumed.Id, default));
+            Assert.Empty(await rooms.ListAsync(demo, resumed.UpdatedAt, resumed.Id, default));
+        });
+    }
+
+    [GamesDatabaseFact]
+    public async Task ReadyMovesCompleteAResultAndModerationActionsAreAppendOnly()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var (first, second, room) = await MakePlayingRoomAsync(options);
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, TimeProvider.System);
+            var current = room;
+            foreach (var (index, player) in new[] { (0, first), (3, second), (1, first), (4, second), (2, first) })
+                current = await rooms.MoveAsync(player, room.Id, new(Guid.NewGuid(), current.Version, "place", index), default);
+            Assert.Equal("complete", current.Status);
+            Assert.Equal(1, (await rooms.StatsAsync(first, default)).Wins);
+            Assert.Equal(1, (await rooms.StatsAsync(second, default)).Losses);
+
+            var other = await rooms.CreateAsync(first, new(GameCatalog.TicTacToe), default);
+            var ended = await rooms.ModerateRoomAsync(other.Id, Guid.NewGuid(), Guid.NewGuid(), default);
+            Assert.Equal("expired", ended.Status);
+            Assert.Equal(1, await db.ModerationActions.CountAsync());
+            await Assert.ThrowsAsync<PostgresException>(() => db.ModerationActions.ExecuteDeleteAsync());
+        });
+    }
+
+    [GamesDatabaseFact]
+    public async Task InvitationsAreCredentialScopedAndAnInactivePlayerForfeitsAfterGrace()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var first = MakePlayer("Host");
+            var second = MakePlayer("Friend");
+            var demo = new GameIdentity(Guid.NewGuid(), second.OwnerId, "demo", "Demo");
+            var clock = new MutableClock(DateTimeOffset.UtcNow);
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, clock);
+            var lobby = await rooms.CreateAsync(first, new(GameCatalog.TicTacToe, TurnSeconds: 15, LobbyMinutes: 2, GraceSeconds: 30), default);
+            var invite = await rooms.InviteAsync(first, lobby.Id, second.CredentialId, default);
+            Assert.Single(await rooms.InvitationsAsync(second, default));
+            Assert.Empty(await rooms.InvitationsAsync(demo, default));
+            await Assert.ThrowsAsync<GameRequestException>(() => rooms.ResolveInvitationAsync(demo, invite.Id, true, default));
+            Assert.NotNull(await rooms.ResolveInvitationAsync(second, invite.Id, true, default));
+            Assert.Empty(await rooms.InvitationsAsync(second, default));
+
+            await rooms.ReadyAsync(first, lobby.Id, true, default);
+            await rooms.ReadyAsync(second, lobby.Id, true, default);
+            var started = await rooms.StartAsync(first, lobby.Id, default);
+            Assert.Equal(0, started.TurnSlot);
+            clock.AdvanceSeconds(16);
+            var passedTurn = await rooms.GetAsync(second, lobby.Id, default);
+            Assert.Equal(1, passedTurn.TurnSlot);
+            var moved = await rooms.MoveAsync(second, lobby.Id, new(Guid.NewGuid(), passedTurn.Version, "place", 4), default);
+            Assert.Equal(0, moved.TurnSlot);
+            clock.AdvanceSeconds(31);
+            var timedOut = await rooms.GetAsync(second, lobby.Id, default);
+            Assert.Equal("complete", timedOut.Status);
+            Assert.Equal("timeout", timedOut.ResultReason);
+            Assert.Equal(new[] { 1 }, timedOut.WinnerSlots);
+
+            var expiring = await rooms.CreateAsync(first, new(GameCatalog.ConnectFour, LobbyMinutes: 2), default);
+            clock.AdvanceSeconds(121);
+            Assert.Equal(1, (await rooms.MaintainAsync(default)).RoomsUpdated);
+            Assert.Equal(0, (await rooms.MaintainAsync(default)).RoomsUpdated);
+            Assert.Equal("expired", (await rooms.GetAsync(first, expiring.Id, default)).Status);
+        });
+    }
+
+    private sealed class MutableClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+        public void AdvanceSeconds(int seconds) => now = now.AddSeconds(seconds);
+    }
+
+    private static async Task<(GameIdentity First, GameIdentity Second, GameRoomView Room)> MakePlayingRoomAsync(DbContextOptions<GamesDbContext> options)
+    {
+        await using var db = new GamesDbContext(options);
+        var first = MakePlayer("First");
+        var second = MakePlayer("Second");
+        var rooms = new GameRoomService(db, TimeProvider.System);
+        var room = await rooms.CreateAsync(first, new(GameCatalog.TicTacToe), default);
+        await rooms.JoinAsync(second, room.Code, default);
+        await rooms.ReadyAsync(first, room.Id, true, default);
+        await rooms.ReadyAsync(second, room.Id, true, default);
+        return (first, second, await rooms.StartAsync(first, room.Id, default));
+    }
+
+    private static async Task<(int Outcome, SubmitGameMove Move)> TryMoveAsync(DbContextOptions<GamesDbContext> options,
+        GameIdentity player, Guid room, SubmitGameMove move)
+    {
+        await using var db = new GamesDbContext(options);
+        var rooms = new GameRoomService(db, TimeProvider.System);
+        try
+        {
+            await rooms.MoveAsync(player, room, move, default);
+            return (200, move);
+        }
+        catch (GameRequestException exception)
+        {
+            return (exception.StatusCode, move);
+        }
+    }
+
+    private static GameIdentity MakePlayer(string name)
+    {
+        var id = Guid.NewGuid();
+        return new(id, id, "main", name);
+    }
+
+    private static async Task WithDatabaseAsync(Func<DbContextOptions<GamesDbContext>, Task> run)
+    {
+        var set = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(GamesDatabaseFact.Variable));
+        set.Database = $"fcm_games_test_{Guid.NewGuid():N}";
+        set.Pooling = false;
+        var builder = new DbContextOptionsBuilder<GamesDbContext>();
+        GamesDbContext.Configure(builder, set.ConnectionString);
+        var options = builder.Options;
+        await using var database = new GamesDbContext(options);
+        try
+        {
+            await database.Database.MigrateAsync();
+            await run(options);
+        }
+        finally
+        {
+            await database.Database.EnsureDeletedAsync();
+        }
+    }
+}
+
+public sealed class GamesDatabaseFact : FactAttribute
+{
+    public const string Variable = "FCM_TEST_POSTGRES";
+
+    public GamesDatabaseFact()
+    {
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable)))
+            Skip = $"Set {Variable} to a PostgreSQL server whose test role can create databases.";
+    }
+}

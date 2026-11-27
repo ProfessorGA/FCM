@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/backend/">
+    <Project Path="backend/FriendsPlatform.Api/FriendsPlatform.Api.csproj" />
+    <Project Path="backend/FriendsPlatform.Application/FriendsPlatform.Application.csproj" />
+    <Project Path="backend/FriendsPlatform.Domain/FriendsPlatform.Domain.csproj" />
+    <Project Path="backend/FriendsPlatform.Infrastructure/FriendsPlatform.Infrastructure.csproj" />
+    <Project Path="backend/FriendsPlatform.Tests/FriendsPlatform.Tests.csproj" />
+  </Folder>
+</Solution>

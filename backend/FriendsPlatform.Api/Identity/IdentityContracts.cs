@@ -1,0 +1,123 @@
+using FluentValidation;
+
+namespace FriendsPlatform.Api.Identity;
+
+public sealed record RegisterInput(string FullName, string Username, string Email, string Password, bool ConsentAccepted);
+public sealed record LoginInput(string Username, string Password, int DurationMinutes, string? Code = null);
+public sealed record MfaSetupInput(string Password);
+public sealed record MfaConfirmInput(string Password, string Code);
+public sealed record TokenInput(string Token);
+public sealed record EmailInput(string Email);
+public sealed record ResetInput(string Token, string Password);
+public sealed record DurationInput(int DurationMinutes);
+public sealed record ElevationInput(string Username, string Password, string Code);
+public sealed record DemoInput(string Username, string Password, string DisplayName);
+public sealed record ProfileInput(string DisplayName, string FullName, bool Discoverable, bool? RequireTrustedHistory = null);
+public sealed record EnrollDeviceInput(string Label);
+public sealed record PrivacyInput(bool AnalyticsAccepted);
+public sealed record AdminDecisionInput(string Status, string? Reason, int? SuspendMinutes = null);
+
+public sealed record SessionView(Guid Id, Guid OwnerId, string Username, string DisplayName, string Mode,
+    DateTimeOffset ExpiresAt, DateTimeOffset ServerTime, string Status, string[] Permissions);
+
+internal static class IdentityValidation
+{
+    private const string UsernamePattern = @"\A[a-zA-Z][a-zA-Z0-9_.-]{2,29}\z";
+    private const string TokenPattern = "^[A-Za-z0-9_-]{43}$";
+    private const string FactorPattern = "^([0-9]{6}|[A-Za-z0-9_-]{43})$";
+
+    public static readonly InlineValidator<RegisterInput> Register = new()
+    {
+        v => v.RuleFor(x => x.FullName).NotEmpty().MaximumLength(120),
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.Email).NotEmpty().MaximumLength(254).EmailAddress().Must(SafeEmail),
+        v => v.RuleFor(x => x.Password).NotEmpty().Length(12, 128),
+        v => v.RuleFor(x => x.ConsentAccepted).Equal(true).WithMessage("Acknowledge the privacy notice to register.")
+    };
+
+    public static readonly InlineValidator<LoginInput> Login = new()
+    {
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128),
+        v => v.RuleFor(x => x.DurationMinutes).InclusiveBetween(5, 480),
+        v => v.RuleFor(x => x.Code).Matches(FactorPattern).When(x => !string.IsNullOrEmpty(x.Code))
+    };
+
+    public static readonly InlineValidator<MfaSetupInput> MfaSetup = new()
+    {
+        v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128)
+    };
+
+    public static readonly InlineValidator<MfaConfirmInput> MfaConfirm = new()
+    {
+        v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128),
+        v => v.RuleFor(x => x.Code).NotEmpty().Matches(FactorPattern)
+    };
+
+    public static readonly InlineValidator<TokenInput> Token = new()
+    {
+        v => v.RuleFor(x => x.Token).NotEmpty().Matches(TokenPattern)
+    };
+
+    public static readonly InlineValidator<EmailInput> Email = new()
+    {
+        v => v.RuleFor(x => x.Email).NotEmpty().MaximumLength(254).EmailAddress().Must(SafeEmail)
+    };
+
+    public static readonly InlineValidator<ResetInput> Reset = new()
+    {
+        v => v.RuleFor(x => x.Token).NotEmpty().Matches(TokenPattern),
+        v => v.RuleFor(x => x.Password).NotEmpty().Length(12, 128)
+    };
+
+    public static readonly InlineValidator<DurationInput> Duration = new()
+    {
+        v => v.RuleFor(x => x.DurationMinutes).InclusiveBetween(5, 480)
+    };
+
+    public static readonly InlineValidator<ElevationInput> Elevation = new()
+    {
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128),
+        v => v.RuleFor(x => x.Code).NotEmpty().Matches("^[0-9]{6}$")
+    };
+
+    public static readonly InlineValidator<DemoInput> Demo = new()
+    {
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.Password).NotEmpty().Length(12, 128),
+        v => v.RuleFor(x => x.DisplayName).NotEmpty().MaximumLength(40)
+    };
+
+    public static readonly InlineValidator<ProfileInput> Profile = new()
+    {
+        v => v.RuleFor(x => x.DisplayName).NotEmpty().MaximumLength(70),
+        v => v.RuleFor(x => x.FullName).NotEmpty().MaximumLength(120)
+    };
+
+    public static readonly InlineValidator<EnrollDeviceInput> Device = new()
+    {
+        v => v.RuleFor(x => x.Label).NotEmpty().MaximumLength(70)
+    };
+
+    public static readonly InlineValidator<AdminDecisionInput> AdminDecision = new()
+    {
+        v => v.RuleFor(x => x.Status).Must(s => s is "approved" or "rejected" or "reverification" or "suspended" or "pending"),
+        v => v.RuleFor(x => x.Reason).MaximumLength(300),
+        v => v.RuleFor(x => x.SuspendMinutes).InclusiveBetween(15, 10080)
+    };
+
+    public static readonly InlineValidator<AdminProvisionInput> AdminProvision = new()
+    {
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.Password).NotEmpty().Length(16, 128)
+    };
+
+    public static readonly InlineValidator<AdminEditInput> AdminEdit = new()
+    {
+        v => v.RuleFor(x => x.Password).NotEmpty().Length(16, 128).When(x => x.Password is not null)
+    };
+
+    private static bool SafeEmail(string? email) =>
+        email is not null && !email.Any(char.IsControl) && !email.Contains(' ') && email == email.Trim();
+}
