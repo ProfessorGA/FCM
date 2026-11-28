@@ -1,5 +1,21 @@
 # Local development and manual deployment
 
+## Windows IDEs
+
+The Windows x64 setup uses the .NET 10 SDK and the **ASP.NET and web development** workload in Visual Studio 2026. From PowerShell at the repository root, run:
+
+```powershell
+.\deployment\windows-dev.ps1
+```
+
+The script verifies the publisher checksums for Node.js and PostgreSQL before extracting them to `.local/tools`. It starts a dedicated SCRAM-protected PostgreSQL database on loopback port 55433 and saves the API configuration in .NET User Secrets. The generated credentials and data directory stay outside Git. Keep the data directory and generated development keys together to retain readable data across restarts.
+
+1. Open `FriendsPlatform.slnx` in Visual Studio. Set **FriendsPlatform.Api** as the startup project, select its launch profile, and press **F5**. Check [API readiness](http://localhost:8080/api/v1/health/ready).
+2. Open the repository root in VS Code. Run **Tasks: Run Task**, then **FCM: Install frontend dependencies** once after setup or a lockfile change. Run **FCM: Start frontend** for each development session.
+3. Open [FCM](http://localhost:4200), register with a test address, and open the newest verification message in `.local/dev-mail`. The Angular development proxy sends both API and SignalR traffic to port 8080.
+
+After reboot, run `.\deployment\windows-dev.ps1 -StartDatabase` before pressing **F5**. To stop the project database, use `.\deployment\windows-dev.ps1 -StopDatabase`.
+
 ## Native development
 
 With PostgreSQL 17 running locally, create a development database, set the environment variables below, and start the API. Generate two independent random 32-byte values. In PowerShell, `[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))` generates one value. Store these keys privately and reuse them between development runs.

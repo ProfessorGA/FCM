@@ -4,6 +4,8 @@ Friends Platform is a private space for friends to chat and play. The Angular 21
 
 ## Run locally
 
+On Windows x64, the [Visual Studio 2026 and VS Code setup](docs/deployment.md#windows-ides) installs the local runtimes and configures the API to use a dedicated development database.
+
 1. Install Docker Compose and Node.js 22.12 or later in the 22.x line.
 2. Copy `.env.example` to `.env`. Enter a random database password and two distinct Base64-encoded 32-byte keys. Keep this file private. The keys must stay stable across restarts so stored data remains readable.
 3. Start the API and PostgreSQL.

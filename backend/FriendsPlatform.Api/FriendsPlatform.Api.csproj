@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <UserSecretsId>FCM.FriendsPlatform.Api.Development</UserSecretsId>
+  </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="WebPush" Version="1.0.13" />
     <ProjectReference Include="../FriendsPlatform.Infrastructure/FriendsPlatform.Infrastructure.csproj" />
