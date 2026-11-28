@@ -53,6 +53,7 @@ public sealed class FcmEmailOptions
 public sealed class IdentityEmail(IdentityDbContext db, IdentitySecrets secrets, FcmEmailOptions options)
 {
     public bool Available => options.Available;
+    public bool UsesLocalPickup => options.IsPickup;
 
     public void QueueVerification(IdentityAccount account, string email, DateTimeOffset now)
     {

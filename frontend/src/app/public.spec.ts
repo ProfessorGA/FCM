@@ -1,0 +1,66 @@
+import { signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { describe, expect, it, vi } from 'vitest';
+import { routes } from './app';
+import { Api, SessionStore } from './core';
+import { AuthPage } from './public';
+
+async function openAuth(path: string, delivery: { delivery: 'pickup' } | null = null) {
+  const post = vi.fn().mockResolvedValue(delivery);
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter(routes),
+      { provide: Api, useValue: { post } },
+      { provide: SessionStore, useValue: { unauthorized: signal(false) } },
+    ],
+  });
+  const harness = await RouterTestingHarness.create();
+  const page = await harness.navigateByUrl(path, AuthPage);
+  return { harness, page, root: harness.routeNativeElement!, post };
+}
+
+describe('public authentication', () => {
+  it('accepts allowed username and recovery code characters in both pattern modes', async () => {
+    const { harness, page, root } = await openAuth('/login');
+    page.factor.set(true);
+    harness.detectChanges();
+    const username = root.querySelector<HTMLInputElement>('input[name=username]')!;
+    const factor = root.querySelector<HTMLInputElement>('input[name=factor]')!;
+    for (const flags of ['', 'v']) {
+      const usernamePattern = new RegExp(`^(?:${username.pattern})$`, flags);
+      const factorPattern = new RegExp(`^(?:${factor.pattern})$`, flags);
+      expect(usernamePattern.test('Alice.b_c-d')).toBe(true);
+      expect(usernamePattern.test('Alice@home')).toBe(false);
+      expect(factorPattern.test('123456')).toBe(true);
+      expect(factorPattern.test('A-_'.repeat(14) + 'Z')).toBe(true);
+      expect(factorPattern.test('12345')).toBe(false);
+    }
+    expect(root.querySelector('a[href="/resend-verification"]')).not.toBeNull();
+  });
+
+  it('uses the resend endpoint and keeps the response generic', async () => {
+    const { harness, page, root, post } = await openAuth('/resend-verification');
+    page.email = '  member@example.test  ';
+    await page.submit();
+    harness.detectChanges();
+    expect(post).toHaveBeenCalledWith('/auth/resend-verification', { email: 'member@example.test' });
+    expect(root.textContent).toContain('If the email address is eligible, a verification link will be sent by email.');
+    expect(root.textContent).not.toContain('.local/dev-mail');
+  });
+
+  it.each([
+    ['/register', '/auth/register', 'verification'],
+    ['/resend-verification', '/auth/resend-verification', 'verification'],
+    ['/forgot-password', '/auth/forgot', 'reset'],
+  ])('shows local pickup instructions for %s', async (path, endpoint, link) => {
+    const { harness, page, root, post } = await openAuth(path, { delivery: 'pickup' });
+    page.email = 'member@example.test';
+    await page.submit();
+    harness.detectChanges();
+    expect(post.mock.calls[0][0]).toBe(endpoint);
+    expect(root.textContent).toContain(`If the email address is eligible, a ${link} link will be saved locally.`);
+    expect(root.textContent).toContain('.local/dev-mail');
+  });
+});

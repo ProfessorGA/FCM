@@ -25,6 +25,7 @@ export const routes: Routes = [
   { path: 'login', component: AuthPage, data: { kind: 'login' } },
   { path: 'register', component: AuthPage, data: { kind: 'register' } },
   { path: 'verify', component: AuthPage, data: { kind: 'verify' } },
+  { path: 'resend-verification', component: AuthPage, data: { kind: 'resend' } },
   { path: 'forgot-password', component: AuthPage, data: { kind: 'forgot' } },
   { path: 'reset-password', component: AuthPage, data: { kind: 'reset' } },
   { path: 'privacy', component: PublicInfo, data: { kind: 'privacy' } },

@@ -32,11 +32,13 @@ export class Landing {
   readonly icons = { ArrowUpRight, Bell, Gamepad2, LockKeyhole, MessageCircle, ShieldCheck, Sparkles, Users };
 }
 
-type AuthKind = 'login' | 'register' | 'verify' | 'forgot' | 'reset' | 'admin';
+type AuthKind = 'login' | 'register' | 'verify' | 'resend' | 'forgot' | 'reset' | 'admin';
+type EmailDelivery = { delivery: 'pickup' } | null;
 const titles: Record<AuthKind, string> = {
   login: 'Good to see you.',
   register: 'Make yourself at home.',
   verify: 'Verify your email.',
+  resend: 'Resend verification.',
   forgot: 'Recover your account.',
   reset: 'Set a new password.',
   admin: 'Admin sign in.',
@@ -45,6 +47,7 @@ const descriptions: Record<AuthKind, string> = {
   login: 'Use the username and password for your account.',
   register: 'Join your friends for private chats and game nights.',
   verify: 'Confirm this email address before signing in.',
+  resend: 'Enter the email address you used to register.',
   forgot: 'Enter the email address you used to register.',
   reset: 'Choose a new password for your account.',
   admin: 'Use your assigned FCM administrator credentials.',
@@ -66,6 +69,7 @@ export class AuthPage {
   readonly icons = { CircleCheck, KeyRound, LockKeyhole, Sparkles };
   readonly busy = signal(false);
   readonly success = signal('');
+  readonly emailPickup = signal(false);
   readonly problem = signal('');
   readonly factor = signal(false);
   readonly unavailable = this.route.snapshot.queryParamMap.has('unavailable');
@@ -133,21 +137,28 @@ export class AuthPage {
           await this.enter(active);
           break;
         }
-        case 'register':
-          await this.api.post('/auth/register', {
+        case 'register': {
+          const delivery = await this.api.post<EmailDelivery>('/auth/register', {
             fullName: this.fullName.trim(), username: this.username.trim(), email: this.email.trim(),
             password: this.password, consentAccepted: this.consentAccepted,
           });
-          this.success.set('Check your inbox for a verification link.');
+          this.emailAccepted(delivery, 'verification');
           break;
+        }
         case 'verify':
           await this.api.post('/auth/verify', { token: this.token });
           this.success.set('Your email is verified. You can sign in now.');
           break;
-        case 'forgot':
-          await this.api.post('/auth/forgot', { email: this.email.trim() });
-          this.success.set('If a matching account exists, a reset link will arrive by email.');
+        case 'resend': {
+          const delivery = await this.api.post<EmailDelivery>('/auth/resend-verification', { email: this.email.trim() });
+          this.emailAccepted(delivery, 'verification');
           break;
+        }
+        case 'forgot': {
+          const delivery = await this.api.post<EmailDelivery>('/auth/forgot', { email: this.email.trim() });
+          this.emailAccepted(delivery, 'reset');
+          break;
+        }
         case 'reset':
           await this.api.post('/auth/reset', { token: this.token, password: this.password });
           this.success.set('Your new password is ready. Sign in to continue.');
@@ -166,6 +177,12 @@ export class AuthPage {
       this.factorCode = '';
       this.busy.set(false);
     }
+  }
+
+  private emailAccepted(delivery: EmailDelivery, action: 'verification' | 'reset') {
+    this.emailPickup.set(delivery?.delivery === 'pickup');
+    const destination = this.emailPickup() ? 'saved locally' : 'sent by email';
+    this.success.set(`If the email address is eligible, a ${action} link will be ${destination}.`);
   }
 
   private async enter(active: Session) {

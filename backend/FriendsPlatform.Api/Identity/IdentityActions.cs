@@ -26,7 +26,7 @@ internal sealed class IdentityActions(
         var passwordHash = await passwords.HashAsync(input.Password, cancellationToken);
 
         if (await db.Accounts.AnyAsync(a => a.NormalizedUsername == normalized || a.EmailLookup == lookup, cancellationToken))
-            return Results.Accepted();
+            return EmailRequestAccepted();
 
         var now = clock.GetUtcNow();
         var account = new IdentityAccount
@@ -50,9 +50,9 @@ internal sealed class IdentityActions(
         }
         catch (DbUpdateException exception) when (UniqueConflict(exception))
         {
-            return Results.Accepted();
+            return EmailRequestAccepted();
         }
-        return Results.Accepted();
+        return EmailRequestAccepted();
     }
 
     public async Task<IResult> ResendVerificationAsync(EmailInput input, CancellationToken cancellationToken)
@@ -66,12 +66,12 @@ internal sealed class IdentityActions(
         var account = await db.Accounts.SingleOrDefaultAsync(a => a.EmailLookup == lookup, cancellationToken);
         if (account is null || account.Status is "suspended" or "rejected" ||
             account.EmailVerifiedAt is not null && account.Status != "reverification")
-            return Results.Accepted();
+            return EmailRequestAccepted();
 
         var now = clock.GetUtcNow();
         var threshold = now.AddMinutes(-10);
         if (await db.VerificationTokens.AnyAsync(t => t.AccountId == account.Id && t.CreatedAt > threshold, cancellationToken))
-            return Results.Accepted();
+            return EmailRequestAccepted();
 
         account.Version = Guid.NewGuid();
         email.QueueVerification(account, secrets.Unprotect(account.EmailCiphertext, $"profile-email/{account.Id}")!, now);
@@ -82,9 +82,9 @@ internal sealed class IdentityActions(
         }
         catch (DbUpdateConcurrencyException)
         {
-            return Results.Accepted();
+            return EmailRequestAccepted();
         }
-        return Results.Accepted();
+        return EmailRequestAccepted();
     }
 
     public async Task<IResult> VerifyAsync(TokenInput input, CancellationToken cancellationToken)
@@ -134,12 +134,12 @@ internal sealed class IdentityActions(
         var lookup = secrets.EmailLookup(input.Email);
         var account = await db.Accounts.SingleOrDefaultAsync(a => a.EmailLookup == lookup && a.EmailVerifiedAt != null, cancellationToken);
         if (account is null)
-            return Results.Accepted();
+            return EmailRequestAccepted();
 
         var now = clock.GetUtcNow();
         var threshold = now.AddMinutes(-10);
         if (await db.ResetTokens.AnyAsync(t => t.AccountId == account.Id && t.CreatedAt > threshold, cancellationToken))
-            return Results.Accepted();
+            return EmailRequestAccepted();
         account.Version = Guid.NewGuid();
         email.QueueReset(account, secrets.Unprotect(account.EmailCiphertext, $"profile-email/{account.Id}")!, now);
         try
@@ -149,9 +149,9 @@ internal sealed class IdentityActions(
         }
         catch (DbUpdateConcurrencyException)
         {
-            return Results.Accepted();
+            return EmailRequestAccepted();
         }
-        return Results.Accepted();
+        return EmailRequestAccepted();
     }
 
     public async Task<IResult> ResetAsync(ResetInput input, CancellationToken cancellationToken)
@@ -471,6 +471,10 @@ internal sealed class IdentityActions(
 
     internal static bool UniqueConflict(DbUpdateException exception) =>
         exception.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+
+    private IResult EmailRequestAccepted() => email.UsesLocalPickup
+        ? Results.Accepted(value: new { delivery = "pickup" })
+        : Results.Accepted();
 
     internal static IResult EmailUnavailable() => Results.Problem(statusCode: 503,
         title: "Email delivery is unavailable.");

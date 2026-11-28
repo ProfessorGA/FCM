@@ -82,7 +82,7 @@
             <h2 id="admin-form-title">{{editingAdmin() ? 'Manage ' + editingAdmin()?.username : 'Create a Normal Admin account'}}</h2>
             <form #adminForm="ngForm" class="form-stack" (ngSubmit)="saveAdmin()">
               @if (provisioning()) {
-                <label>Username<input type="text" name="username" [(ngModel)]="adminUsername" autocomplete="off" pattern="[a-zA-Z][a-zA-Z0-9_.-]{2,29}" maxlength="30" required></label>
+                <label>Username<input type="text" name="username" [(ngModel)]="adminUsername" autocomplete="off" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{2,29}" maxlength="30" required></label>
               } @else {
                 <label class="check-label"><input type="checkbox" name="active" [(ngModel)]="adminActive"><span>Allow sign-in</span></label>
               }

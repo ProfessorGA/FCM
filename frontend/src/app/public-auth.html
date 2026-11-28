@@ -11,6 +11,9 @@
     }
     @if (success()) {
       <div class="notice positive" role="status"><lucide-icon [img]="icons.CircleCheck" [size]="19" /> {{success()}}</div>
+      @if (emailPickup()) {
+        <p class="muted">Check the configured local email pickup folder for an <code>.eml</code> file. The standard Windows setup uses <code>.local/dev-mail</code>.</p>
+      }
       <a class="button button-primary full" routerLink="/login">Continue to sign in</a>
     } @else if ((kind === 'verify' || kind === 'reset') && !token) {
       <div class="notice error" role="alert">Open the secure link from your email to continue.</div>
@@ -21,9 +24,9 @@
           <label>Full name<input name="fullName" autocomplete="name" maxlength="120" [(ngModel)]="fullName" required></label>
         }
         @if (kind === 'register' || isLogin) {
-          <label>Username<input name="username" autocomplete="username" pattern="[a-zA-Z][a-zA-Z0-9_.-]{2,29}" maxlength="30" [(ngModel)]="username" required spellcheck="false" autocapitalize="none"></label>
+          <label>Username<input name="username" autocomplete="username" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{2,29}" maxlength="30" [(ngModel)]="username" required spellcheck="false" autocapitalize="none"></label>
         }
-        @if (kind === 'register' || kind === 'forgot') {
+        @if (kind === 'register' || kind === 'resend' || kind === 'forgot') {
           <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" [(ngModel)]="email" required></label>
         }
         @if (hasPassword) {
@@ -31,7 +34,7 @@
           @if (!isLogin) { <p class="help-text">Use at least 12 characters.</p> }
         }
         @if (factor()) {
-          <label>Authenticator or recovery code<input name="factor" type="text" autocomplete="one-time-code" pattern="([0-9]{6}|[A-Za-z0-9_-]{43})" maxlength="43" [(ngModel)]="factorCode" required></label>
+          <label>Authenticator or recovery code<input name="factor" type="text" autocomplete="one-time-code" pattern="([0-9]{6}|[A-Za-z0-9_\-]{43})" maxlength="43" [(ngModel)]="factorCode" required></label>
         }
         @if (isLogin) {
           <label>Session duration
@@ -55,6 +58,7 @@
             @switch (kind) {
               @case ('register') { Create account }
               @case ('verify') { Verify email }
+              @case ('resend') { Send verification link }
               @case ('forgot') { Send reset link }
               @case ('reset') { Change password }
               @default { Sign in }
@@ -68,11 +72,14 @@
         </button>
       }
     }
-    @if (!success()) {
+    @if (!success() || kind === 'register') {
       <div class="auth-meta">
         @if (kind === 'login') { <a routerLink="/forgot-password">Forgot password?</a><a routerLink="/register">Create account</a> }
         @else if (kind === 'admin') { <a routerLink="/login">User sign in</a> }
-        @else { <a routerLink="/login">Back to sign in</a> }
+        @else if (!success()) { <a routerLink="/login">Back to sign in</a> }
+        @if (kind === 'login' || kind === 'register' || kind === 'verify') {
+          <a routerLink="/resend-verification">Resend verification link</a>
+        }
       </div>
     }
   </div>

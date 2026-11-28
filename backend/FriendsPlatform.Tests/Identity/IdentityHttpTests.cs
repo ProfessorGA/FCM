@@ -29,10 +29,16 @@ public sealed partial class IdentityHttpTests
         var password = IdentitySecrets.NewToken();
         var replacement = IdentitySecrets.NewToken();
 
-        await Request(main, "/auth/register", HttpMethod.Post, new
+        var registered = await Request(main, "/auth/register", HttpMethod.Post, new
         {
             fullName = "Integration account", username, email, password, consentAccepted = true
         }, HttpStatusCode.Accepted);
+        Assert.Equal("pickup", registered.GetProperty("delivery").GetString());
+        var resend = await Request(main, "/auth/resend-verification", HttpMethod.Post, new { email }, HttpStatusCode.Accepted);
+        var unknown = await Request(main, "/auth/resend-verification", HttpMethod.Post,
+            new { email = $"unknown-{email}" }, HttpStatusCode.Accepted);
+        Assert.Equal("pickup", resend.GetProperty("delivery").GetString());
+        Assert.Equal(resend.GetRawText(), unknown.GetRawText());
         await Login(main, username, password, expected: HttpStatusCode.Forbidden);
         var verify = await PickupToken("verify", email);
         await Request(main, "/auth/verify", HttpMethod.Post, new { token = verify }, HttpStatusCode.NoContent);
@@ -157,7 +163,8 @@ public sealed partial class IdentityHttpTests
         await Request(admin, "/auth/logout", HttpMethod.Post, new { }, HttpStatusCode.NoContent);
         await Request(admin, "/auth/session", expected: HttpStatusCode.Unauthorized);
 
-        await Request(main, "/auth/forgot", HttpMethod.Post, new { email }, HttpStatusCode.Accepted);
+        var forgot = await Request(main, "/auth/forgot", HttpMethod.Post, new { email }, HttpStatusCode.Accepted);
+        Assert.Equal("pickup", forgot.GetProperty("delivery").GetString());
         var reset = await PickupToken("reset-password", email);
         await Request(main, "/auth/reset", HttpMethod.Post, new { token = reset, password = replacement }, HttpStatusCode.NoContent);
         await Request(main, "/auth/reset", HttpMethod.Post, new { token = reset, password = password }, HttpStatusCode.BadRequest);

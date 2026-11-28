@@ -131,7 +131,7 @@
         }
         <section class="card stack"><h2>Game-only credentials</h2><p class="muted">Use a separate username and nickname to enter your games-only space.</p>
           <form #demoForm="ngForm" class="form-stack" (ngSubmit)="createDemo()">
-            <label>Username<input name="demoUsername" autocomplete="off" [(ngModel)]="demoUsername" pattern="[a-zA-Z][a-zA-Z0-9_.-]{2,29}" maxlength="30" required></label>
+            <label>Username<input name="demoUsername" autocomplete="off" [(ngModel)]="demoUsername" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{2,29}" maxlength="30" required></label>
             <label>Public nickname<input name="demoName" [(ngModel)]="demoName" maxlength="40" required></label>
             <label>Password<input type="password" name="demoPassword" autocomplete="new-password" [(ngModel)]="demoPassword" minlength="12" maxlength="128" required></label>
             <button class="button" type="submit" [disabled]="actionPending() || demoForm.invalid">Save game-only credentials</button>
