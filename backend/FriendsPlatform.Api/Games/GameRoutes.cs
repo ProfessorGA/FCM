@@ -5,7 +5,6 @@ using FriendsPlatform.Domain.Games;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace FriendsPlatform.Api.Games;
@@ -120,18 +119,13 @@ public static class GameRoutes
     private sealed record InviteToGameRoom(string Username);
 }
 
-public sealed class GameSignals(IHubContext<RealtimeHub> hub, GameRoomService rooms, ILogger<GameSignals> logger)
+public sealed class GameSignals(RealtimeAudience realtime, ILogger<GameSignals> logger)
 {
     public async Task<IResult> PublishAsync(GameRoomView room, CancellationToken ct)
     {
         try
         {
-            string[] recipients = await rooms.ActiveCredentialsAsync(room.Id, ct);
-            if (recipients.Length > 0)
-            {
-                await hub.Clients.Users(recipients).SendAsync("GameStateChanged",
-                    new { RoomId = room.Id, room.Version }, ct);
-            }
+            await realtime.SendRoomAsync(room.Id, "GameStateChanged", new { SchemaVersion = 1, RoomId = room.Id, room.Version }, ct);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -144,7 +138,7 @@ public sealed class GameSignals(IHubContext<RealtimeHub> hub, GameRoomService ro
     {
         try
         {
-            await hub.Clients.User(recipient.ToString()).SendAsync("GameInvitationReceived", new { invite.Id }, ct);
+            await realtime.SendAsync([recipient], "GameInvitationReceived", new { Version = 1, invite.Id }, ct);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

@@ -1,7 +1,14 @@
 <header class="page-head chat-page-head">
   <div><h1>{{groupListOnly ? 'Groups' : 'Chats'}}</h1><p>{{groupListOnly ? 'Keep the whole crew in the loop.' : 'Catch up with the people in your circle.'}}</p></div>
-  <button class="button" type="button" (click)="openCreate()" [attr.aria-expanded]="groupCreate()"><lucide-icon [img]="icons.Plus" [size]="17" /> New group</button>
+  <button class="button" type="button" [disabled]="historyRestricted()" (click)="openCreate()" [attr.aria-expanded]="groupCreate()"><lucide-icon [img]="icons.Plus" [size]="17" /> New group</button>
 </header>
+@if (historyRestricted()) {
+  <section class="card stack" aria-labelledby="restricted-history">
+    <h2 id="restricted-history">Verify this device to open chat history</h2>
+    <p class="muted">Open Devices &amp; sessions to use a transfer code from a trusted device.</p>
+    <div class="row"><a class="button button-primary" routerLink="/app/devices">Devices &amp; sessions</a><button type="button" class="button button-quiet" [disabled]="loading()" (click)="reload()">Check again</button></div>
+  </section>
+} @else {
 @if (problem()) { <div class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" (click)="reload()">Refresh</button></div> }
 @if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
 @if (groupCreate()) {
@@ -10,7 +17,7 @@
     <form #newGroup="ngForm" class="form-stack" (ngSubmit)="createGroup()">
       <label>Group name<input name="title" [(ngModel)]="groupName" maxlength="80" required></label>
       <label>Message retention<select name="retention" [(ngModel)]="groupHours">
-        <option value="">Save messages</option><option value="24">Expire after 1 day</option><option value="168">Expire after 7 days</option>
+        <option value="default">Use platform default</option><option value="">Save messages</option><option value="24">Expire after 1 day</option><option value="168">Expire after 7 days</option>
       </select></label>
       @if (friends().length) {
         <fieldset><legend>Invite friends</legend>
@@ -47,7 +54,7 @@
       <header class="thread-head">
         <button type="button" class="icon-button back-to-chats" aria-label="Back to conversations" (click)="showConversations.set(true)"><lucide-icon [img]="icons.ArrowLeft" [size]="19" /></button>
         <span class="avatar" aria-hidden="true">{{item.title[0]?.toUpperCase()}}</span>
-        <div class="grow"><h2>{{item.title}}</h2><p class="line-meta">{{item.retentionHours ? 'New messages expire after ' + item.retentionHours + ' hours' : 'Saved messages'}}</p></div>
+        <div class="grow"><h2>{{item.title}}</h2><p class="line-meta">{{item.archivedAt ? 'Archived group · Read only' : item.retentionHours ? 'New messages expire after ' + item.retentionHours + ' hours' : 'Saved messages'}}</p></div>
         <button type="button" class="icon-button" [attr.aria-label]="item.isPinned ? 'Unpin conversation' : 'Pin conversation'" [attr.aria-pressed]="item.isPinned" [disabled]="busy()" (click)="pin(item)"><lucide-icon [img]="icons.Pin" [size]="18" /></button>
         <button type="button" class="icon-button" aria-label="Conversation settings" [attr.aria-expanded]="groupPanel()" (click)="openGroup()"><lucide-icon [img]="icons.Settings2" [size]="18" /></button>
       </header>
@@ -58,15 +65,15 @@
             @for (member of members(); track member.user.id) {
               <div class="row">
                 <span class="grow">{{member.user.displayName}} <span class="pill">{{member.role}}</span></span>
-                @if (member.user.id === session.current()?.ownerId) {
+                @if (!item.archivedAt && member.user.id === session.current()?.ownerId) {
                   @if (member.role !== 'owner') { <button class="button" type="button" [disabled]="busy()" (click)="removeMember(member)">Leave group</button> }
-                } @else if (myRole() === 'owner' || myRole() === 'admin') {
+                } @else if (!item.archivedAt && (myRole() === 'owner' || myRole() === 'admin')) {
                   <select [attr.aria-label]="'Role for ' + member.user.displayName" [value]="member.role" (change)="changeRole(member, $any($event.target).value)" [disabled]="busy()"><option value="member">Member</option><option value="moderator">Moderator</option>@if (myRole() === 'owner') { <option value="admin">Admin</option> }</select>
                   <button class="button button-danger" type="button" [disabled]="busy()" (click)="removeMember(member)">Remove</button>
                 }
               </div>
             }
-            @if (['owner','admin','moderator'].includes(myRole())) {
+            @if (!item.archivedAt && ['owner','admin','moderator'].includes(myRole())) {
               <form class="row" (ngSubmit)="groupInvite()">
                 <div class="grow"><label class="sr-only" for="invite-member">Choose a friend</label><select id="invite-member" name="invite" [(ngModel)]="inviteId"><option value="">Choose a friend</option>
                   @for (person of friends(); track person.id) { <option [value]="person.id">{{person.displayName}}</option> }
@@ -74,7 +81,7 @@
               </form>
             }
           }
-          @if (!isGroup(item) || ['owner','admin'].includes(myRole())) {
+          @if (!item.archivedAt && (!isGroup(item) || ['owner','admin'].includes(myRole()))) {
             <form class="form-stack" (ngSubmit)="setRetention()">
               <label>Retention for new messages<select name="retentionHours" [(ngModel)]="retentionHours"><option value="">Save messages</option><option value="24">Expire after 1 day</option><option value="168">Expire after 7 days</option></select></label>
               <p class="help-text">Expiration applies on the server. Recipients can keep a copy.</p>
@@ -94,7 +101,7 @@
             <div class="message-meta"><strong>{{mine(message) ? 'You' : message.senderName}}</strong> <time [attr.datetime]="message.createdAt">{{message.createdAt | date:'MMM d, h:mm a'}}</time>@if (message.editedAt) { <span>Edited</span> }</div>
             <div class="message-bubble" [class.deleted]="message.deletedAt">
               @if (message.deletedAt) { <p>Message deleted</p> }
-              @else if (editing()?.id === message.id) {
+              @else if (!item.archivedAt && editing()?.id === message.id) {
                 <form class="form-stack" (ngSubmit)="saveEdit()"><label>Edit message<textarea name="edit" [(ngModel)]="editText" maxlength="4000" rows="2" required></textarea></label><div class="row"><button type="submit" class="button button-primary" [disabled]="busy() || !editText.trim()">Save</button><button type="button" class="button" (click)="editing.set(null)">Cancel</button></div></form>
               } @else {
                 @if (message.replyToId) {
@@ -105,7 +112,7 @@
                 @else { <p class="message-text">{{message.body}}</p> }
               }
             </div>
-            @if (!message.deletedAt && editing()?.id !== message.id) {
+            @if (!item.archivedAt && !message.deletedAt && editing()?.id !== message.id) {
               <div class="message-actions">
                 @for (reactionItem of message.reactions; track reactionItem.emoji) {
                   <button type="button" class="pill interactive" [class.selected]="reactionItem.mine" [attr.aria-pressed]="reactionItem.mine" [disabled]="busy()" (click)="reaction(message, reactionItem.emoji)">{{reactionItem.emoji}} {{reactionItem.count}}</button>
@@ -124,7 +131,7 @@
         } @empty {
           @if (!loadingThread()) { <p class="empty">{{activeQuery ? 'No messages match this search.' : 'Send the first message.'}}</p> }
         }
-        @if (!activeQuery) {
+        @if (!activeQuery && !item.archivedAt) {
           @for (message of pending(); track message.clientOperationId) {
             <article class="message-row mine"><div class="message-bubble pending-bubble"><p class="message-text">{{message.body}}</p></div>
               <div class="message-actions">
@@ -135,6 +142,7 @@
           }
         }
       </div>
+      @if (!item.archivedAt) {
       <div class="composer">
         <p class="typing-label line-meta" aria-live="polite">{{typing() ? 'Someone is typing…' : ''}}</p>
         @if (reply(); as message) {
@@ -142,9 +150,11 @@
         }
         <form class="row" (ngSubmit)="enqueue()"><div class="grow"><label class="sr-only" for="new-message">New message</label><textarea id="new-message" name="draft" [ngModel]="draft" (ngModelChange)="changeDraft($event)" maxlength="4000" rows="2" placeholder="Write a message…"></textarea></div><button type="submit" class="button button-primary" [disabled]="!draft.trim()"><lucide-icon [img]="icons.Send" [size]="16" /> Send</button></form>
       </div>
+      }
     } @else {
       @if (conversationId()) { <button type="button" class="icon-button back-to-chats" aria-label="Back to conversations" (click)="showConversations.set(true)"><lucide-icon [img]="icons.ArrowLeft" [size]="19" /></button> }
       <div class="empty empty-thread"><span class="feature-icon violet"><lucide-icon [img]="icons.MessageCircle" [size]="22" /></span><h2>{{loading() ? 'Loading conversations' : 'Open a conversation'}}</h2><p>{{loading() ? 'Your messages will appear here.' : 'Select a chat, or start one from Friends.'}}</p></div>
     }
   </section>
 </div>
+}

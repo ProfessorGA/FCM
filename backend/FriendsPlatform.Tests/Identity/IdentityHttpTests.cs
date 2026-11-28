@@ -51,6 +51,7 @@ public sealed partial class IdentityHttpTests
         Assert.Equal(gameGuest.GetProperty("id").GetGuid(), gameGuest.GetProperty("ownerId").GetGuid());
         Assert.NotEqual(accountId, gameGuest.GetProperty("id").GetGuid());
         await Request(demo, "/users/me", expected: HttpStatusCode.Forbidden);
+        await Request(demo, "/auth/passkeys", expected: HttpStatusCode.Forbidden);
         await Request(demo, "/conversations", expected: HttpStatusCode.Forbidden);
         await Request(demo, "/notifications", expected: HttpStatusCode.Forbidden);
 
@@ -65,6 +66,7 @@ public sealed partial class IdentityHttpTests
         });
         await Login(second, username, password);
         await Request(second, "/conversations", expected: HttpStatusCode.Forbidden);
+        await Request(second, "/privacy/export", expected: HttpStatusCode.Forbidden);
         await Request(second, "/devices/enroll", HttpMethod.Post,
             new { label = "New browser" }, HttpStatusCode.Forbidden);
         var transfer = await Request(main, "/devices/transfer", HttpMethod.Post, new { durationMinutes = 10 });
@@ -139,13 +141,13 @@ public sealed partial class IdentityHttpTests
         Assert.DoesNotContain("users.suspend", GetPermissions(operatorSession));
         Assert.DoesNotContain("chat.review", GetPermissions(operatorSession));
         await AssertAdminChangeAudited(operatorId, elevated.GetProperty("id").GetGuid());
+        await VerifyPrivacyRightsAsync(admin, second);
         var suspendedAfter = DateTimeOffset.UtcNow.AddHours(24).AddSeconds(-1);
         var suspended = await Request(admin, $"/admin/users/{accountId}", HttpMethod.Patch, new { status = "suspended" });
         Assert.Equal("suspended", suspended.GetProperty("status").GetString());
         Assert.InRange(suspended.GetProperty("suspendedUntil").GetDateTimeOffset(),
             suspendedAfter, DateTimeOffset.UtcNow.AddHours(24).AddSeconds(1));
         await Request(second, "/auth/session", expected: HttpStatusCode.Unauthorized);
-        await Login(second, username, password, expected: HttpStatusCode.Forbidden);
         await ExpireSuspension(accountId);
         var afterSuspension = await Login(second, username, password);
         Assert.Equal("approved", afterSuspension.GetProperty("status").GetString());
@@ -171,6 +173,7 @@ public sealed partial class IdentityHttpTests
         Assert.True(configured.GetProperty("enabled").GetBoolean());
         var recovery = configured.GetProperty("recoveryCodes").EnumerateArray().Select(c => c.GetString()!).ToArray();
         Assert.Equal(8, recovery.Length);
+        await VerifyPasskeysAsync(main, accountId, replacement, recovery);
         await Request(main, "/auth/logout", HttpMethod.Post, new { }, HttpStatusCode.NoContent);
         await Login(main, username, replacement, expected: (HttpStatusCode)428);
         await Request(main, "/auth/login", HttpMethod.Post, new

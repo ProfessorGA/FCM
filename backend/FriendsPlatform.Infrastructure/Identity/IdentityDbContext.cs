@@ -8,6 +8,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
     public DbSet<IdentityCredential> Credentials => Set<IdentityCredential>();
     public DbSet<IdentityMfaCredential> MfaCredentials => Set<IdentityMfaCredential>();
     public DbSet<IdentityRecoveryCode> RecoveryCodes => Set<IdentityRecoveryCode>();
+    public DbSet<IdentityPasskey> Passkeys => Set<IdentityPasskey>();
+    public DbSet<IdentityPasskeyChallenge> PasskeyChallenges => Set<IdentityPasskeyChallenge>();
     public DbSet<VerificationToken> VerificationTokens => Set<VerificationToken>();
     public DbSet<ResetToken> ResetTokens => Set<ResetToken>();
     public DbSet<IdentitySession> Sessions => Set<IdentitySession>();
@@ -58,6 +60,25 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         recovery.HasOne<IdentityAccount>().WithMany().HasForeignKey(r => r.AccountId);
         recovery.Property(r => r.ConsumedAt).IsConcurrencyToken();
 
+        var passkeys = model.Entity<IdentityPasskey>();
+        passkeys.ToTable("user_passkeys");
+        passkeys.HasOne<IdentityAccount>().WithMany().HasForeignKey(k => k.AccountId);
+        passkeys.HasIndex(k => k.CredentialHash).IsUnique();
+        passkeys.HasIndex(k => new { k.AccountId, k.RelyingPartyId, k.RetiredAt });
+        passkeys.Property(k => k.Label).HasMaxLength(70);
+        passkeys.Property(k => k.RelyingPartyId).HasMaxLength(253);
+        passkeys.Property(k => k.CredentialHash).HasMaxLength(64);
+        passkeys.Property(k => k.Version).IsConcurrencyToken();
+
+        var passkeyChallenges = model.Entity<IdentityPasskeyChallenge>();
+        passkeyChallenges.ToTable("passkey_challenges");
+        passkeyChallenges.HasIndex(c => c.ExpiresAt);
+        passkeyChallenges.HasOne<IdentityAccount>().WithMany().HasForeignKey(c => c.AccountId);
+        passkeyChallenges.Property(c => c.Purpose).HasMaxLength(12);
+        passkeyChallenges.Property(c => c.Label).HasMaxLength(70);
+        passkeyChallenges.Property(c => c.BrowserTokenHash).HasMaxLength(64);
+        passkeyChallenges.Property(c => c.Origin).HasMaxLength(300);
+
         var verification = model.Entity<VerificationToken>();
         verification.ToTable("email_verification_tokens");
         verification.HasIndex(t => t.Hash).IsUnique();
@@ -79,6 +100,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         sessions.HasOne<IdentityAccount>().WithMany().HasForeignKey(s => s.AccountId);
         sessions.HasOne<IdentitySession>().WithMany().HasForeignKey(s => s.ParentId).OnDelete(DeleteBehavior.Restrict);
         sessions.HasOne<TrustedDevice>().WithMany().HasForeignKey(s => s.DeviceId).OnDelete(DeleteBehavior.SetNull);
+        sessions.HasOne<IdentityPasskey>().WithMany().HasForeignKey(s => s.PasskeyId).OnDelete(DeleteBehavior.SetNull);
         sessions.Property(s => s.Version).IsConcurrencyToken();
 
         var devices = model.Entity<TrustedDevice>();
@@ -217,6 +239,7 @@ public sealed class IdentitySession
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid AccountId { get; set; }
     public Guid? ParentId { get; set; }
+    public Guid? PasskeyId { get; set; }
     public Guid? DeviceId { get; set; }
     public string TokenHash { get; set; } = "";
     public string DeviceLabel { get; set; } = "";

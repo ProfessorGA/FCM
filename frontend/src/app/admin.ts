@@ -1,5 +1,5 @@
 import { DatePipe } from '@angular/common';
-import { Component, DestroyRef, effect, inject, signal } from '@angular/core';
+import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Activity, ClipboardList, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Users } from 'lucide-angular';
@@ -22,9 +22,12 @@ interface Support { id: string; kind: string; status: string; createdAt: string;
 interface GamesOverview { openRooms: number; createdIn24Hours: number; completedIn24Hours: number; openByGame: Record<string, number> }
 interface AdminAnalytics {
   devices: { browser: string; operatingSystem: string; count: number }[];
+  registeredDevices?: { browser: string; operatingSystem: string; count: number }[];
   publicAreas: { page: string; count: number; seconds: number }[];
   registered: number;
   verified: number;
+  approved?: number;
+  pending?: number;
   optionalAnalyticsAccounts: number;
   activeAccountsToday: number;
 }
@@ -32,7 +35,15 @@ interface RoomAdmin { id: string; gameId: string; status: string; playerCount: n
 interface ReviewMessage { id: string; senderName: string; body: string | null; createdAt: string; deletedAt: string | null }
 interface ReviewPage { items: ReviewMessage[]; nextCursor: string | null }
 interface Investigation { user: AdminUser; tab: string; items: Record<string, unknown>[] }
-interface Health { database: string; pendingDeliveryEvents: number; mostRecentMaintenance: string | null }
+interface HealthMetric {
+  area: string; count: number; clientErrors: number; serverErrors: number; recentSamples: number;
+  p50Milliseconds: number | null; p95Milliseconds: number | null;
+}
+interface Health {
+  database: string; pendingDeliveryEvents: number; mostRecentMaintenance: string | null;
+  databaseBytes?: number | null; storageBudgetBytes?: number | null; pendingPush?: number | null;
+  api?: HealthMetric[]; delivery?: HealthMetric[];
+}
 interface AuditPage { integrity: boolean | string; items: Record<string, unknown>[]; nextCursor: string | null }
 
 const headings: Record<string, [string, string]> = {
@@ -106,8 +117,9 @@ export class Admin {
   readonly statusUser = signal<AdminUser | null>(null);
   readonly statuses = statusOptions;
   readonly tabs = investigationTabs;
-  readonly adminUserId = this.route.snapshot.paramMap.get('id');
+  readonly adminUserId = signal(this.route.snapshot.paramMap.get('id'));
   private investigationVersion = 0;
+  private investigationRefresh?: ReturnType<typeof setTimeout>;
   username = '';
   password = '';
   mfaCode = '';
@@ -124,14 +136,36 @@ export class Admin {
   adminMayRevoke = false;
 
   constructor() {
+    if (this.page === 'investigation') {
+      const params = this.route.paramMap.subscribe(values => {
+        const next = values.get('id');
+        if (next === this.adminUserId()) return;
+        this.adminUserId.set(next);
+        this.investigation.set(null);
+        this.statusUser.set(null);
+        void this.openTab('overview');
+      });
+      this.destroyed.onDestroy(() => params.unsubscribe());
+    }
     const sync = this.realtime.syncWith(async () => {
       if (this.page === 'investigation' && this.investigationTab() === 'activity') await this.loadInvestigation();
     });
     this.destroyed.onDestroy(sync);
+    this.destroyed.onDestroy(() => clearTimeout(this.investigationRefresh));
+    effect(onCleanup => {
+      const id = this.adminUserId();
+      if (this.page !== 'investigation' || !id || this.investigationTab() !== 'activity' || this.session.current()?.mode !== 'super') return;
+      onCleanup(untracked(() => this.realtime.watch('Investigation', id)));
+    });
     effect(() => {
       const event = this.realtime.event();
-      if (event?.name === 'ActivityChanged' && this.page === 'investigation' && this.investigationTab() === 'activity') {
-        void this.loadInvestigation().catch(() => undefined);
+      const id = this.adminUserId();
+      const subject = (event?.payload as { userId?: string } | null)?.userId;
+      if (event?.name === 'ActivityChanged' && subject === id && this.page === 'investigation' && this.investigationTab() === 'activity') {
+        clearTimeout(this.investigationRefresh);
+        this.investigationRefresh = setTimeout(() => {
+          if (this.investigationTab() === 'activity' && this.adminUserId() === id) void this.loadInvestigation().catch(() => undefined);
+        }, 250);
       }
     });
     void this.load();
@@ -301,6 +335,10 @@ export class Admin {
     return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, first => first.toUpperCase());
   }
 
+  mebibytes(bytes: number) {
+    return (bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MiB';
+  }
+
   private async loadUsers(after?: string | null) {
     const page = await this.api.get<UserPage>('/admin/users' + query({ after, q: this.searchName.trim() }));
     this.users.update(previous => after ? [...previous, ...page.items] : page.items);
@@ -318,8 +356,10 @@ export class Admin {
   }
 
   private async loadInvestigation() {
+    const id = this.adminUserId();
+    if (!id) return;
     const sequence = ++this.investigationVersion;
-    const result = await this.api.get<Investigation>('/super-admin/users/' + this.adminUserId + '/investigation' + query({ tab: this.investigationTab() }));
+    const result = await this.api.get<Investigation>('/super-admin/users/' + id + '/investigation' + query({ tab: this.investigationTab() }));
     if (sequence === this.investigationVersion) this.investigation.set(result);
   }
 

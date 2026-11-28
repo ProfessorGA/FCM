@@ -1,13 +1,12 @@
 using System.Threading.Channels;
 using FriendsPlatform.Api.Realtime;
 using FriendsPlatform.Infrastructure.Social;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
 
 namespace FriendsPlatform.Api.Social;
 
 internal sealed class SocialDelivery(
-    IServiceScopeFactory scopes, IHubContext<RealtimeHub> hub, PushDelivery push, SocialProtection protection, ILogger<SocialDelivery> log) : BackgroundService
+    IServiceScopeFactory scopes, RealtimeAudience realtime, PushDelivery push, SocialProtection protection, OperationalMetrics metrics, ILogger<SocialDelivery> log) : BackgroundService
 {
     private readonly Channel<bool> wakeups = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite, SingleReader = true });
@@ -44,18 +43,15 @@ internal sealed class SocialDelivery(
             {
                 try
                 {
-                    var stillAuthorized = item.ConversationId is not Guid conversation ||
-                        await db.ActiveMembers(conversation).AnyAsync(m => m.UserId == item.UserId, ct);
-                    if (stillAuthorized)
-                    {
-                        // Signal only an invalidation. Authenticated HTTP supplies bodies and checks current membership.
-                        await hub.Clients.User(item.UserId.ToString("D")).SendAsync(item.Kind,
-                            new { Version = 1, item.Sequence, item.ConversationId }, ct);
-                    }
+                    // Authenticated HTTP supplies bodies. The realtime audience checks the live session and membership.
+                    await realtime.SendAsync([item.UserId], item.Kind, new { Version = 1, item.Sequence, item.ConversationId }, ct,
+                        conversationId: item.ConversationId);
                     item.DeliveredAt = now;
+                    metrics.RecordDelivery("realtime-dispatch", item.CreatedAt, true);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
+                    metrics.RecordDelivery("realtime-dispatch", item.CreatedAt, false);
                     item.Attempts++;
                     item.NextAttemptAt = now.AddSeconds(Math.Min(600, Math.Pow(2, item.Attempts)));
                     log.LogWarning("Realtime invalidation {Sequence} was deferred ({ErrorType}).",

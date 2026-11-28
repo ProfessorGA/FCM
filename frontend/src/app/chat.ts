@@ -17,6 +17,7 @@ interface Conversation {
   lastMessageAt: string | null;
   lastMessage: string | null;
   retentionHours: number | null;
+  archivedAt?: string | null;
 }
 interface Reaction { emoji: string; count: number; mine: boolean }
 interface Message {
@@ -95,6 +96,7 @@ export class Chat {
   readonly pagination = signal<string | null>(null);
   readonly loading = signal(true);
   readonly loadingThread = signal(false);
+  readonly historyRestricted = signal(false);
   readonly busy = signal(false);
   readonly problem = signal('');
   readonly feedback = signal('');
@@ -122,7 +124,7 @@ export class Chat {
   threadQuery = '';
   activeQuery = '';
   groupName = '';
-  groupHours = '';
+  groupHours = 'default';
   retentionHours = '';
   inviteId = '';
   chosenFriends: Record<string, boolean> = {};
@@ -130,9 +132,15 @@ export class Chat {
   constructor() {
     const routeSub = this.route.paramMap.subscribe(params => this.select(params.get('id')));
     const disconnect = this.realtime.syncWith(async () => {
-      await this.refreshLists();
-      await this.refreshThread({ markRead: true });
-      const retryable = this.memory.pending().filter(item => item.retryOnConnect);
+      try {
+        await this.refreshLists();
+        await this.refreshThread({ markRead: true });
+      } catch (error) {
+        if (this.historyRestricted() || (error instanceof HttpErrorResponse && error.status === 404)) return;
+        throw error;
+      }
+      const active = new Set(this.conversations().filter(item => !item.archivedAt).map(item => item.id));
+      const retryable = this.memory.pending().filter(item => item.retryOnConnect && active.has(item.conversationId));
       await Promise.allSettled(retryable.map(item => this.send(item)));
     });
     this.destroyed.onDestroy(() => {
@@ -204,7 +212,7 @@ export class Chat {
   enqueue() {
     const id = this.conversationId();
     const body = this.draft.trim();
-    if (!id || !body || body.length > 4000) return;
+    if (!id || this.current()?.archivedAt || !body || body.length > 4000) return;
     const message: PendingMessage = {
       conversationId: id, clientOperationId: crypto.randomUUID(), body, replyToId: this.reply()?.id ?? null,
       state: 'pending', retryOnConnect: false,
@@ -318,9 +326,11 @@ export class Chat {
     await this.run(async () => {
       const item = await this.api.post<Conversation>('/groups', {
         title: this.groupName.trim(), memberIds: Object.keys(this.chosenFriends).filter(id => this.chosenFriends[id]),
-        retentionHours: this.groupHours ? Number(this.groupHours) : null,
+        useSystemDefault: this.groupHours === 'default',
+        retentionHours: this.groupHours && this.groupHours !== 'default' ? Number(this.groupHours) : null,
       });
-      this.groupName = this.groupHours = '';
+      this.groupName = '';
+      this.groupHours = 'default';
       this.chosenFriends = {};
       this.groupCreate.set(false);
       await this.router.navigate(['/app/chats', item.id]);
@@ -398,8 +408,15 @@ export class Chat {
 
   private async refreshLists() {
     const sequence = ++this.listVersion;
-    const list = await this.api.get<Conversation[]>('/conversations');
-    if (sequence === this.listVersion) this.conversations.set(list);
+    try {
+      const list = await this.api.get<Conversation[]>('/conversations');
+      if (sequence !== this.listVersion) return;
+      this.historyRestricted.set(false);
+      this.conversations.set(list);
+    } catch (error) {
+      if (sequence === this.listVersion && error instanceof HttpErrorResponse && error.status === 403) this.restrictHistory();
+      throw error;
+    }
   }
 
   private async refreshThread(options: { markRead?: boolean; scroll?: boolean } = {}) {
@@ -407,7 +424,21 @@ export class Chat {
     const term = this.activeQuery;
     if (!id) return;
     const sequence = ++this.requestVersion;
-    const page = await this.api.get<ThreadPage>('/conversations/' + id + '/messages' + query({ q: term }));
+    let page: ThreadPage;
+    try {
+      page = await this.api.get<ThreadPage>('/conversations/' + id + '/messages' + query({ q: term }));
+    } catch (error) {
+      if (sequence === this.requestVersion && this.conversationId() === id && error instanceof HttpErrorResponse) {
+        if (error.status === 403) this.restrictHistory();
+        if (error.status === 404) {
+          this.clearThread();
+          this.conversations.update(items => items.filter(item => item.id !== id));
+          this.memory.drafts.delete(id);
+          this.memory.pending.update(items => items.filter(item => item.conversationId !== id));
+        }
+      }
+      throw error;
+    }
     if (this.conversationId() !== id || term !== this.activeQuery || sequence !== this.requestVersion) return;
     const hadItems = this.messages().length > 0;
     this.messages.update(previous => this.mergeMessages(previous, page.items));
@@ -426,6 +457,24 @@ export class Chat {
     const byId = new Map(previous.map(item => [item.id, item]));
     for (const item of incoming) byId.set(item.id, item);
     return [...byId.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  }
+
+  private restrictHistory() {
+    this.historyRestricted.set(true);
+    this.conversations.set([]);
+    this.clearThread();
+    this.memory.drafts.clear();
+    this.memory.pending.set([]);
+  }
+
+  private clearThread() {
+    this.stopTyping();
+    this.messages.set([]);
+    this.pagination.set(null);
+    this.members.set([]);
+    this.reply.set(null);
+    this.editing.set(null);
+    this.draft = this.editText = '';
   }
 
   private stopTyping() {

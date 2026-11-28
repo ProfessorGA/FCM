@@ -55,7 +55,7 @@ builder.Services.AddSignalR(options =>
     options.MaximumParallelInvocationsPerClient = 1;
     options.AddFilter<RealtimeSessionFilter>();
 });
-builder.Services.AddSingleton<PresenceTracker>();
+builder.Services.AddFcmRealtime();
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -104,6 +104,7 @@ app.Use(async (context, next) =>
     }
     await next(context);
 });
+OperationalMetrics.UseOperationalMetrics(app);
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();

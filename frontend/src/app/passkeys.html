@@ -1,0 +1,46 @@
+<section class="card stack" aria-labelledby="passkey-heading">
+  <div class="row row-spaced">
+    <h2 id="passkey-heading">Passkeys</h2>
+    @if (account()?.enabled && supported && !adding() && !retiring()) {
+      <button class="button" type="button" (click)="open()">Add a passkey</button>
+    }
+  </div>
+  <p class="muted">Use your device, passkey manager, or security key to sign in.</p>
+  @if (loading()) { <p class="muted" role="status">Loading passkeys…</p> }
+  @if (problem()) { <p class="notice error" role="alert">{{problem()}}
+    @if (!account()) { <button type="button" class="text-button" (click)="load()">Retry</button> }
+  </p> }
+  @if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+  @if (account(); as current) {
+    @if (!current.enabled || !supported) {
+      <p class="muted">{{current.enabled ? 'This browser cannot add a passkey. You can still manage existing keys.' : 'Passkey registration is unavailable on this server.'}}</p>
+    }
+    <div class="divider-list">
+      @for (key of current.items; track key.id) {
+        <div class="list-row">
+          <div class="grow"><strong>{{key.label}}</strong><p>Added {{key.createdAt | date:'mediumDate'}}
+            @if (key.lastUsedAt) { · Used {{key.lastUsedAt | date:'mediumDate'}} }
+          </p></div>
+          <button class="button button-quiet button-danger" type="button" [disabled]="busy()" (click)="open(key)" [attr.aria-label]="'Remove passkey ' + key.label">Remove</button>
+        </div>
+      } @empty { <p class="muted">You haven’t added a passkey.</p> }
+    </div>
+  }
+  @if (adding() || retiring()) {
+    <form #passkeyForm="ngForm" class="form-stack" (ngSubmit)="submit()">
+      @if (retiring(); as key) {
+        <p>Remove <strong>{{key.label}}</strong> from your FCM account.</p>
+      } @else {
+        <label>Passkey name<input name="label" [(ngModel)]="label" maxlength="70" placeholder="For example, my laptop" required></label>
+      }
+      <label>Current password<input name="password" type="password" [(ngModel)]="password" autocomplete="current-password" maxlength="128" required></label>
+      @if (needsFactor()) {
+        <label>Authenticator code<input name="code" type="text" [(ngModel)]="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+      }
+      <div class="row">
+        <button class="button" [class.button-danger]="retiring()" type="submit" [disabled]="passkeyForm.invalid || busy()">{{retiring() ? 'Remove passkey' : 'Continue to device prompt'}}</button>
+        <button class="button button-quiet" type="button" [disabled]="busy()" (click)="close()">Cancel</button>
+      </div>
+    </form>
+  }
+</section>

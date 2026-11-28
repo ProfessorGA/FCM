@@ -1,0 +1,73 @@
+<header class="page-head"><h1>Group moderation</h1><p>Manage memberships, group availability, and retention. Decisions are audited.</p></header>
+@if (problem()) { <p class="notice error" role="alert">{{problem()}} <button class="text-button" type="button" [disabled]="busy()" (click)="load()">Refresh directory</button></p> }
+@if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+<div class="stack">
+  <section class="card stack" aria-label="Group directory">
+    @if (loading()) { <p class="muted" role="status">Loading groups…</p> }
+    <div class="divider-list">
+      @for (group of groups(); track group.id) {
+        <div class="list-row">
+          <div class="grow"><strong>{{group.title}}</strong><p>{{group.memberCount}} members · Created {{group.createdAt | date:'mediumDate'}}</p></div>
+          <span class="pill">{{group.archived ? 'Archived' : 'Active'}}</span>
+          <button class="button" type="button" [disabled]="busy()" (click)="open(group)" [attr.aria-label]="'Manage group ' + group.title">Manage</button>
+        </div>
+      } @empty {
+        @if (!loading()) { <p class="muted">No groups to display.</p> }
+      }
+    </div>
+    @if (cursor()) { <div><button type="button" class="button" [disabled]="loading() || busy()" (click)="load(true)">Load older groups</button></div> }
+  </section>
+  @if (current(); as group) {
+    <div class="grid-two">
+      <section class="card stack" aria-labelledby="group-settings-heading">
+        <div class="row row-spaced"><h2 id="group-settings-heading">{{group.title}}</h2><button type="button" class="button button-quiet" [disabled]="busy()" (click)="close()">Close group</button></div>
+        <p class="muted">{{group.retentionHours === null ? 'New messages are saved.' : 'New messages expire after ' + group.retentionHours + ' hours.'}}</p>
+        <form #decisionForm="ngForm" class="form-stack" (ngSubmit)="decideGroup()">
+          <label>Group action<select name="groupAction" [(ngModel)]="groupAction" required>
+            <option value="">Choose an action</option>
+            @if (group.archived) { <option value="restore">Restore group</option> }
+            @else { <option value="archive">Archive group</option> }
+            <option value="retention">Change retention</option>
+          </select></label>
+          @if (groupAction === 'archive') { <p class="notice">Members can read existing history after archiving. New messages and invitations stop.</p> }
+          @if (groupAction === 'retention') {
+            <label class="check-label"><input type="checkbox" name="temporary" [(ngModel)]="temporary"><span>Expire new messages</span></label>
+            @if (temporary) {
+              <label>Retention in hours<input type="number" name="retention" [(ngModel)]="retention" min="1" max="168" step="1" required></label>
+            }
+          }
+          <label>Reason for the audit record<textarea name="reason" [(ngModel)]="reason" minlength="12" maxlength="500" rows="2" required></textarea></label>
+          <button type="submit" class="button" [class.button-danger]="groupAction === 'archive'" [disabled]="busy() || decisionForm.invalid || !validReason(reason) || (groupAction === 'retention' && temporary && !validHours(retention))">Record group decision</button>
+        </form>
+      </section>
+      <section class="card stack" aria-labelledby="group-admin-members">
+        <h2 id="group-admin-members">Members</h2>
+        @if (loadingMembers()) { <p class="muted" role="status">Loading members…</p> }
+        <div class="divider-list">
+          @for (member of members(); track member.user.id) {
+            <div class="list-row">
+              <div class="grow"><strong>{{member.user.displayName}}</strong><p>{{'@' + member.user.username}}</p></div>
+              <span class="pill">{{member.role}}</span><button type="button" class="button" [disabled]="busy()" (click)="openMember(member)" [attr.aria-label]="'Manage membership for ' + member.user.displayName">Manage</button>
+            </div>
+          } @empty { @if (!loadingMembers()) { <p class="muted">No active members.</p> } }
+        </div>
+        @if (selectedMember(); as member) {
+          <form #membership="ngForm" class="form-stack" (ngSubmit)="decideMember()">
+            <h3>Manage {{member.user.displayName}}</h3>
+            <label>Membership action<select name="memberAction" [(ngModel)]="memberAction" required>
+              <option value="">Choose an action</option>
+              @if (member.role !== 'owner') {
+                @for (role of roles; track role) {
+                  @if (role !== member.role) { <option [value]="role">{{role === 'owner' ? 'Transfer ownership' : 'Set role to ' + role}}</option> }
+                }
+              }
+              <option value="remove">Remove member</option>
+            </select></label>
+            <label>Reason for the audit record<textarea name="memberReason" [(ngModel)]="memberReason" minlength="12" maxlength="500" rows="2" required></textarea></label>
+            <div class="row"><button type="submit" class="button" [class.button-danger]="memberAction === 'remove'" [disabled]="busy() || membership.invalid || !validReason(memberReason)">Record member decision</button><button type="button" class="button button-quiet" [disabled]="busy()" (click)="selectedMember.set(null)">Cancel</button></div>
+          </form>
+        }
+      </section>
+    </div>
+  }
+</div>

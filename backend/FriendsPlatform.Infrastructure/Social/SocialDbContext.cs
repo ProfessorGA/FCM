@@ -26,6 +26,10 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
     public DbSet<ActivityEntry> Activity => Set<ActivityEntry>();
     public DbSet<ActivityAggregate> Aggregates => Set<ActivityAggregate>();
     public DbSet<UserReport> Reports => Set<UserReport>();
+    public DbSet<PrivacyErasureRequest> PrivacyRequests => Set<PrivacyErasureRequest>();
+    public DbSet<PrivacyAuditEntry> PrivacyAudit => Set<PrivacyAuditEntry>();
+    public DbSet<PlatformPolicy> PlatformPolicies => Set<PlatformPolicy>();
+    public DbSet<PlatformAuditEntry> PlatformAudit => Set<PlatformAuditEntry>();
     public DbSet<ChatReviewAudit> ReviewAudits => Set<ChatReviewAudit>();
     public DbSet<EncryptedDataProtectionKey> DataProtectionKeys => Set<EncryptedDataProtectionKey>();
     public DbSet<MaintenanceRun> MaintenanceRuns => Set<MaintenanceRun>();
@@ -77,6 +81,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
             e.HasIndex(x => new { x.ConversationId, x.SenderId, x.ClientOperationId }).IsUnique();
             e.HasIndex(x => new { x.ConversationId, x.CreatedAt, x.Id });
             e.HasIndex(x => x.ExpiresAt);
+            e.HasIndex(x => new { x.SenderId, x.CreatedAt, x.Id });
             e.HasOne<Conversation>().WithMany().HasForeignKey(x => x.ConversationId);
             e.HasOne<ChatMessage>().WithMany().HasForeignKey(x => x.ReplyToId).OnDelete(DeleteBehavior.SetNull);
         });
@@ -124,6 +129,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
             e.ToTable("push_outbox");
             e.HasIndex(x => x.CreatedAt);
             e.HasIndex(x => new { x.SentAt, x.NextAttemptAt });
+            e.HasIndex(x => new { x.UserId, x.Category, x.CreatedAt });
             e.Property(x => x.Category).HasMaxLength(12);
         });
         model.Entity<DeliveryEvent>(e =>
@@ -163,6 +169,8 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
         model.Entity<ActivityEntry>(e =>
         {
             e.ToTable("activity_events");
+            e.Property(x => x.Browser).HasMaxLength(12);
+            e.Property(x => x.OperatingSystem).HasMaxLength(12);
             e.HasIndex(x => new { x.UserId, x.CreatedAt, x.Id });
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.Kind).HasMaxLength(32);
@@ -180,6 +188,37 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
             e.HasIndex(x => x.ReporterId);
             e.Property(x => x.Kind).HasMaxLength(32);
             e.Property(x => x.Status).HasMaxLength(12);
+        });
+        model.Entity<PrivacyErasureRequest>(e =>
+        {
+            e.ToTable("privacy_erasure_requests");
+            e.Property(x => x.Status).HasMaxLength(12);
+            e.HasIndex(x => x.UserId).IsUnique().HasFilter("\"Status\" IN ('pending','held')");
+            e.HasIndex(x => new { x.UserId, x.CreatedAt });
+            e.HasIndex(x => new { x.CreatedAt, x.Id });
+        });
+        model.Entity<PrivacyAuditEntry>(e =>
+        {
+            e.ToTable("privacy_audit");
+            e.HasKey(x => new { x.RequestId, x.Sequence });
+            e.HasOne<PrivacyErasureRequest>().WithMany().HasForeignKey(x => x.RequestId).OnDelete(DeleteBehavior.Restrict);
+            e.Property(x => x.Action).HasMaxLength(16);
+            e.Property(x => x.Hash).HasMaxLength(64);
+            e.Property(x => x.PreviousHash).HasMaxLength(64);
+        });
+        model.Entity<PlatformPolicy>(e =>
+        {
+            e.ToTable("platform_policy", table => table.HasCheckConstraint("CK_platform_policy_singleton", "\"Id\" = 1"));
+            e.Property(x => x.Id).ValueGeneratedNever();
+        });
+        model.Entity<PlatformAuditEntry>(e =>
+        {
+            e.ToTable("platform_audit");
+            e.HasKey(x => x.Sequence);
+            e.Property(x => x.Sequence).ValueGeneratedNever();
+            e.Property(x => x.Action).HasMaxLength(32);
+            e.Property(x => x.Hash).HasMaxLength(64);
+            e.Property(x => x.PreviousHash).HasMaxLength(64);
         });
         model.Entity<ChatReviewAudit>(e =>
         {
@@ -245,6 +284,7 @@ public sealed class Conversation
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastMessageAt { get; set; }
     public int? RetentionHours { get; set; }
+    public DateTimeOffset? ArchivedAt { get; set; }
 }
 
 public sealed class ConversationMember
@@ -330,6 +370,8 @@ public sealed class UserPreference
 
 public sealed class ActivityEntry
 {
+    public string? Browser { get; set; }
+    public string? OperatingSystem { get; set; }
     public int DurationSeconds { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
@@ -392,10 +434,12 @@ public sealed class PushPreference
     public Guid UserId { get; set; }
     public bool Friends { get; set; } = true;
     public bool Groups { get; set; } = true;
+    public bool Messages { get; set; }
 }
 
 public sealed class PushJob
 {
+    public Guid? ConversationId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
     public string Category { get; set; } = "";
@@ -428,4 +472,48 @@ public sealed class GuestActivityEntry
     public string Page { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
     public int DurationSeconds { get; set; }
+}
+
+public sealed class PrivacyErasureRequest
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid UserId { get; set; }
+    public string Status { get; set; } = "pending";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+public sealed class PrivacyAuditEntry
+{
+    public Guid RequestId { get; set; }
+    public int Sequence { get; set; }
+    public Guid ActorId { get; set; }
+    public Guid SessionId { get; set; }
+    public string Action { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+    public byte[] Reason { get; set; } = [];
+    public string PreviousHash { get; set; } = "";
+    public string Hash { get; set; } = "";
+}
+
+public sealed class PlatformPolicy
+{
+    public const int SingletonId = 1;
+    public int Id { get; set; } = SingletonId;
+    public int? DefaultGroupRetentionHours { get; set; }
+    public bool GuestAnalyticsEnabled { get; set; } = true;
+    public DateTimeOffset? UpdatedAt { get; set; }
+}
+
+public sealed class PlatformAuditEntry
+{
+    public long Sequence { get; set; }
+    public Guid ActorId { get; set; }
+    public Guid SessionId { get; set; }
+    public Guid? TargetId { get; set; }
+    public string Action { get; set; } = "";
+    public DateTimeOffset CreatedAt { get; set; }
+    public byte[] EncryptedDetail { get; set; } = [];
+    public string PreviousHash { get; set; } = "";
+    public string Hash { get; set; } = "";
 }

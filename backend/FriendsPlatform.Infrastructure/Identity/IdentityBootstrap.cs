@@ -26,6 +26,9 @@ public static partial class IdentityBootstrap
     private const string Review = "chat.review";
     private const string Audit = "security.audit";
     private const string ManageAdmins = "admin.manage";
+    private const string ManagePrivacy = "privacy.manage";
+    private const string ManageGroups = "groups.manage";
+    private const string ManageSettings = "settings.manage";
 
     public static async Task InitializeFcmIdentityAsync(this IServiceProvider provider, CancellationToken cancellationToken = default)
     {
@@ -61,7 +64,7 @@ public static partial class IdentityBootstrap
             ["normal-admin"] = [Verification],
             ["account-moderator"] = [Suspend],
             ["session-moderator"] = [Sessions],
-            ["super-admin"] = [Verification, Suspend, Sessions, Review, Audit, ManageAdmins]
+            ["super-admin"] = [Verification, Suspend, Sessions, Review, Audit, ManageAdmins, ManagePrivacy, ManageGroups, ManageSettings]
         };
         foreach (var role in rolePermissions)
         {

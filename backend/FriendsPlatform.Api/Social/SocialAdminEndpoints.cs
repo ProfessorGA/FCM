@@ -4,6 +4,7 @@ using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace FriendsPlatform.Api.Social;
 
@@ -38,13 +39,36 @@ internal static class SocialAdminEndpoints
         });
     }
 
-    private static async Task<IResult> Health(SocialDbContext db, CancellationToken ct) =>
-        Results.Ok(new
+    private static async Task<IResult> Health(SocialDbContext db, OperationalMetrics metrics, IConfiguration configuration,
+        CancellationToken ct)
+    {
+        var accessible = await db.Database.CanConnectAsync(ct);
+        long? size = null;
+        if (accessible)
         {
-            Database = await db.Database.CanConnectAsync(ct) ? "reachable" : "unavailable",
-            PendingDeliveryEvents = await db.DeliveryEvents.CountAsync(e => e.DeliveredAt == null, ct),
-            MostRecentMaintenance = await db.MaintenanceRuns.MaxAsync(r => (DateTimeOffset?)r.CreatedAt, ct)
+            try
+            {
+                size = await db.Database.SqlQuery<long>($"""SELECT pg_database_size(current_database()) AS "Value" """).SingleAsync(ct);
+            }
+            catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+            {
+                // Managed PostgreSQL may deny database size estimation.
+            }
+        }
+
+        var now = SocialModule.Now;
+        return Results.Ok(new
+        {
+            Database = accessible ? "reachable" : "unavailable",
+            DatabaseBytes = size,
+            StorageBudgetBytes = configuration.GetValue<long?>("Database:StorageBudgetBytes"),
+            PendingDeliveryEvents = accessible ? await db.DeliveryEvents.CountAsync(e => e.DeliveredAt == null, ct) : (int?)null,
+            PendingPush = accessible ? await db.PushQueue.CountAsync(p => p.SentAt == null && p.CreatedAt > now.AddDays(-1), ct) : (int?)null,
+            MostRecentMaintenance = accessible ? await db.MaintenanceRuns.MaxAsync(r => (DateTimeOffset?)r.CreatedAt, ct) : null,
+            Api = metrics.Requests(),
+            Delivery = metrics.Deliveries()
         });
+    }
 
     private static async Task<IResult> Support(SocialDbContext db, string? before, CancellationToken ct)
     {

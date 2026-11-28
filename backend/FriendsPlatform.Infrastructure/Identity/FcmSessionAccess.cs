@@ -8,6 +8,8 @@ public sealed record FcmSessionRecord
     public required IdentityAccount Account { get; init; }
 }
 
+public sealed record FcmRealtimeSession(Guid Id, Guid CredentialId, string Mode, bool RequireTrustedHistory, string? DeviceTokenHash);
+
 public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock)
 {
     private IQueryable<FcmSessionRecord> Active()
@@ -42,6 +44,20 @@ public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock)
             return false;
         return current.Session.ParentId is not Guid parent || await active.AnyAsync(
             s => s.Session.Id == parent && s.Account.Mode == "admin", cancellationToken);
+    }
+
+    public Task<FcmRealtimeSession[]> ActiveRealtimeSessionsAsync(Guid[] sessionIds, CancellationToken ct = default)
+    {
+        var active = Active();
+        return active.Where(current => sessionIds.Contains(current.Session.Id)
+                && (current.Session.ParentId == null || active.Any(parent => parent.Session.Id == current.Session.ParentId
+                    && parent.Account.Mode == "admin")))
+            .Select(current => new FcmRealtimeSession(current.Session.Id, current.Account.Id,
+                current.Account.Mode, current.Account.RequireTrustedHistory,
+                db.TrustedDevices.Where(device => device.Id == current.Session.DeviceId
+                        && device.AccountId == current.Account.Id && device.RevokedAt == null)
+                    .Select(device => device.TokenHash).FirstOrDefault()))
+            .ToArrayAsync(ct);
     }
 
     public Task<bool> CanReadConversationsAsync(Guid sessionId, CancellationToken cancellationToken = default) =>

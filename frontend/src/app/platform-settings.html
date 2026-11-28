@@ -1,0 +1,19 @@
+<header class="page-head"><h1>Platform settings</h1><p>Set the defaults for new groups and control guest analytics availability.</p></header>
+@if (problem()) { <p class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" [disabled]="busy()" (click)="load()">Refresh</button></p> }
+@if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+@if (loading()) { <p class="notice" role="status">Loading settings…</p> }
+@if (settings(); as active) {
+  <section class="card stack" aria-labelledby="platform-controls">
+    <h2 id="platform-controls">Privacy defaults</h2>
+    @if (active.updatedAt) { <p class="muted">Last changed {{active.updatedAt | date:'medium'}}</p> }
+    <form #settingsForm="ngForm" class="form-stack" (ngSubmit)="save()">
+      <label class="check-label"><input type="checkbox" name="temporary" [(ngModel)]="temporary"><span>Expire new messages in groups that use the platform default</span></label>
+      @if (temporary) {
+        <label>Default retention in hours<input type="number" name="retention" [(ngModel)]="retention" required min="1" max="168" step="1"></label>
+      }
+      <label class="check-label"><input type="checkbox" name="guestAnalytics" [(ngModel)]="guestAnalytics"><span>Let guests opt in to public-site analytics</span></label>
+      <label>Reason for the audit record<textarea name="reason" [(ngModel)]="reason" rows="3" minlength="12" maxlength="500" required></textarea></label>
+      <div><button type="submit" class="button button-primary" [disabled]="busy() || settingsForm.invalid || !valid()">Save settings</button></div>
+    </form>
+  </section>
+}

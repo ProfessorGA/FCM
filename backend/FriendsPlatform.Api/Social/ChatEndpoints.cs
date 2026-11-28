@@ -72,7 +72,7 @@ internal static class ChatEndpoints
             {
                 room.Id, Title = title, room.Kind, IsPinned = x.member.Pinned, UnreadCount = unread.GetValueOrDefault(room.Id),
                 LastMessageAt = preview == null ? (DateTimeOffset?)null : last?.CreatedAt, LastMessage = preview,
-                room.RetentionHours, x.member.Role
+                room.RetentionHours, room.ArchivedAt, x.member.Role
             };
         }));
     }
@@ -163,6 +163,8 @@ internal static class ChatEndpoints
         if (room.Kind == "direct" && await db.Blocked(own, DirectPeer(room, own), ct))
             return Results.Problem("This conversation is currently read only.", statusCode: 403);
 
+        if (room.ArchivedAt != null)
+            return SocialModule.Conflict("This group is archived.");
         var now = SocialModule.Now;
         if (input.ReplyToId is Guid reply && !await db.Messages.AnyAsync(m => m.Id == reply && m.ConversationId == id
             && m.CreatedAt >= member.JoinedAt && m.DeletedAt == null && (m.ExpiresAt == null || m.ExpiresAt > now), ct))
@@ -176,6 +178,7 @@ internal static class ChatEndpoints
         db.Messages.Add(message);
         room.LastMessageAt = now;
         await Broadcast(db, id, "MessageCreated", now, ct);
+        await QueueChatPush(db, id, own, now, ct);
         var people = await FriendEndpoints.People(identity, [own], ct);
         return Results.Created($"/api/v1/conversations/{id}/messages", Format(message, people, [], own, false, protection));
     }
@@ -191,6 +194,8 @@ internal static class ChatEndpoints
         if (message == null || message.SenderId != own || message.DeletedAt != null)
             return Results.NotFound();
         var room = await db.Conversations.FindAsync([message.ConversationId], ct);
+        if (room?.ArchivedAt != null)
+            return SocialModule.Conflict("This group is archived.");
         if (room?.Kind == "direct" && await db.Blocked(own, DirectPeer(room, own), ct))
             return Results.Problem("This conversation is currently read only.", statusCode: 403);
         var now = SocialModule.Now;
@@ -235,6 +240,8 @@ internal static class ChatEndpoints
         if (message == null || message.DeletedAt != null)
             return Results.NotFound();
         var room = await db.Conversations.FindAsync([message.ConversationId], ct);
+        if (room?.ArchivedAt != null)
+            return SocialModule.Conflict("This group is archived.");
         if (room?.Kind == "direct" && await db.Blocked(own, DirectPeer(room, own), ct))
             return Results.Problem("This conversation is currently read only.", statusCode: 403);
 
@@ -312,6 +319,20 @@ internal static class ChatEndpoints
             db.Enqueue(member, kind, now, conversation);
     }
 
+    private static async Task QueueChatPush(SocialDbContext db, Guid conversation, Guid sender, DateTimeOffset now, CancellationToken ct)
+    {
+        var recent = now.AddMinutes(-1);
+        var recipients = await (from member in db.ActiveMembers(conversation)
+            join preference in db.PushPreferences on member.UserId equals preference.UserId
+            where member.UserId != sender && preference.Messages
+                && db.PushSubscriptions.Any(p => p.UserId == member.UserId)
+                && !db.PushQueue.Any(p => p.UserId == member.UserId && p.Category == "messages" && p.CreatedAt > recent)
+            select member.UserId).ToArrayAsync(ct);
+        foreach (var recipient in recipients)
+            db.PushQueue.Add(new PushJob { UserId = recipient, Category = "messages", ConversationId = conversation,
+                CreatedAt = now, NextAttemptAt = now });
+    }
+
     private static async Task<MessageDto[]> FormatMessages(
         ChatMessage[] rows, Guid viewer, SocialDbContext db, IdentityDbContext identity, SocialProtection protection, CancellationToken ct)
     {
@@ -337,15 +358,13 @@ internal static class ChatEndpoints
     private static ConversationMember Member(Guid room, Guid user, string role, DateTimeOffset now) =>
         new() { ConversationId = room, UserId = user, Role = role, JoinedAt = now };
 
-    private static bool ValidRetention(int? hours) => hours is null or (>= 1 and <= 168);
-
     private static async Task<IResult> CreateGroup(
         ClaimsPrincipal user, SocialDbContext db, GroupInput input, CancellationToken ct)
     {
         var own = user.Identity();
         var title = (input.Title ?? "").Trim();
         var invited = (input.MemberIds ?? []).Distinct().Where(i => i != own).ToArray();
-        if (title.Length is < 2 or > 80 || invited.Length > 20 || !ValidRetention(input.RetentionHours))
+        if (title.Length is < 2 or > 80 || invited.Length > 20 || !OperationsEndpoints.ValidRetention(input.RetentionHours))
             return SocialModule.Invalid("Use a 2–80 character name, up to 20 friends, and an expiry of 1–168 hours.");
         if (await db.ActiveGroupsOwned(own, ct) >= 30)
             return SocialModule.Conflict("You already own 30 groups.");
@@ -356,9 +375,12 @@ internal static class ChatEndpoints
                 return SocialModule.Invalid("Group invitations can be sent to friends.");
         }
         var now = SocialModule.Now;
+        var retention = input.UseSystemDefault
+            ? await db.PlatformPolicies.AsNoTracking().Select(p => p.DefaultGroupRetentionHours).SingleOrDefaultAsync(ct)
+            : input.RetentionHours;
         var room = new Conversation
         {
-            Title = title, Kind = "group", CreatedBy = own, CreatedAt = now, LastMessageAt = now, RetentionHours = input.RetentionHours
+            Title = title, Kind = "group", CreatedBy = own, CreatedAt = now, LastMessageAt = now, RetentionHours = retention
         };
         db.Conversations.Add(room);
         db.Members.Add(Member(room.Id, own, "owner", now));
@@ -376,6 +398,8 @@ internal static class ChatEndpoints
         var own = user.Identity();
         if (!await db.ActiveMembers(id).AnyAsync(m => m.UserId == own && (m.Role == "owner" || m.Role == "admin"), ct))
             return Results.NotFound();
+        if (await db.Conversations.AnyAsync(c => c.Id == id && c.ArchivedAt != null, ct))
+            return SocialModule.Conflict("This group is archived.");
         var (left, right) = SocialModule.Pair(own, input.UserId);
         if (input.UserId == own || await db.Friendships.FindAsync([left, right], ct) is null)
             return SocialModule.Invalid("Group invitations can be sent to friends.");
@@ -500,13 +524,15 @@ internal static class ChatEndpoints
 
     private static async Task<IResult> SetRetention(ClaimsPrincipal user, SocialDbContext db, Guid id, RetentionInput input, CancellationToken ct)
     {
-        if (!ValidRetention(input.RetentionHours))
+        if (!OperationsEndpoints.ValidRetention(input.RetentionHours))
             return SocialModule.Invalid("Choose a retention window from 1 to 168 hours or select saved.");
         var own = user.Identity();
         var room = await db.Conversations.FindAsync([id], ct);
         var member = await db.ActiveMembers(id).SingleOrDefaultAsync(m => m.UserId == own, ct);
         if (room == null || member == null)
             return Results.NotFound();
+        if (room.ArchivedAt != null)
+            return SocialModule.Conflict("This group is archived.");
         if (room.Kind == "group" ? member.Role != "owner" : room.CreatedBy != own)
             return Results.Problem(statusCode: 403);
         room.RetentionHours = input.RetentionHours;
@@ -515,7 +541,7 @@ internal static class ChatEndpoints
     }
 
     private sealed record DirectBody(Guid UserId);
-    private sealed record GroupInput(string? Title, Guid[]? MemberIds, int? RetentionHours);
+    private sealed record GroupInput(string? Title, Guid[]? MemberIds, int? RetentionHours, bool UseSystemDefault);
     private sealed record MessageInput(string? Body, Guid ClientOperationId, Guid? ReplyToId);
     private sealed record EditInput(string? Body);
     private sealed record ReactionInput(string? Emoji);

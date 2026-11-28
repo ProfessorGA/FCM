@@ -16,6 +16,7 @@ export type ConnectionState =
 
 export interface Session {
   id: string;
+  sessionId?: string;
   ownerId: string;
   username: string;
   displayName: string;
@@ -121,7 +122,7 @@ export class SessionStore {
     }, 1000);
     this.channel?.addEventListener('message', event => {
       const active = this.current();
-      if (!active || event.data?.id !== active.id) return;
+      if (!active || event.data?.id !== (active.sessionId ?? active.id)) return;
       if (event.data?.type === 'logout') this.expire(false);
       if (event.data?.type === 'extend') void this.refresh().catch(() => undefined);
     });
@@ -165,6 +166,10 @@ export class SessionStore {
     return this.authenticate(admin ? '/admin/login' : '/auth/login', { username, password, durationMinutes, code });
   }
 
+  async loginWithPasskey(challengeId: string, credential: unknown) {
+    return this.authenticate('/auth/passkeys/sign-in/complete', { challengeId, credential });
+  }
+
   async elevate(username: string, password: string, code: string) {
     return this.authenticate('/admin/elevate', { username, password, code });
   }
@@ -176,24 +181,30 @@ export class SessionStore {
   async extend(durationMinutes: number) {
     const active = this.current();
     const session = await this.api.post<Session>('/auth/extend', { durationMinutes });
-    if (this.current()?.id === active?.id) {
+    const current = this.current();
+    if ((current?.sessionId ?? current?.id) === (active?.sessionId ?? active?.id)) {
       this.accept(session, false);
-      this.channel?.postMessage({ type: 'extend', id: session.id });
+      this.channel?.postMessage({ type: 'extend', id: session.sessionId ?? session.id });
     }
   }
 
   async logout(options: { preserveResume?: boolean; to?: string } = {}) {
     const active = this.current();
-    await this.api.post<void>('/auth/logout');
-    this.channel?.postMessage({ type: 'logout', id: active?.id });
-    this.reset(options.preserveResume ?? false);
-    void this.router.navigateByUrl(options.to ?? (active?.mode === 'admin' || active?.mode === 'super' ? '/admin/login' : '/login'), { replaceUrl: true });
+    this.authMutations++;
+    try {
+      await this.api.post<void>('/auth/logout');
+      this.channel?.postMessage({ type: 'logout', id: active?.sessionId ?? active?.id });
+      this.reset(options.preserveResume ?? false);
+      void this.router.navigateByUrl(options.to ?? (active?.mode === 'admin' || active?.mode === 'super' ? '/admin/login' : '/login'), { replaceUrl: true });
+    } finally {
+      this.authMutations--;
+    }
   }
 
   expire(notify = true) {
     const active = this.current();
     if (!active || this.authMutations) return;
-    if (notify) this.channel?.postMessage({ type: 'logout', id: active.id });
+    if (notify) this.channel?.postMessage({ type: 'logout', id: active.sessionId ?? active.id });
     this.reset(false);
     this.unauthorized.set(true);
     void this.router.navigateByUrl(active.mode === 'admin' || active.mode === 'super' ? '/admin/login' : '/login', { replaceUrl: true });

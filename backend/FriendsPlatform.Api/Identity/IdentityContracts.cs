@@ -18,7 +18,7 @@ public sealed record PrivacyInput(bool AnalyticsAccepted);
 public sealed record AdminDecisionInput(string Status, string? Reason, int? SuspendMinutes = null);
 
 public sealed record SessionView(Guid Id, Guid OwnerId, string Username, string DisplayName, string Mode,
-    DateTimeOffset ExpiresAt, DateTimeOffset ServerTime, string Status, string[] Permissions);
+    DateTimeOffset ExpiresAt, DateTimeOffset ServerTime, string Status, string[] Permissions, Guid SessionId);
 
 internal static class IdentityValidation
 {
@@ -116,6 +116,19 @@ internal static class IdentityValidation
     public static readonly InlineValidator<AdminEditInput> AdminEdit = new()
     {
         v => v.RuleFor(x => x.Password).NotEmpty().Length(16, 128).When(x => x.Password is not null)
+    };
+
+    public static readonly InlineValidator<PasskeyRegisterInput> PasskeyRegister = new()
+    {
+        v => v.RuleFor(x => x.Label).NotEmpty().MaximumLength(70),
+        v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128),
+        v => v.RuleFor(x => x.Code).Matches(FactorPattern).When(x => !string.IsNullOrEmpty(x.Code))
+    };
+
+    public static readonly InlineValidator<PasskeyRetireInput> PasskeyRetire = new()
+    {
+        v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128),
+        v => v.RuleFor(x => x.Code).Matches(FactorPattern).When(x => !string.IsNullOrEmpty(x.Code))
     };
 
     private static bool SafeEmail(string? email) =>

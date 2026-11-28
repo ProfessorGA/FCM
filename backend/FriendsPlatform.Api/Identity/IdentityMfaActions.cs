@@ -124,6 +124,29 @@ internal sealed class IdentityMfaActions(
         return Results.Ok(new { enabled = false });
     }
 
+    internal async Task<(IdentityCredential? Credential, IResult? Failure)> CheckPasskeyStepUpAsync(
+        Guid accountId, string password, string? code, DateTimeOffset now, CancellationToken ct)
+    {
+        var credential = await VerifyPasswordAsync(accountId, password, now, ct);
+        if (credential is null)
+            return (null, Results.Unauthorized());
+
+        var factor = await db.MfaCredentials.SingleOrDefaultAsync(m => m.AccountId == accountId && m.EnabledAt != null, ct);
+        if (factor is not null)
+        {
+            if (string.IsNullOrEmpty(code))
+                return (null, Results.Problem(statusCode: 428, title: "Enter your authenticator or recovery code."));
+            if (!await TryFactorAsync(factor, code, now, ct))
+            {
+                RecordFailure(credential, now);
+                await SaveAsync(ct);
+                return (null, Results.Unauthorized());
+            }
+        }
+        ClearFailures(credential);
+        return (credential, null);
+    }
+
     internal async Task<bool> TryFactorAsync(IdentityMfaCredential mfa, string code, DateTimeOffset now, CancellationToken ct)
     {
         if (code.Length == 6)

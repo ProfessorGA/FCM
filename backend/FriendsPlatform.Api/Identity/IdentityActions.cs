@@ -100,7 +100,7 @@ internal sealed class IdentityActions(
             return InvalidToken();
 
         var account = await db.Accounts.SingleAsync(a => a.Id == token.AccountId, cancellationToken);
-        if (account.Status is "suspended" or "rejected")
+        if (account.Status is not ("pending" or "approved" or "reverification"))
             return InvalidToken();
 
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
@@ -236,7 +236,29 @@ internal sealed class IdentityActions(
             }
         }
         IdentityMfaActions.ClearFailures(identity.Credential);
+        return await StartSessionAsync(account, input.DurationMinutes, context, now, cancellationToken);
+    }
 
+    internal async Task<IResult> SignInWithPasskeyAsync(IdentityAccount account, IdentityPasskey passkey,
+        int duration, HttpContext context, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (account.Mode != "main" || account.EmailVerifiedAt is null)
+            return Results.Unauthorized();
+        if (account.RestoreExpiredSuspension(now))
+            access.Audit(account.Id, "account.suspension-elapsed");
+        if (account.Status is not ("pending" or "approved"))
+            return Results.Unauthorized();
+
+        var credential = await db.Credentials.FindAsync([account.Id], cancellationToken);
+        if (credential is null || credential.LockedUntil > now)
+            return Results.Unauthorized();
+        IdentityMfaActions.ClearFailures(credential);
+        return await StartSessionAsync(account, duration, context, now, cancellationToken, passkey.Id);
+    }
+
+    private async Task<IResult> StartSessionAsync(IdentityAccount account, int duration,
+        HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, Guid? passkeyId = null)
+    {
         var previous = await access.ByTokenAsync(cookies.Read(context, "session"), cancellationToken);
         if (previous is not null)
         {
@@ -246,15 +268,19 @@ internal sealed class IdentityActions(
         }
 
         var device = await CurrentDeviceAsync(account.Id, context, cancellationToken);
-        var (session, sessionToken) = CreateSession(account, now, now.AddMinutes(input.DurationMinutes), device);
+        var (session, sessionToken) = CreateSession(account, now, now.AddMinutes(duration), device);
+        session.PasskeyId = passkeyId;
         access.Audit(account.Id, device is null ? "session.new-device" : "session.started", session.Id);
+        if (passkeyId is not null)
+            access.Audit(account.Id, "passkey.signed-in", session.Id);
         account.Version = Guid.NewGuid();
         if (!await SaveSafelyAsync(cancellationToken))
             return Results.Conflict();
 
         cookies.Write(context, "session", sessionToken, session.ExpiresAt);
+        cookies.Clear(context, PasskeyActions.BrowserCookie);
         cookies.Clear(context, "elevation");
-        return Results.Ok(await ViewAsync(account, session.ExpiresAt, cancellationToken));
+        return Results.Ok(await ViewAsync(account, session, cancellationToken));
     }
 
     public static IResult Session(HttpContext context) =>
@@ -263,7 +289,7 @@ internal sealed class IdentityActions(
             context.User.FindFirst("mode")!.Value,
             DateTimeOffset.Parse(context.User.FindFirst("session_expires_at")!.Value, CultureInfo.InvariantCulture),
             context.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(), context.User.FindFirst("status")!.Value,
-            context.User.FindAll("permission").Select(c => c.Value).ToArray()));
+            context.User.FindAll("permission").Select(c => c.Value).ToArray(), ReadId(context, "session_id")));
 
     public async Task<IResult> ExtendAsync(DurationInput input, HttpContext context, CancellationToken cancellationToken)
     {
@@ -285,7 +311,7 @@ internal sealed class IdentityActions(
 
         cookies.Write(context, "session", cookies.Read(context, "session")!, session.ExpiresAt);
         var account = await db.Accounts.FindAsync([accountId], cancellationToken);
-        return Results.Ok(await ViewAsync(account!, session.ExpiresAt, cancellationToken));
+        return Results.Ok(await ViewAsync(account!, session, cancellationToken));
     }
 
     public async Task<IResult> LogoutAsync(HttpContext context, CancellationToken cancellationToken)
@@ -304,6 +330,7 @@ internal sealed class IdentityActions(
             await transaction.CommitAsync(cancellationToken);
         }
         cookies.Clear(context, "session");
+        cookies.Clear(context, PasskeyActions.BrowserCookie);
         cookies.Clear(context, "elevation");
         return Results.NoContent();
     }
@@ -346,7 +373,7 @@ internal sealed class IdentityActions(
             return Results.Conflict();
 
         cookies.Write(context, "elevation", sessionToken, expires);
-        return Results.Ok(await ViewAsync(identity.Account, expires, cancellationToken));
+        return Results.Ok(await ViewAsync(identity.Account, session, cancellationToken));
     }
 
     public async Task<IResult> ExitElevationAsync(HttpContext context, CancellationToken cancellationToken)
@@ -364,7 +391,7 @@ internal sealed class IdentityActions(
         if (!await SaveSafelyAsync(cancellationToken))
             return Results.Conflict();
         cookies.Clear(context, "elevation");
-        return Results.Ok(await ViewAsync(active.Account, active.Session.ExpiresAt, cancellationToken));
+        return Results.Ok(await ViewAsync(active.Account, active.Session, cancellationToken));
     }
 
     private record Candidate(IdentityAccount Account, IdentityCredential Credential);
@@ -415,9 +442,9 @@ internal sealed class IdentityActions(
         return (session, raw);
     }
 
-    private async Task<SessionView> ViewAsync(IdentityAccount account, DateTimeOffset expiry, CancellationToken cancellationToken) =>
-        new(account.Id, account.Mode == "demo" ? account.Id : account.OwnerId, account.Username, account.DisplayName, account.Mode, expiry, clock.GetUtcNow(),
-            account.Status, account.Mode is "admin" or "super" ? await access.PermissionsAsync(account.Id, cancellationToken) : []);
+    private async Task<SessionView> ViewAsync(IdentityAccount account, IdentitySession session, CancellationToken cancellationToken) =>
+        new(account.Id, account.Mode == "demo" ? account.Id : account.OwnerId, account.Username, account.DisplayName, account.Mode, session.ExpiresAt, clock.GetUtcNow(),
+            account.Status, account.Mode is "admin" or "super" ? await access.PermissionsAsync(account.Id, cancellationToken) : [], session.Id);
 
     private async Task<bool> SaveSafelyAsync(CancellationToken cancellationToken)
     {

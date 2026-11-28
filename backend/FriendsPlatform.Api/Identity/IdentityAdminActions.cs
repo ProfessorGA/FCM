@@ -38,7 +38,7 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         if (!Permitted(context, input.Status == "suspended" ? "users.suspend" : "verification.manage"))
             return Results.Forbid();
         var account = await db.Accounts.SingleOrDefaultAsync(a => a.Id == id && a.Mode == "main", ct);
-        if (account is null)
+        if (account is null || account.Status == "erased")
             return Results.NotFound();
         var now = clock.GetUtcNow();
         account.RestoreExpiredSuspension(now);
@@ -97,7 +97,7 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
     {
         if (!Permitted(context, "sessions.revoke"))
             return Results.Forbid();
-        if (!await db.Accounts.AnyAsync(a => a.Id == id && a.Mode == "main", ct))
+        if (!await db.Accounts.AnyAsync(a => a.Id == id && a.Mode == "main" && a.Status != "erased", ct))
             return Results.NotFound();
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);

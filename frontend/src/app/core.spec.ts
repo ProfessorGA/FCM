@@ -79,6 +79,29 @@ describe('account appearance and route isolation', () => {
     expect(await TestBed.runInInjectionContext(() => requireMode('main', 'demo')(route, state))).toBe(true);
   });
 
+  it('keeps erasure review restricted to an elevated session', async () => {
+    mode = 'admin';
+    const route = {} as ActivatedRouteSnapshot;
+    const state = { url: '/super-admin/privacy-requests' } as RouterStateSnapshot;
+    const result = await TestBed.runInInjectionContext(() => requireMode('super')(route, state));
+    expect(result?.toString()).toBe('/admin');
+  });
+
+  it('preserves a room resume ticket when server revocation precedes the sign-out response', async () => {
+    const store = TestBed.inject(SessionStore);
+    await store.ensure();
+    sessionStorage.setItem('fcm:room-resume', 'one-time-ticket');
+    let finishLogout!: () => void;
+    post.mockImplementationOnce(() => new Promise<void>(resolve => { finishLogout = resolve; }));
+    const leaving = store.logout({ preserveResume: true, to: '/login' });
+    store.expire();
+    expect(store.current()).not.toBeNull();
+    finishLogout();
+    await leaving;
+    expect(store.current()).toBeNull();
+    expect(sessionStorage.getItem('fcm:room-resume')).toBe('one-time-ticket');
+  });
+
   it('uses server time to expire a session affected by client clock skew', async () => {
     const store = TestBed.inject(SessionStore);
     await store.ensure();

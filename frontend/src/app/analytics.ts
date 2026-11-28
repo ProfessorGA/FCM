@@ -28,6 +28,7 @@ export class Analytics {
   private currentAccount = '';
   private previous?: { page: string; type: 'guest' | 'registered'; start: number; account: string };
   readonly guestAccepted = signal(false);
+  readonly guestAvailable = signal(true);
 
   constructor() {
     this.router.events.subscribe(event => {
@@ -50,8 +51,9 @@ export class Analytics {
   }
 
   async loadGuestConsent() {
-    const value = await this.api.get<{ accepted: boolean }>('/analytics/guest-consent');
-    this.applyGuestConsent(value.accepted);
+    const value = await this.api.get<{ accepted: boolean; enabled?: boolean }>('/analytics/guest-consent');
+    this.guestAvailable.set(value.enabled !== false);
+    this.applyGuestConsent(value.accepted && this.guestAvailable());
   }
 
   async saveGuestConsent(accepted: boolean) {

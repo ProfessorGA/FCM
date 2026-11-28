@@ -137,6 +137,7 @@
             <button class="button" type="submit" [disabled]="actionPending() || demoForm.invalid">Save game-only credentials</button>
           </form>
         </section>
+        <fcm-passkeys />
         @if (mfaEnabled() !== null) {
           <section class="card stack"><h2>Two-step verification</h2>
             <p class="muted">{{mfaEnabled() ? 'Your authenticator or a recovery code is required at sign-in.' : 'Add an authenticator to protect your Main account.'}}</p>
@@ -171,6 +172,7 @@
           <section class="card stack"><h2>Chat visibility</h2><p class="muted">{{current.chatReviewDisclosure}}</p><a class="button" routerLink="/privacy">Read the privacy notice</a><a class="button button-quiet" routerLink="/app/devices">Review active sessions</a></section>
         </div>
       }
+      <fcm-data-rights />
     }
     @case ('appearance') {
       @if (preferences(); as current) {
@@ -198,6 +200,9 @@
             @if (pushSettings(); as push) {
               <label class="check-label"><input type="checkbox" name="friendPush" [(ngModel)]="push.categories.friends"><span>Friend updates</span></label>
               <label class="check-label"><input type="checkbox" name="groupPush" [(ngModel)]="push.categories.groups"><span>Group updates</span></label>
+              @if (push.categories.messages !== undefined) {
+                <label class="check-label"><input type="checkbox" name="messagePush" [(ngModel)]="push.categories.messages"><span>New messages</span></label>
+              }
             }
             <label class="check-label"><input type="checkbox" name="previews" [(ngModel)]="current.notificationPreviews"><span>Allow sender or content in previews where available</span></label>
             <button class="button button-primary" type="submit" [disabled]="actionPending()">Save notification preferences</button>

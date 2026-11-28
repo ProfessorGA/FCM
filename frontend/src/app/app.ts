@@ -81,6 +81,9 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', data: { page: 'overview' }, loadComponent: () => import('./admin').then(m => m.Admin) },
       { path: 'users/:id', data: { page: 'investigation' }, loadComponent: () => import('./admin').then(m => m.Admin) },
+      { path: 'privacy-requests', loadComponent: () => import('./erasure-review').then(m => m.ErasureReview) },
+      { path: 'groups', loadComponent: () => import('./super-operations').then(m => m.GroupModeration) },
+      { path: 'settings', loadComponent: () => import('./super-operations').then(m => m.PlatformSettings) },
       ...['users', 'support', 'health', 'profile', 'audit', 'games', 'admins'].map(page => ({
         path: page, data: { page }, loadComponent: () => import('./admin').then(m => m.Admin),
       })),

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using FriendsPlatform.Api.Identity;
+using FriendsPlatform.Api.Realtime;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.AspNetCore.DataProtection;
@@ -15,6 +16,7 @@ internal static class SocialModule
     {
         services.AddDbContext<SocialDbContext>(options => SocialDbContext.Configure(options, connection));
         services.AddSingleton<SocialProtection>();
+        services.AddSingleton<OperationalMetrics>();
         services.AddSingleton<DatabaseKeyRepository>();
         services.AddDataProtection().SetApplicationName("FriendsPlatform");
         services.AddOptions<KeyManagementOptions>().Configure<DatabaseKeyRepository>((options, repository) =>
@@ -38,6 +40,8 @@ internal static class SocialModule
         WorkspaceEndpoints.Map(main);
         PushEndpoints.Map(main);
         SocialAdminEndpoints.Map(endpoints);
+        PrivacyEndpoints.Map(endpoints);
+        OperationsEndpoints.Map(endpoints);
         return endpoints;
     }
 
@@ -127,7 +131,9 @@ internal sealed class SocialWriteGate : IDisposable
     public void Dispose() => Semaphore.Dispose();
 }
 
-internal sealed class SocialWrite(SocialDbContext db, SocialDelivery delivery, SocialWriteGate gate) : IEndpointFilter
+internal sealed class SocialWrite(
+    SocialDbContext db, SocialDelivery delivery, SocialWriteGate gate,
+    FcmSessionAccess sessions, RealtimeAudience realtime, ILogger<SocialWrite> log) : IEndpointFilter
 {
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -140,15 +146,33 @@ internal sealed class SocialWrite(SocialDbContext db, SocialDelivery delivery, S
         await gate.Semaphore.WaitAsync(ct);
         try
         {
+            var caller = context.HttpContext.User;
+            if (Guid.TryParse(caller.FindFirstValue("session_id"), out var sessionId)
+                && !await sessions.IsActiveAsync(sessionId, ct))
+                return Results.Unauthorized();
             await using var transaction = await db.Database.BeginTransactionAsync(ct);
             await SocialModule.LockWritesAsync(db, ct);
             var result = await next(context);
             var status = (result as IStatusCodeHttpResult)?.StatusCode;
             if (status is null or < 400)
             {
+                var activityOwners = db.ChangeTracker.Entries<ActivityEntry>()
+                    .Where(e => e.State == EntityState.Added).Select(e => e.Entity.UserId).Distinct().ToArray();
                 await db.SaveChangesAsync(ct);
                 await transaction.CommitAsync(ct);
                 delivery.Wake();
+                try
+                {
+                    using var inspection = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                    if (context.HttpContext.Items.ContainsKey(PrivacyEndpoints.InvalidateSessions))
+                        await realtime.RevalidateAsync(inspection.Token);
+                    foreach (var owner in activityOwners)
+                        await realtime.SendActivityAsync(owner, inspection.Token);
+                }
+                catch (Exception error)
+                {
+                    log.LogWarning("Post-commit realtime verification was deferred ({ErrorType}).", error.GetType().Name);
+                }
             }
             return result;
         }

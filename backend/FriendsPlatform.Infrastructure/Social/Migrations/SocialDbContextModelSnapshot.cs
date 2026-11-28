@@ -46,6 +46,10 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("Browser")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -56,6 +60,10 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("character varying(32)");
+
+                    b.Property<string>("OperatingSystem")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
@@ -145,6 +153,8 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.HasIndex("ConversationId", "SenderId", "ClientOperationId")
                         .IsUnique();
 
+                    b.HasIndex("SenderId", "CreatedAt", "Id");
+
                     b.ToTable("messages", "social");
                 });
 
@@ -189,6 +199,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -561,6 +574,143 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.ToTable("message_reactions", "social");
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PlatformAuditEntry", b =>
+                {
+                    b.Property<long>("Sequence")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("EncryptedDetail")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("PreviousHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("TargetId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Sequence");
+
+                    b.ToTable("platform_audit", "social");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PlatformPolicy", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("DefaultGroupRetentionHours")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("GuestAnalyticsEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("platform_policy", "social", t =>
+                        {
+                            t.HasCheckConstraint("CK_platform_policy_singleton", "\"Id\" = 1");
+                        });
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PrivacyAuditEntry", b =>
+                {
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Hash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("PreviousHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<byte[]>("Reason")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("RequestId", "Sequence");
+
+                    b.ToTable("privacy_audit", "social");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PrivacyErasureRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("\"Status\" IN ('pending','held')");
+
+                    b.HasIndex("CreatedAt", "Id");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("privacy_erasure_requests", "social");
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PushJob", b =>
                 {
                     b.Property<Guid>("Id")
@@ -574,6 +724,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .IsRequired()
                         .HasMaxLength(12)
                         .HasColumnType("character varying(12)");
+
+                    b.Property<Guid?>("ConversationId")
+                        .HasColumnType("uuid");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -593,6 +746,8 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
 
                     b.HasIndex("SentAt", "NextAttemptAt");
 
+                    b.HasIndex("UserId", "Category", "CreatedAt");
+
                     b.ToTable("push_outbox", "social");
                 });
 
@@ -606,6 +761,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("Groups")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Messages")
                         .HasColumnType("boolean");
 
                     b.HasKey("UserId");
@@ -763,6 +921,15 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .WithMany()
                         .HasForeignKey("MessageId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PrivacyAuditEntry", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Social.PrivacyErasureRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 #pragma warning restore 612, 618

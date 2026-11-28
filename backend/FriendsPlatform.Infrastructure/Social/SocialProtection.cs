@@ -55,4 +55,18 @@ public sealed class SocialProtection
             $"v1|{entry.Sequence}|{entry.ActorId:D}|{entry.SessionId:D}|{entry.ConversationId:D}|{entry.CreatedAt.ToUnixTimeMilliseconds()}|{entry.PreviousHash}|{Convert.ToBase64String(entry.Reason)}");
         return Convert.ToHexString(HMACSHA256.HashData(auditKey, Encoding.UTF8.GetBytes(payload)));
     }
+
+    public string AuditHash(PrivacyAuditEntry entry)
+    {
+        var payload = FormattableString.Invariant(
+            $"privacy-v1|{entry.RequestId:D}|{entry.Sequence}|{entry.ActorId:D}|{entry.SessionId:D}|{entry.Action}|{entry.CreatedAt.ToUnixTimeMilliseconds()}|{entry.PreviousHash}|{Convert.ToBase64String(entry.Reason)}");
+        return Convert.ToHexString(HMACSHA256.HashData(auditKey, Encoding.UTF8.GetBytes(payload)));
+    }
+
+    public string AuditHash(PlatformAuditEntry entry)
+    {
+        var payload = FormattableString.Invariant(
+            $"platform-v1|{entry.Sequence}|{entry.ActorId:D}|{entry.SessionId:D}|{entry.TargetId:D}|{entry.Action}|{entry.CreatedAt.ToUnixTimeMilliseconds()}|{entry.PreviousHash}|{Convert.ToBase64String(entry.EncryptedDetail)}");
+        return Convert.ToHexString(HMACSHA256.HashData(auditKey, Encoding.UTF8.GetBytes(payload)));
+    }
 }

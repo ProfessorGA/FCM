@@ -9,7 +9,7 @@ interface InstallEvent extends Event {
 
 export interface PushSettings {
   publicKey: string | null;
-  categories: { friends: boolean; groups: boolean };
+  categories: { friends: boolean; groups: boolean; messages?: boolean };
 }
 
 @Injectable({ providedIn: 'root' })

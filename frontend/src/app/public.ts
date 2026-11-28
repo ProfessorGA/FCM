@@ -1,10 +1,11 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { ArrowUpRight, Bell, CircleCheck, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
+import { ArrowUpRight, Bell, CircleCheck, Gamepad2, KeyRound, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
 import { Api, errorMessage, homeFor, Session, SessionStore } from './core';
 import { Analytics } from './analytics';
+import { getPasskey, passkeyError, passkeysSupported } from './webauthn';
 
 @Component({
   selector: 'fcm-public-header',
@@ -62,7 +63,7 @@ export class AuthPage {
   readonly kind = this.route.snapshot.data['kind'] as AuthKind;
   readonly title = titles[this.kind];
   readonly description = descriptions[this.kind];
-  readonly icons = { CircleCheck, LockKeyhole, Sparkles };
+  readonly icons = { CircleCheck, KeyRound, LockKeyhole, Sparkles };
   readonly busy = signal(false);
   readonly success = signal('');
   readonly problem = signal('');
@@ -72,6 +73,8 @@ export class AuthPage {
   readonly isLogin = this.kind === 'login' || this.kind === 'admin';
   readonly hasPassword = this.isLogin || this.kind === 'register' || this.kind === 'reset';
   readonly minPasswordLength = this.isLogin ? 1 : 12;
+  readonly canUsePasskey = this.kind === 'login' && passkeysSupported();
+  private readonly passkeyRequest = new AbortController();
   username = '';
   password = '';
   fullName = '';
@@ -80,6 +83,41 @@ export class AuthPage {
   duration = '60';
   customMinutes = 90;
   factorCode = '';
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.passkeyRequest.abort());
+  }
+
+  durationMinutes() {
+    return this.duration === 'custom' ? this.customMinutes : Number(this.duration);
+  }
+
+  validDuration() {
+    const duration = this.durationMinutes();
+    return Number.isInteger(duration) && duration >= 5 && duration <= 480;
+  }
+
+  async signInWithPasskey() {
+    const durationMinutes = this.durationMinutes();
+    if (!this.canUsePasskey || this.busy() || !this.validDuration()) return;
+    this.problem.set('');
+    this.busy.set(true);
+    const signal = this.passkeyRequest.signal;
+    try {
+      const { challengeId, publicKey } = await this.api.post<{
+        challengeId: string; publicKey: PublicKeyCredentialRequestOptionsJSON;
+      }>('/auth/passkeys/sign-in/options', { durationMinutes });
+      const credential = await getPasskey(publicKey, signal);
+      if (signal.aborted) return;
+      const active = await this.session.loginWithPasskey(challengeId, credential);
+      if (!signal.aborted) await this.enter(active);
+    } catch (error) {
+      if (!signal.aborted) this.problem.set(passkeyError(error));
+    } finally {
+      this.factorCode = this.password = '';
+      this.busy.set(false);
+    }
+  }
 
   async submit() {
     if (this.busy() || this.success()) return;
@@ -90,7 +128,7 @@ export class AuthPage {
       switch (this.kind) {
         case 'login':
         case 'admin': {
-          const duration = this.duration === 'custom' ? this.customMinutes : Number(this.duration);
+          const duration = this.durationMinutes();
           const active = await this.session.login(this.username.trim(), this.password, duration, this.kind === 'admin', this.factorCode.trim() || undefined);
           await this.enter(active);
           break;
@@ -167,7 +205,11 @@ export class AuthPage {
             <section class="stack">
               <h2>Optional guest analytics</h2>
               <p>Allow FCM to record the public sections you visit, time spent, and broad browser and operating system types.</p>
-              <div class="row"><span class="pill">{{analytics.guestAccepted() ? 'Enabled' : 'Off'}}</span><button type="button" class="button" [disabled]="busy()" (click)="saveGuestConsent()">{{analytics.guestAccepted() ? 'Turn off' : 'Allow analytics'}}</button></div>
+              @if (analytics.guestAvailable()) {
+                <div class="row"><span class="pill">{{analytics.guestAccepted() ? 'Enabled' : 'Off'}}</span><button type="button" class="button" [disabled]="busy()" (click)="saveGuestConsent()">{{analytics.guestAccepted() ? 'Turn off' : 'Allow analytics'}}</button></div>
+              } @else {
+                <p class="muted">Guest analytics are paused across FCM.</p>
+              }
               @if (problem()) { <p class="notice error" role="alert">{{problem()}}</p> }
             </section>
           }

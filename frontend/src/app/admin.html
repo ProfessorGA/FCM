@@ -23,7 +23,10 @@
       }
       @if (analytics(); as data) {
         <div class="grid-two admin-section">
-          <section class="card stack-tight"><h2>Registration &amp; consent</h2><p class="muted">{{data.verified}} of {{data.registered}} registered accounts have verified email.</p><p class="muted">{{data.optionalAnalyticsAccounts}} opted in to optional analytics.</p></section>
+          <section class="card stack-tight"><h2>Registration &amp; consent</h2><p class="muted">{{data.verified}} of {{data.registered}} registered accounts have verified email.</p>
+            @if (data.approved !== undefined && data.pending !== undefined) { <p class="muted">{{data.approved}} approved · {{data.pending}} pending review</p> }
+            <p class="muted">{{data.optionalAnalyticsAccounts}} opted in to optional analytics.</p>
+          </section>
           <section class="card stack-tight"><h2>Guest visits</h2>
             @for (area of data.publicAreas; track area.page) { <div class="row row-spaced"><strong>{{readable(area.page)}}</strong><span class="muted">{{area.count}} visits</span></div> }
             @empty { <p class="muted">No public areas meet the reporting threshold.</p> }
@@ -32,6 +35,12 @@
             @for (device of data.devices; track device.browser + device.operatingSystem) { <div class="row row-spaced"><strong>{{device.browser}} · {{device.operatingSystem}}</strong><span class="muted">{{device.count}}</span></div> }
             @empty { <p class="muted">No device categories meet the reporting threshold.</p> }
           </section>
+          @if (data.registeredDevices; as devices) {
+            <section class="card stack-tight"><h2>Registered browser &amp; system mix</h2>
+              @for (device of devices; track device.browser + device.operatingSystem) { <div class="row row-spaced"><strong>{{device.browser}} · {{device.operatingSystem}}</strong><span class="muted">{{device.count}}</span></div> }
+              @empty { <p class="muted">No consented device categories meet the reporting threshold.</p> }
+            </section>
+          }
         </div>
       }
     }
@@ -108,7 +117,35 @@
           <section class="card stack-tight"><h2>Database</h2><p class="muted">{{status.database}}</p></section>
           <section class="card stack-tight"><h2>Pending deliveries</h2><p class="muted">{{status.pendingDeliveryEvents}}</p></section>
           <section class="card stack-tight"><h2>Last maintenance</h2><p class="muted">{{status.mostRecentMaintenance ? (status.mostRecentMaintenance | date:'medium') : 'No result available'}}</p></section>
+          @if (status.databaseBytes != null) {
+            <section class="card stack-tight"><h2>Database storage</h2><p class="muted">{{mebibytes(status.databaseBytes)}}</p>
+              @if (status.storageBudgetBytes != null) { <p class="muted">Configured budget {{mebibytes(status.storageBudgetBytes)}}</p> }
+            </section>
+          }
+          @if (status.pendingPush != null) { <section class="card stack-tight"><h2>Pending browser push</h2><p class="muted">{{status.pendingPush}}</p></section> }
         </div>
+        @for (series of [{ label: 'API requests', entries: status.api }, { label: 'Delivery and reconnects', entries: status.delivery }]; track series.label) {
+          @if (series.entries; as entries) {
+            <section class="card stack admin-section" [attr.aria-label]="series.label">
+              <h2>{{series.label}}</h2><p class="muted">Samples since the API last started.</p>
+              <div class="divider-list">
+                @for (entry of entries; track entry.area) {
+                  <div class="list-row">
+                    <h3>{{readable(entry.area)}}</h3>
+                    <dl class="record-fields">
+                      <div><dt>Count</dt><dd>{{entry.count}}</dd></div>
+                      <div><dt>Client errors</dt><dd>{{entry.clientErrors}}</dd></div>
+                      <div><dt>Server errors</dt><dd>{{entry.serverErrors}}</dd></div>
+                      <div><dt>Latency samples</dt><dd>{{entry.recentSamples}}</dd></div>
+                      @if (entry.p50Milliseconds != null) { <div><dt>Median latency</dt><dd>{{entry.p50Milliseconds}} ms</dd></div> }
+                      @if (entry.p95Milliseconds != null) { <div><dt>95th percentile</dt><dd>{{entry.p95Milliseconds}} ms</dd></div> }
+                    </dl>
+                  </div>
+                } @empty { <p class="muted">No samples recorded.</p> }
+              </div>
+            </section>
+          }
+        }
       }
     }
     @case ('profile') {

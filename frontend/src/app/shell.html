@@ -61,6 +61,9 @@
             <a routerLink="/app/appearance" (click)="accountMenu.set(false)">Appearance</a>
             <a routerLink="/app/game-stats" (click)="accountMenu.set(false)">Game stats</a>
           }
+          @if (mode() === 'super') {
+            <button type="button" [disabled]="busy()" (click)="exitElevation()"><lucide-icon [img]="icons.LockKeyhole" [size]="17" /> Exit elevation</button>
+          }
           <button type="button" [disabled]="busy()" (click)="logout()"><lucide-icon [img]="icons.DoorOpen" [size]="17" /> Sign out</button>
         </div>
       }

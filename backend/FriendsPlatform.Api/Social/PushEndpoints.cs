@@ -26,7 +26,7 @@ internal static class PushEndpoints
         return Results.Ok(new
         {
             PublicKey = delivery.PublicKey,
-            Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true)
+            Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true, preference?.Messages ?? false)
         });
     }
 
@@ -41,6 +41,7 @@ internal static class PushEndpoints
         }
         preference.Friends = input.Friends;
         preference.Groups = input.Groups;
+        preference.Messages = input.Messages;
         return Results.NoContent();
     }
 
@@ -100,11 +101,11 @@ internal static class PushEndpoints
 
     internal sealed record PushKeys(string? P256dh, string? Auth);
     internal sealed record PushInput(string? Endpoint, PushKeys? Keys);
-    private sealed record PushCategories(bool Friends, bool Groups);
+    private sealed record PushCategories(bool Friends, bool Groups, bool Messages);
     private sealed record EndpointInput(string? Endpoint);
 }
 
-internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFactory clients, ILogger<PushDelivery> log)
+internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFactory clients, OperationalMetrics metrics, ILogger<PushDelivery> log)
 {
     private VapidDetails? Settings
     {
@@ -147,7 +148,15 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
         foreach (var job in pending)
         {
             var preference = await db.PushPreferences.FindAsync([job.UserId], ct);
-            var allowed = job.Category == "friends" ? preference?.Friends != false : preference?.Groups != false;
+            var allowed = job.Category switch
+            {
+                "friends" => preference?.Friends != false,
+                "groups" => preference?.Groups != false,
+                "messages" => preference?.Messages == true,
+                _ => false
+            };
+            if (allowed && job.ConversationId is Guid conversationId)
+                allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct);
             if (!allowed)
             {
                 job.SentAt = now;
@@ -182,13 +191,16 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                     var target = new PushSubscription(input.Endpoint!, input.Keys.P256dh!, input.Keys.Auth!);
                     await sender.SendNotificationAsync(target, payload,
                         new Dictionary<string, object> { ["vapidDetails"] = vapid, ["TTL"] = 600 }, ct);
+                    metrics.RecordDelivery("push-provider", job.CreatedAt, true);
                 }
                 catch (WebPushException ex) when (ex.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
                 {
+                    metrics.RecordDelivery("push-provider", job.CreatedAt, false);
                     db.PushSubscriptions.Remove(subscription);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
+                    metrics.RecordDelivery("push-provider", job.CreatedAt, false);
                     retry = true;
                     log.LogWarning("Browser notification delivery deferred ({ErrorType}).", ex.GetType().Name);
                 }
@@ -203,5 +215,14 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 job.SentAt = now;
         }
         await db.SaveChangesAsync(ct);
+    }
+
+    private static async Task<bool> AuthorizedForMessagePush(SocialDbContext db, Guid recipient, Guid conversationId,
+        CancellationToken ct)
+    {
+        var room = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.Id == conversationId, ct);
+        if (room == null || room.ArchivedAt != null || !await db.ActiveMembers(conversationId).AnyAsync(m => m.UserId == recipient, ct))
+            return false;
+        return room.DirectLeftId is not Guid left || room.DirectRightId is not Guid right || !await db.Blocked(left, right, ct);
     }
 }

@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Claims;
 using FriendsPlatform.Api.Social;
 using FriendsPlatform.Infrastructure.Games;
@@ -10,7 +9,8 @@ using Microsoft.EntityFrameworkCore;
 namespace FriendsPlatform.Api.Realtime;
 
 public sealed class RealtimeHub(
-    SocialDbContext db, GamesDbContext games, FcmSessionAccess sessions, PresenceTracker presence) : Hub
+    SocialDbContext db, GamesDbContext games, FcmSessionAccess sessions, IdentityDbContext identity,
+    PresenceTracker presence, RealtimeAudience realtime) : Hub
 {
     public async Task JoinRoom(Guid roomId)
     {
@@ -22,13 +22,44 @@ public sealed class RealtimeHub(
     public Task LeaveRoom(Guid roomId) =>
         Groups.RemoveFromGroupAsync(Context.ConnectionId, $"room:{roomId}", Context.ConnectionAborted);
 
+    public async Task JoinConversation(Guid conversationId)
+    {
+        var ct = Context.ConnectionAborted;
+        var user = Context.User!.Identity();
+        if (!await realtime.CanReadChatAsync(Context.ConnectionId, sessions, ct)
+            || !await db.ActiveMembers(conversationId).AnyAsync(member => member.UserId == user, ct))
+            throw new HubException("Conversation unavailable.");
+        await Groups.AddToGroupAsync(Context.ConnectionId, $"conversation:{conversationId}", ct);
+    }
+
+    public Task LeaveConversation(Guid conversationId) =>
+        Groups.RemoveFromGroupAsync(Context.ConnectionId, $"conversation:{conversationId}", Context.ConnectionAborted);
+
+    public async Task JoinInvestigation(Guid ownerId)
+    {
+        var caller = Context.User!;
+        var ct = Context.ConnectionAborted;
+        var credential = caller.Identity();
+        if (caller.FindFirstValue("mode") != "super"
+            || !Guid.TryParse(caller.FindFirstValue("session_id"), out var session)
+            || !(await sessions.PermissionsAsync(credential, ct)).Contains("security.audit")
+            || !await identity.Accounts.AsNoTracking().AnyAsync(account => account.Id == ownerId && account.Mode == "main", ct))
+            throw new HubException("Investigation unavailable.");
+
+        if (realtime.IsInvestigating(Context.ConnectionId, ownerId))
+            return;
+        sessions.Audit(ownerId, "investigation.live-subscribe", session, credential);
+        await identity.SaveChangesAsync(ct);
+        realtime.WatchInvestigation(Context.ConnectionId, ownerId);
+    }
+
+    public void LeaveInvestigation() => realtime.WatchInvestigation(Context.ConnectionId, null);
+
     public async Task SetTyping(Guid conversationId, bool isTyping)
     {
         var caller = Context.User!;
         var ct = Context.ConnectionAborted;
-        if (caller.FindFirstValue("mode") != "main" ||
-            !Guid.TryParse(caller.FindFirstValue("session_id"), out var session) ||
-            !await sessions.CanReadConversationsAsync(session, ct))
+        if (!await realtime.CanReadChatAsync(Context.ConnectionId, sessions, ct))
             throw new HubException("Conversation unavailable.");
         if (Context.Items.TryGetValue("typing-sent", out var last) && last is long stamp
             && Environment.TickCount64 - stamp < 400)
@@ -38,18 +69,22 @@ public sealed class RealtimeHub(
         var members = await db.ActiveMembers(conversationId).Select(m => m.UserId).ToArrayAsync(ct);
         if (!members.Contains(user))
             throw new HubException("Conversation unavailable.");
-        var room = await db.Conversations.FindAsync([conversationId], ct);
-        var other = members.FirstOrDefault(id => id != user);
-        if (room?.Kind == "direct" && other != Guid.Empty && await db.Blocked(user, other, ct))
+        if (await db.Conversations.AsNoTracking().AnyAsync(room => room.Id == conversationId && room.ArchivedAt != null, ct))
             return;
 
         Context.Items["typing-sent"] = Environment.TickCount64;
-        await Clients.Users(members.Where(id => id != user).Select(id => id.ToString("D")))
-            .SendAsync("TypingChanged", new { Version = 1, ConversationId = conversationId, UserId = user, IsTyping = isTyping }, ct);
+        await realtime.SendAsync(members.Where(id => id != user), "TypingChanged",
+            new { Version = 1, ConversationId = conversationId, UserId = user, IsTyping = isTyping }, ct,
+            conversationId: conversationId);
     }
 
     public override async Task OnConnectedAsync()
     {
+        if (!realtime.Register(Context))
+        {
+            Context.Abort();
+            return;
+        }
         if (Context.User?.FindFirstValue("mode") == "main")
         {
             var user = Context.User.Identity();
@@ -61,6 +96,7 @@ public sealed class RealtimeHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        realtime.Unregister(Context.ConnectionId);
         if (Context.User?.FindFirstValue("mode") == "main")
         {
             var user = Context.User.Identity();
@@ -74,8 +110,7 @@ public sealed class RealtimeHub(
     {
         var recipients = await db.Friendships.AsNoTracking().Where(f => f.LeftId == user || f.RightId == user)
             .Select(f => f.LeftId == user ? f.RightId : f.LeftId).Take(100).ToArrayAsync(ct);
-        await Clients.Users(recipients.Select(id => id.ToString("D")))
-            .SendAsync("PresenceChanged", new { Version = 1, UserId = user, IsOnline = online }, ct);
+        await realtime.SendAsync(recipients, "PresenceChanged", new { Version = 1, UserId = user, IsOnline = online }, ct);
     }
 }
 
@@ -110,7 +145,7 @@ public sealed class PresenceTracker
     }
 }
 
-internal sealed class RealtimeSessionFilter(FcmSessionAccess sessions) : IHubFilter
+internal sealed class RealtimeSessionFilter(FcmSessionAccess sessions, RealtimeAudience realtime) : IHubFilter
 {
     public async ValueTask<object?> InvokeMethodAsync(HubInvocationContext invocation,
         Func<HubInvocationContext, ValueTask<object?>> next)
@@ -119,6 +154,7 @@ internal sealed class RealtimeSessionFilter(FcmSessionAccess sessions) : IHubFil
         if (!Guid.TryParse(caller.User?.FindFirstValue("session_id"), out var session)
             || !await sessions.IsActiveAsync(session, caller.ConnectionAborted))
         {
+            await realtime.RevokeAsync(caller.ConnectionId);
             caller.Abort();
             throw new HubException("Session expired.");
         }

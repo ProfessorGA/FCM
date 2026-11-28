@@ -9,6 +9,8 @@ import {
 import { Api, errorMessage, Preferences, query, SessionStore, tabIcons } from './core';
 import { Pwa, PushSettings } from './pwa';
 import { Analytics } from './analytics';
+import { Passkeys } from './passkeys';
+import { DataRights } from './data-rights';
 import { Realtime } from './realtime';
 
 export interface Person { id: string; username: string; displayName: string }
@@ -46,7 +48,7 @@ const headings: Record<string, [string, string]> = {
 
 @Component({
   selector: 'fcm-workspace',
-  imports: [DatePipe, FormsModule, RouterLink, RouterLinkActive, LucideAngularModule],
+  imports: [DatePipe, FormsModule, RouterLink, RouterLinkActive, LucideAngularModule, Passkeys, DataRights],
   templateUrl: './workspace.html',
 })
 export class Workspace {

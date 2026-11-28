@@ -22,7 +22,8 @@ internal static class AnalyticsEndpoints
             SocialDbContext db, CancellationToken ct) =>
         {
             var consent = await ReadGuest(context, environment, db, ct);
-            return Results.Ok(new { Accepted = consent?.ExpiresAt > SocialModule.Now });
+            var enabled = await OperationsEndpoints.GuestAnalyticsEnabled(db, ct);
+            return Results.Ok(new { Accepted = enabled && consent?.ExpiresAt > SocialModule.Now, Enabled = enabled });
         });
         guest.MapPost("/guest-consent", GuestConsent);
         guest.MapPost("/guest-events", GuestEvent);
@@ -43,6 +44,8 @@ internal static class AnalyticsEndpoints
             context.Response.Cookies.Delete(name, GuestCookie(context, environment));
             return Results.NoContent();
         }
+        if (!await OperationsEndpoints.GuestAnalyticsEnabled(db, ct))
+            return SocialModule.Conflict("Guest analytics is paused.");
         if (context.User.Identity?.IsAuthenticated == true || existing is { ExpiresAt: var end } && end > SocialModule.Now)
             return Results.NoContent();
 
@@ -67,7 +70,7 @@ internal static class AnalyticsEndpoints
             return Results.NoContent();
         var session = await ReadGuest(context, environment, db, ct);
         var now = SocialModule.Now;
-        if (session == null || session.ExpiresAt <= now)
+        if (session == null || session.ExpiresAt <= now || !await OperationsEndpoints.GuestAnalyticsEnabled(db, ct))
             return Results.NoContent();
         if (await db.GuestActivity.CountAsync(g => g.GuestId == session.Id, ct) >= 40)
             return Results.NoContent();
@@ -79,7 +82,7 @@ internal static class AnalyticsEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> RegisteredEvent(ClaimsPrincipal user, IdentityDbContext identity,
+    private static async Task<IResult> RegisteredEvent(HttpContext context, ClaimsPrincipal user, IdentityDbContext identity,
         SocialDbContext db, AnalyticsInput input, CancellationToken ct)
     {
         if (input.Page is null || !RegisteredPages.Contains(input.Page) || input.DurationSeconds is < 0 or > 1800)
@@ -93,9 +96,11 @@ internal static class AnalyticsEndpoints
         var now = SocialModule.Now;
         if (await db.Activity.CountAsync(a => a.UserId == own && a.CreatedAt >= now.AddDays(-1), ct) >= 50)
             return Results.NoContent();
+        var (browser, os) = Classify(context.Request.Headers.UserAgent.ToString());
         db.Activity.Add(new ActivityEntry
         {
-            UserId = own, Kind = "page-" + input.Page, CreatedAt = now, DurationSeconds = input.DurationSeconds ?? 0
+            UserId = own, Kind = "page-" + input.Page, CreatedAt = now, DurationSeconds = input.DurationSeconds ?? 0,
+            Browser = browser, OperatingSystem = os
         });
         return Results.NoContent();
     }
@@ -108,6 +113,10 @@ internal static class AnalyticsEndpoints
             .GroupBy(g => new { g.Browser, g.OperatingSystem })
             .Select(g => new { g.Key.Browser, g.Key.OperatingSystem, Count = g.Count() })
             .Where(g => g.Count >= 3).OrderByDescending(g => g.Count).Take(20).ToArrayAsync(ct);
+        var registeredDevices = await db.Activity.AsNoTracking().Where(a => a.CreatedAt >= now.AddDays(-30) && a.Browser != null)
+            .GroupBy(a => new { a.Browser, a.OperatingSystem })
+            .Select(g => new { g.Key.Browser, g.Key.OperatingSystem, Count = g.Select(a => a.UserId).Distinct().Count() })
+            .Where(g => g.Count >= 3).OrderByDescending(g => g.Count).Take(20).ToArrayAsync(ct);
         var pages = await db.GuestActivity.AsNoTracking().Where(g => g.CreatedAt >= now.AddDays(-7))
             .GroupBy(g => g.Page).Select(g => new { Page = g.Key, Count = g.Count(), Seconds = g.Sum(x => (long)x.DurationSeconds) })
             .Where(g => g.Count >= 3).OrderByDescending(g => g.Count).ToArrayAsync(ct);
@@ -117,7 +126,9 @@ internal static class AnalyticsEndpoints
             .Select(g => g.OrderByDescending(c => c.RecordedAt).First().AnalyticsAccepted).ToArrayAsync(ct);
         return Results.Ok(new
         {
-            Devices = devices, PublicAreas = pages, Registered = registered, Verified = verified,
+            Devices = devices, RegisteredDevices = registeredDevices, PublicAreas = pages, Registered = registered, Verified = verified,
+            Approved = await identity.Accounts.CountAsync(a => a.Mode == "main" && a.Status == "approved", ct),
+            Pending = await identity.Accounts.CountAsync(a => a.Mode == "main" && a.Status == "pending", ct),
             OptionalAnalyticsAccounts = optedIn.Count(a => a),
             ActiveAccountsToday = await identity.Sessions.Where(s => s.CreatedAt >= start)
                 .Select(s => s.AccountId).Distinct().CountAsync(ct)

@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { effect, inject, Injectable, signal } from '@angular/core';
 import { HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import { Api, ConnectionState, query, Session, SessionStore } from './core';
@@ -9,20 +10,27 @@ const events = [
 ];
 
 export interface RealtimeEvent { name: string; payload: unknown; received: number }
-type SubscriptionKind = 'Conversation' | 'Room';
+function sessionKey(active: Session | null) {
+  return active?.sessionId ?? active?.id ?? '';
+}
+
+type SubscriptionKind = 'Conversation' | 'Room' | 'Investigation';
 
 @Injectable({ providedIn: 'root' })
 export class Realtime {
   private readonly api = inject(Api);
   private readonly session = inject(SessionStore);
-  private activeId = '';
+  private activeKey = '';
   private connection?: HubConnection;
   private pending?: Promise<void>;
+  private stopping?: Promise<void>;
   private retry?: ReturnType<typeof setTimeout>;
   private cursor: string | null = null;
   private generation = 0;
+  private syncRevision = 0;
   private attempts = 0;
-  private syncListeners = new Set<() => Promise<void>>();
+  private changedDuringSync = false;
+  private syncListeners = new Map<() => Promise<void>, string>();
   private memberships = new Map<SubscriptionKind, Set<string>>();
   readonly state = signal<ConnectionState>('connecting');
   readonly event = signal<RealtimeEvent | null>(null);
@@ -30,36 +38,41 @@ export class Realtime {
   readonly unreadNotifications = signal(0);
 
   constructor() {
-    this.activeId = this.session.current()?.id ?? '';
+    this.activeKey = sessionKey(this.session.current());
     queueMicrotask(() => this.start());
     effect(() => {
-      const active = this.session.current();
-      if (active?.id === this.activeId) return;
-      this.activeId = active?.id ?? '';
+      const id = sessionKey(this.session.current());
+      if (id === this.activeKey) return;
+      this.activeKey = id;
       this.memberships.clear();
       this.cursor = null;
-      this.syncListeners.clear();
       this.event.set(null);
       this.presence.set({});
       this.unreadNotifications.set(0);
-      void this.stop().then(() => {
-        if (active?.id === this.activeId) this.start();
-      });
-      if (!active) this.state.set('expired');
+      this.attempts = 0;
+      if (!id) this.state.set('expired');
+      void this.stop().then(() => this.start());
     });
     globalThis.addEventListener('offline', () => {
       this.state.set('offline');
+      this.presence.set({});
+      this.event.set(null);
       void this.stop();
     });
-    globalThis.addEventListener('online', () => this.start());
+    globalThis.addEventListener('online', () => this.resume());
     document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'hidden') void this.stop();
-      else this.start();
+      if (document.visibilityState === 'hidden') {
+        this.event.set(null);
+        this.presence.set({});
+        void this.stop();
+      } else {
+        this.resume();
+      }
     });
   }
 
   syncWith(listener: () => Promise<void>): () => void {
-    this.syncListeners.add(listener);
+    this.syncListeners.set(listener, sessionKey(this.session.current()));
     return () => this.syncListeners.delete(listener);
   }
 
@@ -67,19 +80,21 @@ export class Realtime {
     const subscriptions = this.memberships.get(kind) ?? new Set<string>();
     subscriptions.add(id);
     this.memberships.set(kind, subscriptions);
-    if (this.connection?.state === HubConnectionState.Connected) {
-      void this.connection.invoke('Join' + kind, id).catch(() => undefined);
-    }
+    this.updateMembership('Join' + kind, id);
     return () => {
       subscriptions.delete(id);
-      if (this.connection?.state === HubConnectionState.Connected) {
-        void this.connection.invoke('Leave' + kind, id).catch(() => undefined);
-      }
+      if (kind === 'Investigation') this.updateMembership('LeaveInvestigation');
+      else this.updateMembership('Leave' + kind, id);
     };
   }
 
+  private updateMembership(method: string, ...args: string[]) {
+    if (this.connection?.state === HubConnectionState.Connected)
+      void this.connection.invoke(method, ...args).catch(() => undefined);
+  }
+
   invoke(method: string, ...args: unknown[]) {
-    return this.connection?.state === HubConnectionState.Connected
+    return this.state() === 'connected' && this.connection?.state === HubConnectionState.Connected
       ? this.connection.invoke(method, ...args).catch(() => undefined)
       : Promise.resolve(undefined);
   }
@@ -88,7 +103,7 @@ export class Realtime {
     const active = this.session.current();
     if (active?.mode !== 'main') return;
     const items = await this.api.get<{ readAt: string | null }[]>('/notifications');
-    if (this.session.current()?.id === active.id) this.setUnreadNotifications(items);
+    if (sessionKey(this.session.current()) === sessionKey(active)) this.setUnreadNotifications(items);
   }
 
   setUnreadNotifications(items: { readAt: string | null }[]) {
@@ -96,11 +111,16 @@ export class Realtime {
   }
 
   private canStart() {
-    return this.activeId && navigator.onLine && document.visibilityState !== 'hidden';
+    return this.activeKey !== '' && navigator.onLine && document.visibilityState !== 'hidden';
+  }
+
+  private resume() {
+    if (this.stopping) void this.stopping.then(() => this.start());
+    else this.start();
   }
 
   private start() {
-    if (!this.canStart() || this.connection || this.pending) return;
+    if (!this.canStart() || this.connection || this.pending || this.stopping) return;
     this.clearRetry();
     const generation = this.generation;
     const connection = new HubConnectionBuilder()
@@ -113,90 +133,159 @@ export class Realtime {
       })
       .build();
     this.connection = connection;
+
     for (const name of events) {
       connection.on(name, payload => {
-        if (generation !== this.generation) return;
-        if (name === 'SessionRevoked') this.session.expire();
-        else {
-          if (name === 'PresenceChanged' && typeof payload?.userId === 'string') {
-            this.presence.update(previous => ({ ...previous, [payload.userId]: !!payload.isOnline }));
-          }
-          if (name === 'NotificationCreated') void this.refreshUnreadNotifications().catch(() => undefined);
-          this.event.set({ name, payload, received: performance.now() });
+        if (!this.isCurrent(connection, generation)) return;
+        if (name === 'SessionRevoked') {
+          if (typeof payload?.sessionId === 'string' && payload.sessionId === this.session.current()?.sessionId)
+            this.session.expire();
+          return;
         }
+        if (name === 'PresenceChanged' && typeof payload?.userId === 'string') {
+          this.presence.update(previous => ({ ...previous, [payload.userId]: !!payload.isOnline }));
+        }
+        if (this.state() !== 'connected') {
+          if (name !== 'PresenceChanged' && name !== 'TypingChanged') this.changedDuringSync = true;
+          return;
+        }
+        if (name === 'NotificationCreated') void this.refreshUnreadNotifications().catch(() => undefined);
+        this.event.set({ name, payload, received: performance.now() });
       });
     }
+
     connection.onreconnecting(() => {
-      if (generation === this.generation) this.state.set('reconnecting');
+      if (!this.isCurrent(connection, generation)) return;
+      this.syncRevision++;
+      this.presence.set({});
+      this.event.set(null);
+      this.state.set('reconnecting');
     });
     connection.onreconnected(() => {
-      void this.synchronize(generation).catch(() => this.recover(generation));
+      void this.synchronize(connection, generation).catch(() => this.recover(connection, generation));
     });
     connection.onclose(() => {
-      if (generation !== this.generation) return;
-      this.connection = undefined;
-      this.schedule();
+      void this.recover(connection, generation);
     });
+
     this.state.set(this.attempts ? 'reconnecting' : 'connecting');
     this.pending = connection.start()
-      .then(() => this.synchronize(generation))
-      .catch(() => this.recover(generation))
+      .then(() => this.synchronize(connection, generation))
+      .catch(() => this.recover(connection, generation))
       .finally(() => {
         this.pending = undefined;
         if (!this.connection && this.canStart() && !this.retry) this.start();
       });
   }
 
-  private async synchronize(generation: number) {
-    if (generation !== this.generation) return;
+  private async synchronize(connection: HubConnection, generation: number) {
+    if (!this.isCurrent(connection, generation)) return;
+    const revision = ++this.syncRevision;
+    const current = () => this.isCurrent(connection, generation) && this.syncRevision === revision
+      && connection.state === HubConnectionState.Connected;
+
     this.state.set('syncing');
-    const active = await this.session.refresh();
-    if (generation !== this.generation || !active || active.id !== this.activeId) return;
-    await this.restore(active);
-    if (generation !== this.generation) return;
-    await Promise.all([...this.syncListeners].map(listener => listener()));
-    if (generation !== this.generation) return;
-    this.attempts = 0;
-    this.state.set('connected');
-    this.event.set({ name: 'Synced', payload: null, received: performance.now() });
+    try {
+      const active = await this.session.refresh();
+      if (!current() || !active || sessionKey(active) !== this.activeKey) return;
+
+      await this.restoreSubscriptions(connection, current);
+      for (let pass = 0; pass < 2 && current(); pass++) {
+        this.changedDuringSync = false;
+        await this.restoreState(active, current);
+        if (!current()) return;
+        await this.refreshOpenViews();
+        if (!this.changedDuringSync) break;
+      }
+
+      if (!current()) return;
+      this.attempts = 0;
+      this.state.set('connected');
+      this.event.set({ name: 'Synced', payload: null, received: performance.now() });
+      if (this.changedDuringSync) void this.refreshOpenViews().catch(() => undefined);
+    } catch (error) {
+      if (current()) throw error;
+    }
   }
 
-  private async restore(active: Session) {
-    if (active.mode === 'main') {
+  private async restoreSubscriptions(connection: HubConnection, current: () => boolean) {
+    const memberships = [...this.memberships].flatMap(([kind, ids]) => [...ids].map(id => ({ kind, id })));
+    for (const { kind, id } of memberships) {
+      if (!current()) return;
+      if (!this.memberships.get(kind)?.has(id)) continue;
+      try {
+        await connection.invoke('Join' + kind, id);
+      } catch {
+        // Authoritative HTTP refresh handles rooms and conversations the account no longer belongs to.
+      }
+    }
+  }
+
+  private async restoreState(active: Session, current: () => boolean) {
+    if (active.mode !== 'main') return;
+    try {
       let more = false;
       do {
         const batch = await this.api.get<{ items: unknown[]; nextCursor?: string | number; hasMore?: boolean }>(
           '/conversations/events' + query({ after: this.cursor }),
         );
+        if (!current()) return;
         const cursor = batch.nextCursor === undefined ? null : String(batch.nextCursor);
         more = !!cursor && cursor !== this.cursor && !!batch.hasMore;
         this.cursor = cursor ?? this.cursor;
-      } while (more && active.id === this.activeId);
-      await this.refreshUnreadNotifications();
+      } while (more);
+    } catch (error) {
+      if (!(error instanceof HttpErrorResponse) || error.status !== 403) throw error;
+      if (current()) this.cursor = null;
     }
-    for (const [kind, ids] of this.memberships) {
-      for (const id of ids) {
-        await this.invoke('Join' + kind, id);
-      }
-    }
+    if (current()) await this.refreshUnreadNotifications();
   }
 
-  private async recover(generation: number) {
-    if (this.generation !== generation) return;
-    await this.stop();
-    this.schedule();
+  private async refreshOpenViews() {
+    await Promise.all([...this.syncListeners]
+      .filter(([, owner]) => owner === this.activeKey)
+      .map(([listener]) => listener()));
   }
 
-  private async stop() {
+  private isCurrent(connection: HubConnection, generation: number) {
+    return this.connection === connection && generation === this.generation
+      && sessionKey(this.session.current()) === this.activeKey;
+  }
+
+  private async recover(connection: HubConnection, generation: number) {
+    if (!this.isCurrent(connection, generation)) return;
+    const stopped = this.stop();
+    const recoveryGeneration = this.generation;
+    await stopped;
+    if (recoveryGeneration !== this.generation || !this.canStart()) return;
+
+    // A rejected WebSocket handshake has no reliable browser-visible HTTP status.
+    // Confirm session validity before retrying the transport.
+    try {
+      const active = await this.session.refresh();
+      if (!active || sessionKey(active) !== this.activeKey) return;
+    } catch {
+      // The transport and the regular API can both be unavailable during a restart.
+    }
+    if (recoveryGeneration === this.generation) this.schedule();
+  }
+
+  private stop() {
     this.generation++;
+    this.syncRevision++;
     this.clearRetry();
     const connection = this.connection;
     this.connection = undefined;
-    if (connection) await connection.stop().catch(() => undefined);
+    if (!connection) return this.stopping ?? Promise.resolve();
+    const stopped = connection.stop().catch(() => undefined).finally(() => {
+      if (this.stopping === stopped) this.stopping = undefined;
+    });
+    this.stopping = stopped;
+    return stopped;
   }
 
   private schedule() {
-    if (!this.canStart() || this.retry) return;
+    if (!this.canStart() || this.connection || this.retry) return;
     this.state.set('degraded');
     this.retry = setTimeout(() => {
       this.retry = undefined;

@@ -38,7 +38,12 @@ function adminNav(mode: Mode) {
     { label: 'Game monitoring', path: path + '/games', icon: Gamepad2 },
     { label: 'System health', path: path + '/health', icon: Activity },
     { label: 'Admin profile', path: path + '/profile', icon: Settings2 },
-    ...(mode === 'super' ? [{ label: 'Admin accounts', path: path + '/admins', icon: Shield }] : []),
+    ...(mode === 'super' ? [
+      { label: 'Admin accounts', path: path + '/admins', icon: Shield },
+      { label: 'Privacy requests', path: path + '/privacy-requests', icon: ListChecks },
+      { label: 'Group moderation', path: path + '/groups', icon: Globe2 },
+      { label: 'Platform settings', path: path + '/settings', icon: Settings2 },
+    ] : []),
     mode === 'super'
       ? { label: 'Audit log', path: path + '/audit', icon: LockKeyhole }
       : { label: 'Elevate access', path: path + '/elevate', icon: LockKeyhole },
@@ -128,5 +133,16 @@ export class Shell {
     } finally {
       this.busy.set(false);
     }
+  }
+
+  async exitElevation() {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.message.set('');
+    try {
+      await this.session.exitElevation();
+      await this.router.navigateByUrl('/admin', { replaceUrl: true });
+    } catch (error) { this.message.set(errorMessage(error)); }
+    finally { this.busy.set(false); }
   }
 }

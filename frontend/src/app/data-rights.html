@@ -1,0 +1,47 @@
+<div class="grid-two admin-section">
+  <section class="card stack" aria-labelledby="export-heading">
+    <h2 id="export-heading">Download your account data</h2>
+    <p class="muted">The JSON export covers your profile, preferences, consent, sessions, and messages you wrote. Older messages are available in additional files.</p>
+    @if (exportProblem()) { <p class="notice error" role="alert">{{exportProblem()}}</p> }
+    @if (exportFeedback()) { <p class="notice positive" role="status">{{exportFeedback()}}</p> }
+    <div class="row">
+      <button type="button" class="button" [disabled]="busyExport()" (click)="exportData()">{{busyExport() ? 'Preparing export…' : exportPage() ? 'Start a new export' : 'Download account data'}}</button>
+      @if (exportCursor()) {
+        <button type="button" class="button" [disabled]="busyExport()" (click)="exportData(true)">Download older messages</button>
+      }
+    </div>
+  </section>
+  <section class="card stack" aria-labelledby="erasure-heading">
+    <h2 id="erasure-heading">Request account erasure</h2>
+    <p class="muted">After approval, FCM removes your account, sign-ins, and the content of messages you wrote. Other participants keep their own messages. FCM may retain limited audit records, and recipients may have saved copies.</p>
+    @if (requestProblem()) {
+      <p class="notice error" role="alert">{{requestProblem()}} <button type="button" class="text-button" (click)="loadRequests()">Refresh</button></p>
+    }
+    @if (requestFeedback()) { <p class="notice positive" role="status">{{requestFeedback()}}</p> }
+    @if (requests(); as items) {
+      <div class="divider-list">
+        @for (item of items; track item.id) {
+          <div class="list-row">
+            <div class="grow"><strong>{{labels[item.status]}}</strong><p>{{item.createdAt | date:'medium'}}</p></div>
+            @if (item.status === 'pending') {
+              <button type="button" class="button button-quiet" [disabled]="busyRequest()" (click)="cancelRequest(item)">Cancel request</button>
+            }
+          </div>
+        }
+      </div>
+    } @else if (!requestProblem()) {
+      <p class="muted" role="status">Loading requests…</p>
+    }
+    @if (confirming()) {
+      <form class="form-stack" (ngSubmit)="requestErasure()">
+        <label>Type ERASE to confirm<input name="confirmation" [(ngModel)]="confirmation" maxlength="5" spellcheck="false" autocomplete="off" required></label>
+        <div class="row">
+          <button class="button button-danger" type="submit" [disabled]="confirmation !== 'ERASE' || busyRequest()">Submit erasure request</button>
+          <button class="button button-quiet" type="button" [disabled]="busyRequest()" (click)="closeConfirmation()">Cancel</button>
+        </div>
+      </form>
+    } @else if (requests() && !hasOpenRequest()) {
+      <div><button type="button" class="button button-danger" (click)="confirming.set(true)">Request erasure</button></div>
+    }
+  </section>
+</div>
