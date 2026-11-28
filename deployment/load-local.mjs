@@ -37,6 +37,7 @@ const users = Array.from({ length: population }, (_, index) => ({
   closed: false,
   eventCount: 0,
 }));
+const extraClients = [];
 const pairs = Array.from({ length: population / 2 }, (_, index) => ({
   first: users[index * 2],
   second: users[index * 2 + 1],
@@ -179,9 +180,16 @@ function count(map, key) {
   map.set(key, (map.get(key) ?? 0) + 1);
 }
 
+function cookie(user) {
+  const values = ['fcm.session=' + user.session];
+  if (user.elevation) values.push('fcm.elevation=' + user.elevation);
+  if (user.device) values.push('fcm.device=' + user.device);
+  return values.join('; ');
+}
+
 async function http(user, method, path, phase, body, expected = 200) {
   const started = performance.now();
-  const headers = { Cookie: 'fcm.session=' + user.session, Origin: browserOrigin };
+  const headers = { Cookie: cookie(user), Origin: browserOrigin };
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   const entries = latencies.get(phase) ?? [];
   latencies.set(phase, entries);
@@ -196,7 +204,11 @@ async function http(user, method, path, phase, body, expected = 200) {
       throw new Error(phase + ' returned HTTP ' + response.status + ', expected ' + expected);
     }
     if (response.status >= 400) count(expectedErrors, phase + ':' + response.status);
-    return response.status === 204 ? null : await response.json();
+    if (response.status === 204 || response.status >= 400) {
+      await response.body?.cancel();
+      return null;
+    }
+    return await response.json();
   } catch (error) {
     if (!String(error.message).startsWith(phase + ' returned HTTP ')) count(failures, phase + ':transport');
     throw error;
@@ -205,19 +217,31 @@ async function http(user, method, path, phase, body, expected = 200) {
   }
 }
 
-function makeSocket(user) {
-  const connection = new HubConnectionBuilder()
+function makeSocket(user, reconnect = true) {
+  const builder = new HubConnectionBuilder()
     .withUrl(apiOrigin + '/hubs/realtime', {
       skipNegotiation: true, transport: HttpTransportType.WebSockets,
-      headers: { Cookie: 'fcm.session=' + user.session, Origin: browserOrigin },
+      headers: { Cookie: cookie(user), Origin: browserOrigin },
     })
-    .configureLogging(LogLevel.None)
-    .withAutomaticReconnect({
+    .configureLogging(LogLevel.None);
+  if (reconnect) {
+    builder.withAutomaticReconnect({
       nextRetryDelayInMilliseconds: ({ previousRetryCount, elapsedMilliseconds }) =>
         elapsedMilliseconds > 45000 ? null : Math.min(3000, 200 * (2 ** previousRetryCount)) + Math.floor(Math.random() * 300),
-    })
-    .build();
-  connection.on('GameStateChanged', () => { user.eventCount++; });
+    });
+  }
+  const connection = builder.build();
+  user.messageEvents = [];
+  user.roomEvents = [];
+  user.revocations = [];
+  user.activityEvents = [];
+  connection.on('GameStateChanged', event => {
+    user.eventCount++;
+    user.roomEvents.push(event);
+  });
+  connection.on('MessageCreated', event => user.messageEvents.push(event));
+  connection.on('SessionRevoked', event => user.revocations.push(event.sessionId));
+  connection.on('ActivityChanged', event => user.activityEvents.push(event));
   connection.onreconnecting(() => { user.reconnecting = true; });
   connection.onreconnected(() => { user.reconnectedAt = performance.now(); });
   connection.onclose(() => { user.closed = true; });
@@ -331,6 +355,219 @@ async function scenario() {
   };
 }
 
+function fixtureSession(account, lifetimeSeconds, parentId = null) {
+  const user = { id: account.id, sessionId: randomUUID(), session: randomBytes(32).toString('base64url'), eventCount: 0 };
+  const sessionHash = createHash('sha256').update(user.session).digest('hex').toUpperCase();
+  assert.match(String(lifetimeSeconds), /^\d+$/);
+  sql(databaseName, 'INSERT INTO public.sessions ("Id","AccountId","TokenHash","DeviceLabel","CreatedAt","LastSeenAt","ExpiresAt","Version","ParentId")'
+    + " VALUES ('" + user.sessionId + "','" + user.id + "','" + sessionHash + "','Local lifecycle fixture',now(),now(),"
+    + "now() + interval '" + lifetimeSeconds + " seconds',gen_random_uuid()," + (parentId ? "'" + parentId + "'" : "NULL") + ");\n");
+  extraClients.push(user);
+  return user;
+}
+
+async function verifyOfflinePair(pair) {
+  // Give the host the next turn before taking the guest's transport offline.
+  const roomPath = '/rooms/' + pair.room.id;
+  const before = await http(pair.second, 'POST', roomPath + '/moves', 'lifecycle_room_turn',
+    { moveId: randomUUID(), version: pair.room.version, action: 'place', index: 0 });
+  const cursor = (await http(pair.second, 'GET', '/conversations/events', 'lifecycle_cursor_before')).nextCursor;
+  await pair.second.channel.stop();
+  const chatPath = '/conversations/' + pair.conversation.id + '/messages';
+  await http(pair.first, 'POST', chatPath, 'lifecycle_offline_chat',
+    { body: 'Synthetic offline interval', clientOperationId: randomUUID() }, 201);
+  const moved = await http(pair.first, 'POST', roomPath + '/moves', 'lifecycle_offline_move',
+    { moveId: randomUUID(), version: before.version, action: 'place', index: 2 });
+
+  await makeSocket(pair.second).start();
+  await pair.second.channel.invoke('JoinRoom', pair.room.id);
+  const [events, room] = await Promise.all([
+    http(pair.second, 'GET', '/conversations/events?after=' + cursor, 'lifecycle_cursor_after'),
+    http(pair.second, 'GET', roomPath, 'lifecycle_room_restore'),
+  ]);
+  assert.ok(events.items.some(event => event.kind === 'MessageCreated' && event.conversationId === pair.conversation.id));
+  assert.equal(room.version, moved.version);
+  assert.equal(room.state.board[2], 0);
+}
+
+async function verifyStaleGroup(pair) {
+  const reopened = await http(pair.first, 'POST', '/groups', 'lifecycle_group_create',
+    { title: 'Synthetic lifecycle group', memberIds: [pair.second.id] }, 201);
+  const groupId = reopened.id;
+  const invites = await http(pair.second, 'GET', '/groups/invitations', 'lifecycle_group_invites');
+  const invite = invites.find(row => row.conversationId === groupId);
+  assert.ok(invite);
+  await http(pair.second, 'POST', '/groups/invitations/' + invite.id, 'lifecycle_group_accept', { accept: true }, 204);
+  await pair.second.channel.invoke('JoinConversation', groupId);
+
+  const messagesPath = '/conversations/' + groupId + '/messages';
+  await http(pair.first, 'POST', messagesPath, 'lifecycle_group_send_active',
+    { body: 'Synthetic member message', clientOperationId: randomUUID() }, 201);
+  await waitFor(() => pair.second.messageEvents.some(event => event.conversationId === groupId),
+    8000, 'Current group member receives a chat invalidation');
+  const oldCount = pair.second.messageEvents.length;
+
+  await http(pair.first, 'DELETE', '/groups/' + groupId + '/members/' + pair.second.id, 'lifecycle_group_remove', undefined, 204);
+  await assert.rejects(pair.second.channel.invoke('JoinConversation', groupId), /Conversation unavailable/);
+  await assert.rejects(pair.second.channel.invoke('SetTyping', groupId, true), /Conversation unavailable/);
+  await http(pair.second, 'GET', messagesPath, 'lifecycle_group_history_denied', undefined, 404);
+
+  // Simulate a durable delivery queued before membership was revoked, but dispatched afterward.
+  const queued = Number(sql(databaseName,
+    'INSERT INTO social.delivery_outbox ("UserId","ConversationId","Kind","CreatedAt","NextAttemptAt","Attempts")'
+    + " VALUES ('" + pair.second.id + "','" + groupId + "','MessageCreated',now(),now(),0) RETURNING \"Sequence\";\n"));
+  assert.ok(Number.isSafeInteger(queued) && queued > 0);
+  await http(pair.first, 'POST', messagesPath, 'lifecycle_group_send_after_removal',
+    { body: 'Synthetic post-removal message', clientOperationId: randomUUID() }, 201);
+  await waitFor(() => pair.first.messageEvents.some(event => event.conversationId === groupId && event.sequence > queued),
+    8000, 'Authorized group recipient received the next delivery after the stale row');
+  assert.ok(!pair.second.messageEvents.slice(oldCount).some(event => event.conversationId === groupId));
+  const after = await http(pair.second, 'GET', '/conversations/events?after=' + (queued - 1), 'lifecycle_stale_cursor');
+  assert.ok(!after.items.some(event => event.conversationId === groupId));
+}
+
+async function verifyStaleRoom(pair) {
+  const before = pair.second.roomEvents.length;
+  await pair.second.channel.invoke('JoinRoom', pair.room.id);
+  await http(pair.second, 'POST', '/rooms/' + pair.room.id + '/leave', 'lifecycle_room_leave', {});
+  await assert.rejects(pair.second.channel.invoke('JoinRoom', pair.room.id), /Room unavailable/);
+  await waitFor(() => pair.first.roomEvents.some(event => event.roomId === pair.room.id && event.version > pair.room.version),
+    8000, 'Remaining game member receives the leave transition');
+  assert.ok(!pair.second.roomEvents.slice(before).some(event => event.roomId === pair.room.id && event.version > pair.room.version));
+}
+
+async function verifyRevokedConnections(pair) {
+  const victim = pair.second;
+  const sameSession = { id: victim.id, session: victim.session, sessionId: victim.sessionId, eventCount: 0 };
+  const otherSession = fixtureSession(victim, 900);
+  extraClients.push(sameSession);
+  await Promise.all([makeSocket(sameSession, false).start(), makeSocket(otherSession, false).start()]);
+
+  const chatPath = '/conversations/' + pair.conversation.id + '/messages';
+  const before = sameSession.messageEvents.length;
+  await http(pair.first, 'POST', chatPath, 'lifecycle_multi_socket_delivery',
+    { body: 'Synthetic multi-connection message', clientOperationId: randomUUID() }, 201);
+  await waitFor(() => sameSession.messageEvents.length > before && otherSession.messageEvents.length > 0,
+    8000, 'Both additional valid transports receive the selected chat invalidation');
+
+  // Revoke a specific device session from another session for the same test account.
+  await http(otherSession, 'DELETE', '/sessions/' + victim.sessionId, 'lifecycle_revoke', undefined, 204);
+  await waitFor(() => sameSession.closed && victim.revocations.includes(victim.sessionId),
+    6000, 'Both transports of the revoked session receive closure');
+  assert.ok(sameSession.revocations.includes(victim.sessionId));
+  assert.ok(!otherSession.closed);
+
+  const refused = { id: victim.id, session: victim.session, sessionId: victim.sessionId };
+  extraClients.push(refused);
+  await assert.rejects(makeSocket(refused, false).start());
+  await http(victim, 'POST', '/auth/extend', 'lifecycle_revoked_extend', { durationMinutes: 15 }, 401);
+  await http(otherSession, 'GET', '/auth/session', 'lifecycle_other_session');
+  const authorized = otherSession.messageEvents.length;
+  const oldCount = victim.messageEvents.length;
+  await http(pair.first, 'POST', chatPath, 'lifecycle_after_revoke',
+    { body: 'Synthetic valid-session-only message', clientOperationId: randomUUID() }, 201);
+  await waitFor(() => otherSession.messageEvents.length > authorized, 8000, 'The independent session still receives delivery');
+  assert.equal(victim.messageEvents.length, oldCount);
+}
+
+async function verifyExpiry(account) {
+  const user = fixtureSession(account, 3);
+  await makeSocket(user, false).start();
+  await waitFor(() => user.closed, 10000, 'Server closes a previously authenticated WebSocket at expiration');
+  await http(user, 'GET', '/auth/session', 'lifecycle_expired_session', undefined, 401);
+  const refused = { id: user.id, session: user.session, sessionId: user.sessionId };
+  extraClients.push(refused);
+  await assert.rejects(makeSocket(refused, false).start());
+  await http(user, 'POST', '/auth/extend', 'lifecycle_expired_extend', { durationMinutes: 15 }, 401);
+}
+
+function fixtureAdminAccount(mode, role) {
+  assert.ok(mode === 'admin' || mode === 'super');
+  const id = randomUUID();
+  const name = 'synthetic-' + mode;
+  sql(databaseName, 'INSERT INTO public.users ("Id","OwnerId","Username","NormalizedUsername","DisplayName","Mode","Status","Discoverable","RequireTrustedHistory","CreatedAt","Version")'
+    + " VALUES ('" + id + "','" + id + "','" + name + "',upper('" + name + "'),'" + name + "','" + mode + "','approved',false,false,now(),gen_random_uuid());\n"
+    + 'INSERT INTO public.role_grants ("AccountId","RoleName")'
+    + " VALUES ('" + id + "','" + role + "');\n");
+  return { id };
+}
+
+async function verifyInvestigation(pair) {
+  const normal = fixtureSession(fixtureAdminAccount('admin', 'normal-admin'), 240);
+  const superAccount = fixtureAdminAccount('super', 'super-admin');
+  const stepUp = fixtureSession(superAccount, 180, normal.sessionId);
+  const elevated = { id: stepUp.id, session: normal.session, elevation: stepUp.session, sessionId: stepUp.sessionId };
+  extraClients.push(elevated);
+  await Promise.all([makeSocket(normal, false).start(), makeSocket(elevated, false).start()]);
+  await assert.rejects(normal.channel.invoke('JoinInvestigation', pair.first.id), /Investigation unavailable/);
+  await assert.rejects(pair.second.channel.invoke('JoinInvestigation', pair.first.id), /Investigation unavailable/);
+  await elevated.channel.invoke('JoinInvestigation', pair.first.id);
+
+  const audited = Number(sql(databaseName, 'SELECT count(*) FROM public.security_events WHERE "AccountId" = '
+    + "'" + pair.first.id + "' AND \"ActorId\" = '" + superAccount.id + "' AND \"Kind\" = 'investigation.live-subscribe';\n"));
+  assert.equal(audited, 1);
+  await http(pair.second, 'POST', '/groups', 'lifecycle_unrelated_activity', { title: 'Synthetic unrelated activity' }, 201);
+  await http(pair.first, 'POST', '/groups', 'lifecycle_observed_activity', { title: 'Synthetic observed activity' }, 201);
+  await waitFor(() => elevated.activityEvents.length > 0, 8000, 'Authorized Super Admin receives scoped activity invalidation');
+  assert.deepEqual(elevated.activityEvents, [{ userId: pair.first.id, version: 1 }]);
+  assert.equal(normal.activityEvents.length, 0);
+
+  // A long-lived elevated socket must lose eligibility when its live permission changes.
+  sql(databaseName, "DELETE FROM public.role_grants WHERE \"AccountId\" = '" + superAccount.id + "';\n");
+  await http(pair.first, 'POST', '/groups', 'lifecycle_activity_after_permission_removed',
+    { title: 'Synthetic denied activity' }, 201);
+  await assert.rejects(elevated.channel.invoke('JoinInvestigation', pair.first.id), /Investigation unavailable/);
+  assert.equal(elevated.activityEvents.length, 1);
+}
+
+async function verifyTrustedHistory(pair) {
+  const guest = pair.second;
+  const deviceId = randomUUID();
+  const device = randomBytes(32).toString('base64url');
+  const deviceHash = createHash('sha256').update(device).digest('hex').toUpperCase();
+  sql(databaseName, 'INSERT INTO public.trusted_devices ("Id","AccountId","TokenHash","Label","CreatedAt")'
+    + " VALUES ('" + deviceId + "','" + guest.id + "','" + deviceHash + "','Synthetic trusted device',now());\n"
+    + 'UPDATE public.sessions SET "DeviceId" = ' + "'" + deviceId + "' WHERE \"Id\" = '" + guest.sessionId + "';\n"
+    + 'UPDATE public.users SET "RequireTrustedHistory" = true WHERE "Id" = ' + "'" + guest.id + "';\n");
+
+  const trusted = { id: guest.id, sessionId: guest.sessionId, session: guest.session, device, eventCount: 0 };
+  extraClients.push(trusted);
+  await makeSocket(trusted, false).start();
+  await assert.rejects(guest.channel.invoke('JoinConversation', pair.conversation.id), /Conversation unavailable/);
+  await trusted.channel.invoke('JoinConversation', pair.conversation.id);
+  await http(guest, 'GET', '/conversations/events', 'lifecycle_missing_device_denied', undefined, 403);
+  await http(trusted, 'GET', '/conversations/events', 'lifecycle_trusted_history');
+
+  const before = guest.messageEvents.length;
+  await http(pair.first, 'POST', '/conversations/' + pair.conversation.id + '/messages', 'lifecycle_trusted_live_chat',
+    { body: 'Synthetic trusted history check', clientOperationId: randomUUID() }, 201);
+  await waitFor(() => trusted.messageEvents.some(event => event.conversationId === pair.conversation.id),
+    8000, 'The transport with a trusted device proof receives the live chat invalidation');
+  assert.equal(guest.messageEvents.length, before);
+}
+
+async function verifyLifecycle() {
+  await verifyOfflinePair(pairs[1]);
+  await verifyStaleGroup(pairs[2]);
+  await verifyStaleRoom(pairs[3]);
+  await verifyRevokedConnections(pairs[4]);
+  await verifyExpiry(pairs[5].first);
+  await verifyInvestigation(pairs[6]);
+  await verifyTrustedHistory(pairs[7]);
+  return {
+    offlineChatAndGameRestored: true,
+    staleGroupHubAndCursorDenied: true,
+    staleQueuedGroupInvalidationSuppressed: true,
+    forfeitedRoomHubAndInvalidationDenied: true,
+    revokedSocketsClosed: 2,
+    independentSessionRemainedAuthorized: true,
+    revokedAndExpiredReconnectAndExtensionDenied: true,
+    liveInvestigationScopedAuditedAndRevalidated: true,
+    trustedDeviceProofScopedToTheSocket: true,
+    expectedHttpDenials: Object.fromEntries(expectedErrors),
+  };
+}
+
 let sampler;
 try {
   await access(apiDll);
@@ -341,9 +578,10 @@ try {
   seed();
   sampler = setInterval(() => { void sample(); }, 850);
   const summary = await scenario();
+  summary.lifecycle = await verifyLifecycle();
   console.log(JSON.stringify(summary, null, 2));
 } catch (error) {
-  console.error(error.message);
+  console.error(error.stack ?? error.message);
   console.error(JSON.stringify({
     websocketInitialConnections: users.filter(user => user.connected).length,
     websocketReconnected: users.filter(user => user.reconnectedAt !== null).length,
@@ -353,7 +591,7 @@ try {
   process.exitCode = 1;
 } finally {
   clearInterval(sampler);
-  await Promise.allSettled(users.filter(user => user.channel).map(user => user.channel.stop()));
+  await Promise.allSettled([...users, ...extraClients].filter(user => user.channel).map(user => user.channel.stop()));
   await stopBackend();
   if (created) sql('postgres', 'DROP DATABASE ' + databaseName + ' WITH (FORCE);\n');
 }

@@ -26,7 +26,7 @@ The default Angular development proxy routes API and hub traffic to port 8080. A
 
 1. Create a Free PostgreSQL project in a region close to the Render service. Use the direct endpoint for migrations and backups.
 2. In Render, set `ConnectionStrings__Platform` to an Npgsql connection string with `SSL Mode=VerifyFull`. Copy the host, database, role and password from the Neon dashboard. Quote values when they contain connection-string delimiters. The API caps its Npgsql pool at 16 and allows it to shrink to zero.
-3. Store the connection string in the Render environment. Keep it out of Vercel, Git, and logs. Review storage, compute, and egress in the provider console before enabling traffic. [Neon plan announcement](https://neon.com/blog/neon-free-plan-1-gb-per-project)
+3. Store the connection string in the Render environment. Keep it out of Vercel, Git, and logs. Review storage, compute, and egress in the provider console before enabling traffic. You can set `Database__StorageBudgetBytes` to show a chosen comparison value in the Admin Health panel. The dashboard reports PostgreSQL database size, and the provider console tracks billed usage and plan limits. [Neon plan announcement](https://neon.com/blog/neon-free-plan-1-gb-per-project)
 
 ## Render Free
 
@@ -50,6 +50,12 @@ The API authenticates from hashed, database-backed opaque session tokens. Accoun
 For arbitrary recipient addresses, configure a verified existing domain in Resend, set `Identity__Email__Mode=Resend`, and enter the restricted sending API key and verified From address in Render. Registration and recovery require working email. Without a verified sender, leave email blocked while you configure a provider. Do not use a real email provider for local tests. [Resend pricing](https://resend.com/pricing) · [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction)
 
 For optional Web Push, generate a VAPID pair locally and enter `Push__Subject` (contact URI), `Push__PublicKey`, and `Push__PrivateKey` in Render. The browser prompts after an explicit user action. Payloads are generic. Support varies by browser and installation state. Browser or email delivery may be delayed until the API runs.
+
+## Passkeys
+
+Use `http://localhost:4200` for local passkey testing. For deployment, set `Identity__PublicUrl` to the exact HTTPS frontend origin and include that origin in `Frontend__Origins`. FCM derives the WebAuthn relying-party ID from its hostname. Use a stable hostname across deployments. Changing it requires users to enroll a replacement passkey on the new hostname. Set `Identity__Passkeys__Enabled=false` if you want to disable new enrollment and passkey sign-in. [ASP.NET Core WebAuthn passkeys](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/passkeys?view=aspnetcore-10.0)
+
+Main users add or retire a passkey from their profile using their password and an authenticator or recovery code when enabled. Passkey sign-in uses a discoverable credential and requires verification by the browser or authenticator. Password sign-in and the existing authenticator or recovery flow remain available.
 
 ## Backups, restore, and portability
 

@@ -39,21 +39,23 @@ The reported resource figures cover the API process only. The benchmark uses a l
 
 ## Measured local run
 
-The 27 November 2026 loopback run used 100 pre-provisioned synthetic Main accounts across 50 chat and game pairs. It made 950 authenticated HTTP requests with zero unexpected errors. All 100 WebSockets connected and all 100 reconnected after a real API process restart.
+The 28 November 2026 loopback run used 100 pre-provisioned synthetic Main accounts across 50 chat and game pairs. It made 950 authenticated HTTP requests with zero unexpected errors. All 100 WebSockets connected and all 100 reconnected after a real API process restart.
 
 | Measure | Result |
 | --- | --- |
-| HTTP end-to-end latency | p50 91.6 ms, p95 454.0 ms |
-| Room snapshot latency across 200 requests | p50 34.3 ms, p95 48.7 ms |
-| Game move latency across 50 requests | p50 85.7 ms, p95 88.2 ms |
-| Chat send latency across 50 requests | p50 248.8 ms, p95 346.3 ms |
-| All first WebSocket connections ready | 190.9 ms |
-| WebSocket reconnection time measured from restart request | p50 3,504.7 ms, p95 3,790.1 ms |
+| HTTP end-to-end latency | p50 126.8 ms, p95 446.6 ms |
+| Room snapshot latency across 200 requests | p50 44.4 ms, p95 63.8 ms |
+| Game move latency across 50 requests | p50 128.6 ms, p95 135.0 ms |
+| Chat send latency across 50 requests | p50 453.7 ms, p95 638.4 ms |
+| All first WebSocket connections ready | 316 ms |
+| WebSocket reconnection time measured from restart request | p50 3,655 ms, p95 3,977.9 ms |
 | WebSocket game invalidations received | 600 |
-| Sampled API peak resident memory | 173.7 MiB |
-| Sampled API CPU across both processes | 2.91 seconds |
-| Disposable PostgreSQL database size | 11.4 MiB |
+| Sampled API peak resident memory | 248.2 MiB |
+| Sampled API CPU across both processes | 13.28 seconds |
+| Disposable PostgreSQL database size | 11.3 MiB |
 
 All 50 recipient cursors recovered the unseen chat event. Retrying 50 chat writes and 50 game moves with their original operation IDs each returned the committed result without duplication. The 100 post-restart game snapshots had the expected move.
 
-An earlier run returned HTTP 503 during concurrent chat creation. Writes waiting on the global PostgreSQL advisory lock held pool connections while the active write needed a connection for its identity lookup. The API now queues those writes before opening their transactions. The measurements above come from the run after that correction.
+Separate cases passed for offline state recovery, group and game authorization changes, expired and revoked sessions, closing two transports for one revoked session while keeping another session active, trusted-device proof per WebSocket, and audited live activity scoped to a Super Admin.
+
+An earlier run returned HTTP 503 during concurrent chat creation. Writes waiting on the PostgreSQL advisory lock held pool connections while the active write needed a connection for its identity lookup. The API now queues those writes before opening their transactions.

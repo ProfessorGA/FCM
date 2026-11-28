@@ -6,6 +6,9 @@ Identity, social, and games use three EF Core contexts on one PostgreSQL databas
 erDiagram
   IDENTITY_ACCOUNT ||--o{ CREDENTIAL : authenticates
   IDENTITY_ACCOUNT ||--o{ SESSION : starts
+  IDENTITY_ACCOUNT ||--o{ USER_PASSKEY : enrolls
+  USER_PASSKEY o|--o{ SESSION : authenticates
+  IDENTITY_ACCOUNT o|--o{ PASSKEY_CHALLENGE : authorizes
   IDENTITY_ACCOUNT ||--o{ TRUSTED_DEVICE : enrolls
   IDENTITY_ACCOUNT ||--o{ CONSENT_RECORD : records
   SESSION ||--o| ADMIN_ELEVATION : authorizes
@@ -33,8 +36,20 @@ erDiagram
 - Chat bodies and support details are encrypted by the service. Authorized server code can decrypt them, including for elevated chat review. All network transport uses HTTPS in the hosting configuration. The chat is not end-to-end encrypted.
 - Delivery cursors can reconcile committed chat changes within the retained event window. A reconnect starting beyond the window must reload current state. A pending operation can be retried with its original client operation ID. Presence is based on active connections and can lag abrupt browser exit.
 
+## Passkeys
+
+PostgreSQL stores public credentials, authenticator state and account-selected labels. The authenticator retains the private key. FCM encrypts ceremony state and consumes each challenge once. Challenges expire after three minutes and new ceremonies prune expired rows in batches. Retirement revokes sessions opened with the retired passkey. Account erasure removes the user's passkey records and registration challenges.
+
 ## Operational retention
 
-After affirmative consent, FCM records coarse public or registered area aliases and capped durations. Guest records use a pseudonymous cookie and expire after seven days. Guest browser and OS data is classified into broad categories. Raw URLs, exact location, and full user agent strings are excluded. Social detail events are aggregated by month and event kind after 30 days in bounded, transactional maintenance batches. Delivery invalidations and read notices are eligible for cleanup after 30 days. Push jobs older than one day and expired invitations are eligible for cleanup. Security and audit records serve a separate operational purpose. Legal holds, account export, and shared-data privacy workflows require further V1 work.
+After affirmative consent, FCM records coarse public or registered area aliases and capped durations. Guest records use a pseudonymous cookie and expire after seven days. Guest browser and OS data is classified into broad categories. Raw URLs, exact location, and full user agent strings are excluded. Social detail events are aggregated by month and event kind after 30 days in bounded, transactional maintenance batches. Delivery invalidations and read notices are eligible for cleanup after 30 days. Push jobs older than one day and expired invitations are eligible for cleanup. Security and audit records serve a separate operational purpose. Privacy requests, holds and erasure transitions are recorded in a signed, append-only chain.
 
 Durable database writes are separate from live invalidation and push. A worker can retry a committed invalidation after a restart or during a maintenance pass. A recorded Web Push provider response cannot establish that the device displayed a notification.
+
+## Participant data rights and platform settings
+
+A Main account can export current profile information, consent, preferences, recent security-related metadata and game activity, and the text it authored. Each page contains up to 100 authored messages. Other participants' messages are excluded. The first page includes up to 100 records per additional category.
+
+An elevated reviewer can pause, release, decline or fulfill an erasure request with a recorded reason. Fulfillment uses one PostgreSQL transaction across identity, social and games tables. It deactivates the Main and Demo credentials, revokes active sessions, clears authenticators and direct profile data, removes text the requester authored, and preserves other participants' content. Message and account tombstones, selected safety evidence and append-only audit records preserve references and accountability. Backups, recipient copies and normal message expiry follow their respective lifecycle.
+
+Super Admin group archival keeps accessible history and disables new conversation activity. A transfer is required when changing an owner's role. Removing an owner promotes an eligible active member or archives the empty group. Changing the platform's retention default affects new groups that opt in to it. The global guest analytics setting pauses new guest collection when disabled.

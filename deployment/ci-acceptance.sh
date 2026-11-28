@@ -3,11 +3,15 @@ set -euo pipefail
 : "${FCM_TEST_POSTGRES:?Set FCM_TEST_POSTGRES to a disposable test database connection.}"
 temp_dir=$(mktemp -d)
 api_pid=
-cleanup() {
+stop_api() {
   if [[ -n "$api_pid" ]]; then
     kill "$api_pid" 2>/dev/null || true
     wait "$api_pid" 2>/dev/null || true
+    api_pid=
   fi
+}
+cleanup() {
+  stop_api
   rm -rf -- "$temp_dir"
 }
 trap cleanup EXIT
@@ -34,29 +38,30 @@ export FCM_TEST_IDENTITY_SUPER_USERNAME="$Identity__Bootstrap__SuperUsername"
 export FCM_TEST_IDENTITY_SUPER_PASSWORD="$Identity__Bootstrap__SuperPassword"
 export FCM_TEST_IDENTITY_SUPER_TOTP="$Identity__Bootstrap__SuperTotpSecret"
 
-repo="$PWD"
-(
-  cd backend/FriendsPlatform.Api/bin/Release/net10.0
-  exec dotnet FriendsPlatform.Api.dll
-) > "$temp_dir/api.log" 2>&1 &
-api_pid=$!
+start_api() {
+  (
+    cd backend/FriendsPlatform.Api/bin/Release/net10.0
+    exec dotnet FriendsPlatform.Api.dll
+  ) > "$temp_dir/api.log" 2>&1 &
+  api_pid=$!
 
-ready=false
-for attempt in $(seq 1 60); do
-  if curl --silent --fail --max-time 2 "$FCM_TEST_IDENTITY_URL/api/v1/health/ready" > /dev/null; then
-    ready=true
-    break
-  fi
-  if ! kill -0 "$api_pid" 2>/dev/null; then
-    break
-  fi
-  sleep 1
-done
-if [[ "$ready" != true ]]; then
+  for attempt in $(seq 1 60); do
+    if curl --silent --fail --max-time 2 "$FCM_TEST_IDENTITY_URL/api/v1/health/ready" > /dev/null; then
+      return
+    fi
+    if ! kill -0 "$api_pid" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
   tail -30 "$temp_dir/api.log"
   exit 1
-fi
+}
 
-cd "$repo"
+start_api
 dotnet test FriendsPlatform.slnx -c Release --no-build
+
+# Separate the suites' per-IP login budgets while retaining production rate limits.
+stop_api
+start_api
 python3 deployment/smoke-social.py --api "$FCM_TEST_IDENTITY_URL" --mail-dir "$FCM_TEST_IDENTITY_MAIL"
