@@ -89,7 +89,7 @@ public sealed class RealtimeHub(
         {
             var user = Context.User.Identity();
             if (presence.Enter(user, Context.ConnectionId))
-                await SendPresence(user, true, Context.ConnectionAborted);
+                await SendPresence(user, true);
         }
         await base.OnConnectedAsync();
     }
@@ -101,16 +101,18 @@ public sealed class RealtimeHub(
         {
             var user = Context.User.Identity();
             if (presence.Exit(user, Context.ConnectionId))
-                await SendPresence(user, false, CancellationToken.None);
+                await SendPresence(user, false);
         }
         await base.OnDisconnectedAsync(exception);
     }
 
-    private async Task SendPresence(Guid user, bool online, CancellationToken ct)
+    private async Task SendPresence(Guid user, bool online)
     {
+        // Presence informs other connections, so it can finish when this connection closes.
         var recipients = await db.Friendships.AsNoTracking().Where(f => f.LeftId == user || f.RightId == user)
-            .Select(f => f.LeftId == user ? f.RightId : f.LeftId).Take(100).ToArrayAsync(ct);
-        await realtime.SendAsync(recipients, "PresenceChanged", new { Version = 1, UserId = user, IsOnline = online }, ct);
+            .Select(f => f.LeftId == user ? f.RightId : f.LeftId).Take(100).ToArrayAsync();
+        await realtime.SendAsync(recipients, "PresenceChanged",
+            new { Version = 1, UserId = user, IsOnline = online }, CancellationToken.None);
     }
 }
 

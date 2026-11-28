@@ -18,3 +18,5 @@ Local runs on 27–28 November 2026 used Windows, .NET 10, Node.js 22, PostgreSQ
 | GIT-01 | Pre-push scans ran against the local commits. The CI workflow repeats the secret scan and runs the integration, UI and container checks. |
 
 The first benchmark exposed connection pool contention under simultaneous writes. The API now queues writes before opening their PostgreSQL transactions. [Reproduce the local load test](game-rules.md#local-load-test)
+
+The Windows IDE setup was also verified with Node.js 22.23.5, PostgreSQL 17.12 and the API under the Visual Studio 2026 debugger. The live social smoke suite and an authenticated SignalR WebSocket passed through the Angular proxy. The debugger stayed in run mode after eight immediate WebSocket disconnects and a cancelled HTTP request.

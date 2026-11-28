@@ -105,6 +105,18 @@ app.Use(async (context, next) =>
     await next(context);
 });
 OperationalMetrics.UseOperationalMetrics(app);
+app.Use(async (context, next) =>
+{
+    try
+    {
+        await next(context);
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+    {
+        if (!context.Response.HasStarted)
+            context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+    }
+});
 app.UseCors();
 app.UseAuthentication();
 app.UseAuthorization();
