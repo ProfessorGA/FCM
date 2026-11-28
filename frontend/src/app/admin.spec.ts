@@ -1,11 +1,60 @@
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
+import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { of } from 'rxjs';
 import { describe, expect, it, vi } from 'vitest';
 import { Admin } from './admin';
 import { Api, SessionStore } from './core';
 import { Realtime } from './realtime';
+
+describe('Super Admin elevation', () => {
+  it('blocks an invalid code and submits a valid code with its leading zero', async () => {
+    const elevate = vi.fn().mockResolvedValue(undefined);
+    TestBed.configureTestingModule({
+      imports: [Admin],
+      providers: [
+        provideRouter([]), { provide: Api, useValue: {} },
+        { provide: ActivatedRoute, useValue: { snapshot: { data: { page: 'elevate' }, paramMap: convertToParamMap({}) } } },
+        { provide: SessionStore, useValue: { current: signal({ mode: 'admin' }), elevate } },
+        { provide: Realtime, useValue: { syncWith: () => () => {}, event: signal(null) } },
+      ],
+    });
+    const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
+    const fixture = TestBed.createComponent(Admin);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const screen = fixture.componentInstance;
+    const examplePassword = 'example-for-this-test-only';
+    screen.username = 'Example-super';
+    screen.password = examplePassword;
+    fixture.detectChanges();
+    await fixture.whenStable();
+
+    const root = fixture.nativeElement as HTMLElement;
+    const code = root.querySelector<HTMLInputElement>('input[name=superAdminCode]')!;
+    const submit = root.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    expect(code.getAttribute('aria-describedby')).toBe('elevation-code-hint');
+    expect(root.textContent).toContain('Include any leading zero.');
+
+    code.value = '1234567';
+    code.dispatchEvent(new Event('input', { bubbles: true }));
+    code.dispatchEvent(new Event('blur'));
+    fixture.detectChanges();
+    expect(submit.disabled).toBe(true);
+    expect(code.getAttribute('aria-invalid')).toBe('true');
+    await screen.elevate();
+    expect(elevate).not.toHaveBeenCalled();
+
+    code.value = '012345';
+    code.dispatchEvent(new Event('input', { bubbles: true }));
+    fixture.detectChanges();
+    expect(submit.disabled).toBe(false);
+    submit.click();
+    await fixture.whenStable();
+    expect(elevate).toHaveBeenCalledWith('Example-super', examplePassword, '012345');
+    expect(navigate).toHaveBeenCalledWith('/super-admin', { replaceUrl: true });
+  });
+});
 
 describe('Super Admin account directory', () => {
   it('provisions explicit grants and sends only a supplied replacement password', async () => {

@@ -1,7 +1,7 @@
 <header class="page-head chat-page-head"><div><h1>{{heading[0]}}</h1><p>{{heading[1]}}</p></div>
   @if (session.current()?.mode === 'super') { <button class="button button-quiet" type="button" [disabled]="busy()" (click)="exit()">Exit elevation</button> }
 </header>
-@if (problem()) { <p class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" (click)="load()">Refresh</button></p> }
+@if (problem() && page !== 'elevate') { <p class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" (click)="load()">Refresh</button></p> }
 @if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
 @if (loading()) {
   <p class="notice" role="status"><span class="spinner" aria-hidden="true"></span> Loading…</p>
@@ -157,10 +157,23 @@
       }
     }
     @case ('elevate') {
-      <form class="card form-stack" #elevation="ngForm" (ngSubmit)="elevate()">
-        <label>Super Admin username<input name="identity" autocomplete="username" [(ngModel)]="username" required></label>
-        <label>Password<input name="password" type="password" autocomplete="current-password" [(ngModel)]="password" required></label>
-        <label>Authenticator code<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" [(ngModel)]="mfaCode" required></label>
+      <form class="card form-stack" #elevation="ngForm" (ngSubmit)="elevation.valid && elevate()">
+        <label>Super Admin username
+          <input name="superAdminUsername" autocomplete="section-superadmin username" autocapitalize="none" spellcheck="false" [(ngModel)]="username" required>
+        </label>
+        <label>Super Admin password
+          <input name="superAdminPassword" type="password" autocomplete="section-superadmin current-password" [(ngModel)]="password" required>
+        </label>
+        <label>Authenticator code
+          <input name="superAdminCode" type="text" inputmode="numeric" autocomplete="section-superadmin one-time-code"
+            [pattern]="elevationCodePattern.source" [(ngModel)]="mfaCode" #codeField="ngModel" required
+            aria-describedby="elevation-code-hint" [attr.aria-invalid]="codeField.touched && codeField.invalid && mfaCode ? 'true' : null">
+        </label>
+        <p id="elevation-code-hint" class="help-text">Use the current six-digit code from the Super Admin entry in your authenticator app. Include any leading zero.</p>
+        @if (codeField.touched && codeField.invalid && mfaCode) {
+          <p class="notice error" role="alert">Enter exactly six digits.</p>
+        }
+        @if (problem()) { <p class="notice error" role="alert">{{problem()}}</p> }
         <button type="submit" class="button button-primary" [disabled]="elevation.invalid || busy()">Start elevated session</button>
       </form>
     }

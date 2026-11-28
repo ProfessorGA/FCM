@@ -117,6 +117,7 @@ export class Admin {
   readonly statusUser = signal<AdminUser | null>(null);
   readonly statuses = statusOptions;
   readonly tabs = investigationTabs;
+  readonly elevationCodePattern = /^[0-9]{6}$/;
   readonly adminUserId = signal(this.route.snapshot.paramMap.get('id'));
   private investigationVersion = 0;
   private investigationRefresh?: ReturnType<typeof setTimeout>;
@@ -206,8 +207,13 @@ export class Admin {
 
   async elevate() {
     await this.run(async () => {
+      const code = this.mfaCode.trim();
+      if (!this.elevationCodePattern.test(code)) {
+        this.problem.set('Enter exactly six digits from your authenticator app.');
+        return;
+      }
       try {
-        await this.session.elevate(this.username.trim(), this.password, this.mfaCode.trim());
+        await this.session.elevate(this.username.trim(), this.password, code);
         await this.router.navigateByUrl('/super-admin', { replaceUrl: true });
       } finally { this.password = this.mfaCode = ''; }
     });

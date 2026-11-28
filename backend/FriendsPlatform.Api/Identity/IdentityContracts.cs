@@ -79,7 +79,8 @@ internal static class IdentityValidation
     {
         v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
         v => v.RuleFor(x => x.Password).NotEmpty().MaximumLength(128),
-        v => v.RuleFor(x => x.Code).NotEmpty().Matches("^[0-9]{6}$")
+        v => v.RuleFor(x => x.Code).Must(code => code is { Length: 6 } && code.All(char.IsAsciiDigit))
+            .WithMessage("Enter the six-digit code from your authenticator app.")
     };
 
     public static readonly InlineValidator<DemoInput> Demo = new()
