@@ -36,6 +36,7 @@ export interface Preferences {
 }
 
 export const tabIcons = ['circle', 'sparkle', 'moon', 'gamepad'] as const;
+export const ADMIN_PASSWORD_CHANGED = 'admin-password-changed';
 const tabGlyphs: Record<string, string> = { circle: '●', sparkle: '✦', moon: '☾', gamepad: '✚' };
 
 @Injectable({ providedIn: 'root' })
@@ -185,6 +186,22 @@ export class SessionStore {
     if ((current?.sessionId ?? current?.id) === (active?.sessionId ?? active?.id)) {
       this.accept(session, false);
       this.channel?.postMessage({ type: 'extend', id: session.sessionId ?? session.id });
+    }
+  }
+
+  async changeAdminPassword(currentPassword: string, newPassword: string) {
+    const active = this.current();
+    const generation = this.generation;
+    this.authMutations++;
+    try {
+      await this.api.post<void>('/admin/password', { currentPassword, newPassword });
+      if (this.generation !== generation) return;
+      this.reset(false);
+      this.unauthorized.set(false);
+      this.channel?.postMessage({ type: 'logout', id: active?.sessionId ?? active?.id });
+      await this.router.navigateByUrl('/admin/login', { replaceUrl: true, info: ADMIN_PASSWORD_CHANGED });
+    } finally {
+      this.authMutations--;
     }
   }
 

@@ -1,11 +1,102 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
-import { of } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { ActivatedRoute, convertToParamMap, NavigationEnd, provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { filter, firstValueFrom, of } from 'rxjs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Admin } from './admin';
-import { Api, SessionStore } from './core';
+import { routes } from './app';
+import { Api, Session, SessionStore } from './core';
+import { Pwa } from './pwa';
 import { Realtime } from './realtime';
+
+describe('Admin profile password changes', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([
+    ['admin', '/admin/profile', 'section-admin'],
+    ['super', '/super-admin/profile', 'section-superadmin'],
+  ] as const)('validates the %s form and returns to sign-in after server revocation', async (mode, path, autofill) => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+    const active: Session = {
+      id: 'fixture-account', sessionId: 'fixture-session', ownerId: 'fixture-account', username: 'operator',
+      displayName: 'Operator', mode, permissions: [], status: 'approved', serverTime: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+    };
+    let finishChange!: () => void;
+    const wrongPassword = 'The current password is incorrect. Try again.';
+    const post = vi.fn()
+      .mockRejectedValueOnce(new HttpErrorResponse({ status: 400, error: { title: wrongPassword } }))
+      .mockImplementationOnce(() => new Promise<void>(resolve => { finishChange = resolve; }));
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter(routes),
+        { provide: Api, useValue: { get: vi.fn().mockResolvedValue(active), post } },
+        { provide: Pwa, useValue: {} },
+        { provide: Realtime, useValue: { state: signal('connected'), event: signal(null), syncWith: () => () => {} } },
+      ],
+    });
+    const harness = await RouterTestingHarness.create(path);
+    await harness.fixture.whenStable();
+    const root = harness.routeNativeElement!;
+    const field = (name: string) => root.querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+    const submit = root.querySelector<HTMLButtonElement>('button[type=submit]')!;
+    const enter = (name: string, value: string) => {
+      const input = field(name);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      harness.detectChanges();
+    };
+    const fill = (currentPassword: string, newPassword: string, confirmation: string) => {
+      enter('currentPassword', currentPassword);
+      enter('newPassword', newPassword);
+      enter('confirmPassword', confirmation);
+    };
+
+    expect(root.querySelector(`a[href="${path}"]`)?.textContent).toContain('Profile & security');
+    expect(field('currentPassword').autocomplete).toBe(`${autofill} current-password`);
+    expect(field('newPassword').autocomplete).toBe(`${autofill} new-password`);
+    const currentPassword = 'fixture current password';
+    const newPassword = '  fixture replacement password  ';
+    fill('', newPassword, newPassword);
+    expect(submit.disabled).toBe(true);
+    enter('currentPassword', currentPassword);
+    enter('newPassword', 'short');
+    expect(submit.disabled).toBe(true);
+    enter('newPassword', 'x'.repeat(129));
+    expect(submit.disabled).toBe(true);
+    fill(currentPassword, newPassword, 'a different confirmation');
+    submit.click();
+    harness.detectChanges();
+    expect(root.textContent).toContain('The new passwords must match.');
+    expect(post).not.toHaveBeenCalled();
+
+    fill('fixture wrong password', newPassword, newPassword);
+    submit.click();
+    await harness.fixture.whenStable();
+    harness.detectChanges();
+    expect(root.textContent).toContain(wrongPassword);
+    expect(['currentPassword', 'newPassword', 'confirmPassword'].map(name => field(name).value)).toEqual(['', '', '']);
+
+    const router = TestBed.inject(Router);
+    const signIn = firstValueFrom(router.events.pipe(filter(event => event instanceof NavigationEnd && event.urlAfterRedirects === '/admin/login')));
+    fill(currentPassword, newPassword, newPassword);
+    submit.click();
+    const store = TestBed.inject(SessionStore);
+    store.expire();
+    expect(store.current()).toBe(active);
+    finishChange();
+    await signIn;
+    harness.detectChanges();
+    expect(store.current()).toBeNull();
+    expect(store.unauthorized()).toBe(false);
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith('/admin/password', { currentPassword, newPassword });
+    expect(harness.routeNativeElement?.textContent).toContain('Password changed. Sign in to continue.');
+    expect(harness.routeNativeElement?.textContent).not.toContain('Your session ended.');
+  });
+});
 
 describe('Super Admin elevation', () => {
   it('blocks an invalid code and submits a valid code with its leading zero', async () => {

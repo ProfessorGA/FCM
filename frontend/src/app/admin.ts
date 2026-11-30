@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
-import { FormsModule } from '@angular/forms';
+import { FormsModule, NgForm } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Activity, ClipboardList, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Users } from 'lucide-angular';
 import { Api, errorMessage, query, SessionStore } from './core';
@@ -51,7 +51,7 @@ const headings: Record<string, [string, string]> = {
   users: ['User management', 'Review verification and account status.'],
   support: ['Reports & support', 'Review reports and support requests.'],
   health: ['System health', 'Check whether the API is responding.'],
-  profile: ['Admin profile', 'Review your current access and permissions.'],
+  profile: ['Admin profile', 'Review your permissions and manage your password.'],
   elevate: ['Elevate access', 'Use your separate Super Admin credential and authenticator code.'],
   investigation: ['User investigation', 'Sensitive views are recorded in the audit log.'],
   audit: ['Audit log', 'Review audited administration and security activity.'],
@@ -94,6 +94,7 @@ export class Admin {
   readonly busy = signal(false);
   readonly problem = signal('');
   readonly feedback = signal('');
+  readonly passwordProblem = signal('');
   readonly overview = signal<AdminOverview | null>(null);
   readonly users = signal<AdminUser[]>([]);
   readonly adminAccounts = signal<AdminAccount[]>([]);
@@ -124,6 +125,7 @@ export class Admin {
   username = '';
   password = '';
   mfaCode = '';
+  readonly passwordChange = { currentPassword: '', newPassword: '', confirmPassword: '' };
   statusChoice = '';
   statusReason = '';
   suspendMinutes = 1440;
@@ -224,6 +226,23 @@ export class Admin {
       await this.session.exitElevation();
       await this.router.navigateByUrl('/admin', { replaceUrl: true });
     });
+  }
+
+  async changePassword(form: NgForm) {
+    if (this.busy()) return;
+    this.passwordProblem.set('');
+    const { currentPassword, newPassword, confirmPassword } = this.passwordChange;
+    if (form.invalid || newPassword !== confirmPassword) return;
+    this.busy.set(true);
+    try {
+      await this.session.changeAdminPassword(currentPassword, newPassword);
+    } catch (error) {
+      this.passwordProblem.set(errorMessage(error, 'Could not change your password. Try again.'));
+    } finally {
+      this.passwordChange.currentPassword = this.passwordChange.newPassword = this.passwordChange.confirmPassword = '';
+      form.resetForm(this.passwordChange);
+      this.busy.set(false);
+    }
   }
 
   async reviewStatus() {

@@ -37,7 +37,7 @@ function adminNav(mode: Mode) {
     { label: 'Reports & support', path: path + '/support', icon: ListChecks },
     { label: 'Game monitoring', path: path + '/games', icon: Gamepad2 },
     { label: 'System health', path: path + '/health', icon: Activity },
-    { label: 'Admin profile', path: path + '/profile', icon: Settings2 },
+    { label: 'Profile & security', path: path + '/profile', icon: Settings2 },
     ...(mode === 'super' ? [
       { label: 'Admin accounts', path: path + '/admins', icon: Shield },
       { label: 'Privacy requests', path: path + '/privacy-requests', icon: ListChecks },

@@ -3,7 +3,7 @@ import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ArrowUpRight, Bell, CircleCheck, Gamepad2, KeyRound, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
-import { Api, errorMessage, homeFor, Session, SessionStore } from './core';
+import { ADMIN_PASSWORD_CHANGED, Api, errorMessage, homeFor, Session, SessionStore } from './core';
 import { Analytics } from './analytics';
 import { getPasskey, passkeyError, passkeysSupported } from './webauthn';
 
@@ -75,6 +75,7 @@ export class AuthPage {
   readonly unavailable = this.route.snapshot.queryParamMap.has('unavailable');
   readonly token = this.route.snapshot.queryParamMap.get('token');
   readonly isLogin = this.kind === 'login' || this.kind === 'admin';
+  readonly passwordChanged = this.kind === 'admin' && this.router.currentNavigation()?.extras.info === ADMIN_PASSWORD_CHANGED;
   readonly hasPassword = this.isLogin || this.kind === 'register' || this.kind === 'reset';
   readonly minPasswordLength = this.isLogin ? 1 : 12;
   readonly canUsePasskey = this.kind === 'login' && passkeysSupported();

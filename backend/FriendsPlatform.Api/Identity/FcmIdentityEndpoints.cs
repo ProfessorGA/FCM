@@ -139,6 +139,9 @@ public static class FcmIdentityEndpoints
         var admin = api.MapGroup("/admin").WithTags("Administration");
         admin.MapPost("/login", (LoginInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.LoginAsync(input, context, admin: true, ct)).RevalidateRealtimeSessions().AllowAnonymous().RequireRateLimiting(AuthRate);
+        admin.MapPost("/password", (AdminPasswordInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
+            identity.ChangeAdminPasswordAsync(input, context, ct)).RequireAuthorization(FcmIdentityPolicies.Admin)
+            .RequireRateLimiting(Restricted).RevalidateRealtimeSessions();
         admin.MapPost("/elevate", (ElevationInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.ElevateAsync(input, context, ct)).RequireAuthorization(policy => policy.RequireClaim("mode", "admin"))
             .RequireRateLimiting(AuthRate);

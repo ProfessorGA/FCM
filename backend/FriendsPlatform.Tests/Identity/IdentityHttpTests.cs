@@ -48,6 +48,8 @@ public sealed partial class IdentityHttpTests
         var accountId = account.GetProperty("id").GetGuid();
         Assert.Equal("main", account.GetProperty("mode").GetString());
         Assert.Equal("pending", account.GetProperty("status").GetString());
+        await Request(main, "/admin/password", HttpMethod.Post,
+            new { currentPassword = password, newPassword = replacement }, HttpStatusCode.Forbidden);
         var extended = await Request(main, "/auth/extend", HttpMethod.Post, new { durationMinutes = 15 });
         Assert.True(extended.GetProperty("expiresAt").GetDateTimeOffset() > account.GetProperty("expiresAt").GetDateTimeOffset());
 
@@ -58,6 +60,8 @@ public sealed partial class IdentityHttpTests
         Assert.NotEqual(accountId, gameGuest.GetProperty("id").GetGuid());
         await Request(demo, "/users/me", expected: HttpStatusCode.Forbidden);
         await Request(demo, "/auth/passkeys", expected: HttpStatusCode.Forbidden);
+        await Request(demo, "/admin/password", HttpMethod.Post,
+            new { currentPassword = password, newPassword = replacement }, HttpStatusCode.Forbidden);
         await Request(demo, "/conversations", expected: HttpStatusCode.Forbidden);
         await Request(demo, "/notifications", expected: HttpStatusCode.Forbidden);
 
@@ -283,11 +287,11 @@ public sealed partial class IdentityHttpTests
     private static IEnumerable<string?> GetPermissions(JsonElement session) =>
         session.GetProperty("permissions").EnumerateArray().Select(permission => permission.GetString());
 
-    private static string CurrentTotp(string secret)
+    private static string CurrentTotp(string secret, long? timeStep = null)
     {
         var key = FcmTotp.DecodeSecret(secret);
         Span<byte> counter = stackalloc byte[8];
-        BinaryPrimitives.WriteInt64BigEndian(counter, DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30);
+        BinaryPrimitives.WriteInt64BigEndian(counter, timeStep ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds() / 30);
         var digest = HMACSHA1.HashData(key, counter);
         var offset = digest[^1] & 15;
         var digits = (BinaryPrimitives.ReadInt32BigEndian(digest.AsSpan(offset, 4)) & int.MaxValue) % 1_000_000;

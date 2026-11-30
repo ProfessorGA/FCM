@@ -60,6 +60,8 @@
             <a routerLink="/app/devices" (click)="accountMenu.set(false)">Devices &amp; sessions</a>
             <a routerLink="/app/appearance" (click)="accountMenu.set(false)">Appearance</a>
             <a routerLink="/app/game-stats" (click)="accountMenu.set(false)">Game stats</a>
+          } @else if (mode() === 'admin' || mode() === 'super') {
+            <a [routerLink]="mode() === 'super' ? '/super-admin/profile' : '/admin/profile'" (click)="accountMenu.set(false)">Profile &amp; security</a>
           }
           @if (mode() === 'super') {
             <button type="button" [disabled]="busy()" (click)="exitElevation()"><lucide-icon [img]="icons.LockKeyhole" [size]="17" /> Exit elevation</button>

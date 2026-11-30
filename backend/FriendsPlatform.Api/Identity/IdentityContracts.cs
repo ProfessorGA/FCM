@@ -9,6 +9,7 @@ public sealed record MfaConfirmInput(string Password, string Code);
 public sealed record TokenInput(string Token);
 public sealed record EmailInput(string Email);
 public sealed record ResetInput(string Token, string Password);
+public sealed record AdminPasswordInput(string CurrentPassword, string NewPassword);
 public sealed record DurationInput(int DurationMinutes);
 public sealed record ElevationInput(string Username, string Password, string Code);
 public sealed record DemoInput(string Username, string Password, string DisplayName);
@@ -117,6 +118,14 @@ internal static class IdentityValidation
     public static readonly InlineValidator<AdminEditInput> AdminEdit = new()
     {
         v => v.RuleFor(x => x.Password).NotEmpty().Length(16, 128).When(x => x.Password is not null)
+    };
+
+    public static readonly InlineValidator<AdminPasswordInput> AdminPassword = new()
+    {
+        v => v.RuleFor(x => x.CurrentPassword).NotEmpty().MaximumLength(128)
+            .WithMessage("Enter your current password using at most 128 characters."),
+        v => v.RuleFor(x => x.NewPassword).NotEmpty().Length(16, 128)
+            .WithMessage("Enter a new password of 16–128 characters.")
     };
 
     public static readonly InlineValidator<PasskeyRegisterInput> PasskeyRegister = new()

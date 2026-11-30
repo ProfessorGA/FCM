@@ -335,6 +335,65 @@ internal sealed class IdentityActions(
         return Results.NoContent();
     }
 
+    public async Task<IResult> ChangeAdminPasswordAsync(AdminPasswordInput input, HttpContext context, CancellationToken ct)
+    {
+        if (IdentityValidation.AdminPassword.Validate(input) is { IsValid: false } errors)
+            return Results.ValidationProblem(errors.ToDictionary());
+
+        var accountId = ReadId(context);
+        var sessionId = ReadId(context, "session_id");
+        var baseSessionId = ReadId(context, "base_session_id");
+        var mode = context.User.FindFirst("mode")!.Value;
+        var isElevated = mode == "super";
+        var candidate = await (from account in db.Accounts
+                               join credential in db.Credentials on account.Id equals credential.AccountId
+                               where account.Id == accountId && account.Mode == mode && account.Status == "approved"
+                               select new Candidate(account, credential)).SingleOrDefaultAsync(ct);
+        if (candidate is null)
+            return Results.Unauthorized();
+
+        var now = clock.GetUtcNow();
+        if (!await ValidatePasswordAsync(candidate, input.CurrentPassword, now, ct))
+            return Results.Problem(statusCode: 400, title: candidate.Credential.LockedUntil > now
+                ? "Password confirmation is temporarily locked. Try again after 15 minutes."
+                : "The current password is incorrect. Try again.");
+        if (string.Equals(input.CurrentPassword, input.NewPassword, StringComparison.Ordinal))
+            return Results.Problem(statusCode: 400, title: "Choose a new password that differs from your current password.");
+
+        var hash = await passwords.HashAsync(input.NewPassword, ct);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        now = clock.GetUtcNow();
+        var browserSessions = await db.Sessions.Where(s => (s.Id == sessionId || s.Id == baseSessionId) &&
+            s.RevokedAt == null && s.ExpiresAt > now).ToArrayAsync(ct);
+        if (browserSessions.Length != (isElevated ? 2 : 1) || !await access.IsActiveAsync(sessionId, ct))
+            return Results.Unauthorized();
+
+        candidate.Credential.PasswordHash = hash;
+        IdentityMfaActions.ClearFailures(candidate.Credential);
+        candidate.Account.Version = Guid.NewGuid();
+        foreach (var session in browserSessions)
+        {
+            session.RevokedAt = now;
+            session.Version = Guid.NewGuid();
+        }
+
+        access.Audit(accountId, "admin.password-changed", sessionId, accountId);
+        if (!await SaveSafelyAsync(ct))
+            return Results.Problem(statusCode: 409, title: "The account or session changed. Sign in again and retry.");
+
+        var affectedParents = db.Sessions.Where(s => s.AccountId == accountId || isElevated && s.Id == baseSessionId);
+        await db.Sessions.Where(s => s.RevokedAt == null && (s.AccountId == accountId ||
+            affectedParents.Any(parent => parent.Id == s.ParentId)))
+            .ExecuteUpdateAsync(update => update.SetProperty(s => s.RevokedAt, now)
+                .SetProperty(s => s.Version, Guid.NewGuid()), ct);
+        await transaction.CommitAsync(ct);
+
+        cookies.Clear(context, "session");
+        cookies.Clear(context, "elevation");
+        cookies.Clear(context, PasskeyActions.BrowserCookie);
+        return Results.NoContent();
+    }
+
     public async Task<IResult> ElevateAsync(ElevationInput input, HttpContext context, CancellationToken cancellationToken)
     {
         if (IdentityValidation.Elevation.Validate(input) is { IsValid: false } errors)
@@ -361,6 +420,9 @@ internal sealed class IdentityActions(
         if (parentSession?.Session.Id != parentId)
             return Results.Unauthorized();
 
+        // A concurrent revocation of the parent session must invalidate this elevation.
+        db.Sessions.Attach(parentSession.Session);
+        parentSession.Session.Version = Guid.NewGuid();
         var expires = now.AddMinutes(10);
         if (parentSession.Session.ExpiresAt < expires)
             expires = parentSession.Session.ExpiresAt;

@@ -154,6 +154,42 @@
           <p class="muted">{{active.mode === 'super' ? 'Super Admin' : 'Normal Admin'}} · Ends {{active.expiresAt | date:'medium'}}</p>
           <div class="row" aria-label="Assigned permissions">@for (entry of active.permissions; track entry) { <span class="pill">{{entry}}</span> }</div>
         </section>
+        <section class="card stack admin-section" aria-labelledby="admin-password-heading">
+          <h2 id="admin-password-heading">Change password</h2>
+          @if (active.mode === 'super') {
+            <p class="muted">Changing this password signs you out. Sign in as Normal Admin, then elevate with your new Super Admin password and authenticator code.</p>
+          } @else {
+            <p class="muted">Changing this password signs you out. Sign in again with your new password.</p>
+          }
+          <form class="form-stack" #passwordForm="ngForm" (ngSubmit)="changePassword(passwordForm)">
+            @let autofill = active.mode === 'super' ? 'section-superadmin' : 'section-admin';
+            @let passwordsDiffer = passwordChange.confirmPassword && passwordChange.confirmPassword !== passwordChange.newPassword;
+            <input type="hidden" name="username" [autocomplete]="autofill + ' username'" [value]="active.username">
+            <label>Current password
+              <input name="currentPassword" type="password" [autocomplete]="autofill + ' current-password'"
+                maxlength="128" [(ngModel)]="passwordChange.currentPassword" [readOnly]="busy()" required>
+            </label>
+            <label>New password
+              <input name="newPassword" type="password" [autocomplete]="autofill + ' new-password'"
+                minlength="16" maxlength="128" [(ngModel)]="passwordChange.newPassword" #newField="ngModel"
+                [readOnly]="busy()" required aria-describedby="admin-password-length"
+                [attr.aria-invalid]="newField.touched && newField.invalid ? 'true' : null">
+            </label>
+            <p id="admin-password-length" class="help-text">Use 16 to 128 characters.</p>
+            <label>Confirm new password
+              <input name="confirmPassword" type="password" [autocomplete]="autofill + ' new-password'"
+                maxlength="128" [(ngModel)]="passwordChange.confirmPassword" #confirmation="ngModel"
+                [readOnly]="busy()" required
+                [attr.aria-invalid]="(confirmation.touched || passwordForm.submitted) && passwordsDiffer ? 'true' : null"
+                [attr.aria-describedby]="(confirmation.touched || passwordForm.submitted) && passwordsDiffer ? 'admin-password-mismatch' : null">
+            </label>
+            @if ((confirmation.touched || passwordForm.submitted) && passwordsDiffer) {
+              <p id="admin-password-mismatch" class="notice error" role="alert">The new passwords must match.</p>
+            }
+            @if (passwordProblem()) { <p class="notice error" role="alert">{{passwordProblem()}}</p> }
+            <div><button type="submit" class="button button-primary" [disabled]="passwordForm.invalid || busy()">{{busy() ? 'Changing password…' : 'Change password'}}</button></div>
+          </form>
+        </section>
       }
     }
     @case ('elevate') {

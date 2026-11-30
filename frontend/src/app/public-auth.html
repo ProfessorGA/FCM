@@ -3,7 +3,9 @@
   <div class="auth-panel">
     <span class="brand-mark auth-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
     <h1>{{title}}</h1><p class="muted auth-description">{{description}}</p>
-    @if (isLogin && session.unauthorized()) {
+    @if (passwordChanged) {
+      <div class="notice positive" role="status">Password changed. Sign in to continue.</div>
+    } @else if (isLogin && session.unauthorized()) {
       <div class="notice" role="status">Your session ended. Sign in to continue.</div>
     }
     @if (unavailable) {
