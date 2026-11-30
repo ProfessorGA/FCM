@@ -14,7 +14,7 @@
     @if (success()) {
       <div class="notice positive" role="status"><lucide-icon [img]="icons.CircleCheck" [size]="19" /> {{success()}}</div>
       @if (emailPickup()) {
-        <p class="muted">Check the configured local email pickup folder for an <code>.eml</code> file. The standard Windows setup uses <code>.local/dev-mail</code>.</p>
+        <p class="muted">Open the newest <code>.eml</code> file for your address in the email pickup folder on the computer running FCM. The standard Windows setup uses <code>.local/dev-mail</code>.</p>
       }
       <a class="button button-primary full" routerLink="/login">Continue to sign in</a>
     } @else if ((kind === 'verify' || kind === 'reset') && !token) {
@@ -51,7 +51,7 @@
           }
         }
         @if (kind === 'register') {
-          <label class="check-label"><input type="checkbox" name="consent" [(ngModel)]="consentAccepted" required><span>I acknowledge the <a routerLink="/privacy">privacy notice</a>, including server-readable chats and audited Super Admin review.</span></label>
+          <label class="check-label"><input type="checkbox" name="consent" [(ngModel)]="consentAccepted" required><span>I acknowledge the privacy</span></label>
         }
         @if (problem()) { <div class="notice error" role="alert">{{problem()}}</div> }
         <button type="submit" class="button button-primary full" [disabled]="form.invalid || busy() || (isLogin && !validDuration())">
