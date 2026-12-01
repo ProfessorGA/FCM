@@ -211,7 +211,8 @@ export class AuthPage {
   private async enter(active: Session) {
     const home = homeFor(active.mode);
     if (this.deviceTransfer && active.mode === 'main') {
-      await this.router.navigateByUrl('/app/devices', { replaceUrl: true, info: { deviceTransfer: this.deviceTransfer } });
+      this.session.holdDeviceTransfer(this.deviceTransfer);
+      await this.router.navigateByUrl('/app/devices', { replaceUrl: true });
       return;
     }
     const ticket = sessionStorage.getItem('fcm:room-resume');

@@ -111,6 +111,7 @@ export class SessionStore {
   private pending?: Promise<Session | null>;
   private generation = 0;
   private authMutations = 0;
+  private deviceTransfer: string | null = null;
   readonly current = signal<Session | null>(null);
   readonly preferences = signal<Preferences | null>(null);
   readonly unauthorized = signal(false);
@@ -142,6 +143,14 @@ export class SessionStore {
 
   ensure(): Promise<Session | null> {
     return this.current() ? Promise.resolve(this.current()) : this.refresh();
+  }
+
+  holdDeviceTransfer(token: string) { this.deviceTransfer = token; }
+
+  takeDeviceTransfer() {
+    const token = this.deviceTransfer;
+    this.deviceTransfer = null;
+    return token;
   }
 
   refresh(): Promise<Session | null> {
@@ -272,6 +281,7 @@ export class SessionStore {
     this.generation++;
     this.current.set(null);
     this.preferences.set(null);
+    this.deviceTransfer = null;
     if (!preserveResume) sessionStorage.removeItem('fcm:room-resume');
     this.updateAppearance();
   }

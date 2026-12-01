@@ -110,10 +110,7 @@ export class Workspace {
   supportText = '';
 
   constructor() {
-    const navigation = this.router.currentNavigation()?.extras.info as { deviceTransfer?: string } | undefined;
-    if (this.page === 'devices' && /^[A-Za-z0-9_-]{43}$/.test(navigation?.deviceTransfer ?? '')) {
-      this.recoveryCode = navigation!.deviceTransfer!;
-    }
+    if (this.page === 'devices') this.recoveryCode = this.session.takeDeviceTransfer() ?? '';
     const stopSync = this.realtime.syncWith(async () => {
       if (this.page === 'notifications') await this.loadNotifications();
       if (this.page === 'friends' || this.page === 'overview') await this.loadFriends();
