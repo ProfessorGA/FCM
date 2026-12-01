@@ -171,6 +171,9 @@ public sealed class IdentityAccount
     public string? EmailCiphertext { get; set; }
     public string? EmailLookup { get; set; }
     public DateTimeOffset? EmailVerifiedAt { get; set; }
+    public string? ContactEmailCiphertext { get; set; }
+    public string? ContactPhoneCiphertext { get; set; }
+    public DateTimeOffset? ContactSubmittedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public Guid Version { get; set; } = Guid.NewGuid();
 

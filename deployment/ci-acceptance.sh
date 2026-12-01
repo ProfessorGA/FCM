@@ -64,4 +64,4 @@ dotnet test FriendsPlatform.slnx -c Release --no-build
 # Separate the suites' per-IP login budgets while retaining production rate limits.
 stop_api
 start_api
-python3 deployment/smoke-social.py --api "$FCM_TEST_IDENTITY_URL" --mail-dir "$FCM_TEST_IDENTITY_MAIL"
+python3 deployment/smoke-social.py --api "$FCM_TEST_IDENTITY_URL"

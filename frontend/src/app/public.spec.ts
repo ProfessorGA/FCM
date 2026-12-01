@@ -23,8 +23,30 @@ async function openAuth(path: string, delivery: { delivery: 'pickup' } | null = 
 }
 
 describe('public authentication', () => {
-  it('tells users when email delivery blocks signup', async () => {
+  it('registers without contact details and explains that sign-in is available during review', async () => {
     const { harness, page, root, post } = await openAuth('/register');
+    const dialog = root.querySelector('dialog')!;
+    const showModal = vi.fn(() => { dialog.open = true; });
+    Object.defineProperty(dialog, 'showModal', { value: showModal });
+    expect(root.querySelector('input[name="email"]')).toBeNull();
+    expect(root.querySelector('a[href="/resend-verification"]')).toBeNull();
+    page.fullName = '  Test Member  ';
+    page.username = '  test-member  ';
+    page.password = 'only-for-this-test';
+    page.consentAccepted = true;
+    await page.submit();
+    harness.detectChanges();
+    expect(post).toHaveBeenCalledWith('/auth/register', {
+      fullName: 'Test Member', username: 'test-member', password: 'only-for-this-test', consentAccepted: true,
+    });
+    expect(showModal).toHaveBeenCalledOnce();
+    expect(dialog.textContent).toContain('Admin approval pending');
+    expect(dialog.textContent).toContain('You can sign in and use FCM now.');
+    expect(dialog.querySelector('a[href="/login"]')?.textContent).toContain('Continue to sign in');
+  });
+
+  it('tells users when email delivery blocks legacy password recovery', async () => {
+    const { harness, page, root, post } = await openAuth('/forgot-password');
     post.mockRejectedValue(new HttpErrorResponse({ status: 503, error: { title: 'Email delivery is unavailable.' } }));
     await page.submit();
     harness.detectChanges();
@@ -60,7 +82,6 @@ describe('public authentication', () => {
   });
 
   it.each([
-    ['/register', '/auth/register', 'verification'],
     ['/resend-verification', '/auth/resend-verification', 'verification'],
     ['/forgot-password', '/auth/forgot', 'reset'],
   ])('shows local pickup instructions for %s', async (path, endpoint, link) => {

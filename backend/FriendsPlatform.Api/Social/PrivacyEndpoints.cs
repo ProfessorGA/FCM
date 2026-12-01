@@ -64,7 +64,10 @@ internal static class PrivacyEndpoints
             a.Id, a.Username, a.DisplayName, a.Mode, a.Status, a.Discoverable, a.RequireTrustedHistory,
             a.EmailVerifiedAt, a.CreatedAt,
             FullName = secrets.Unprotect(a.FullNameCiphertext, $"profile-name/{a.Id}"),
-            Email = secrets.Unprotect(a.EmailCiphertext, $"profile-email/{a.Id}")
+            Email = secrets.Unprotect(a.EmailCiphertext, $"profile-email/{a.Id}"),
+            ContactEmail = secrets.Unprotect(a.ContactEmailCiphertext, $"contact-email/{a.Id}"),
+            ContactPhone = secrets.Unprotect(a.ContactPhoneCiphertext, $"contact-phone/{a.Id}"),
+            a.ContactSubmittedAt
         });
         var credentialIds = profiles.Select(a => a.Id).ToArray();
         var preferences = await db.Preferences.AsNoTracking().Where(p => p.UserId == own)
@@ -223,6 +226,9 @@ internal static class PrivacyEndpoints
             account.EmailCiphertext = null;
             account.EmailLookup = null;
             account.EmailVerifiedAt = null;
+            account.ContactEmailCiphertext = null;
+            account.ContactPhoneCiphertext = null;
+            account.ContactSubmittedAt = null;
             account.Discoverable = false;
             account.RequireTrustedHistory = false;
             account.Version = Guid.NewGuid();

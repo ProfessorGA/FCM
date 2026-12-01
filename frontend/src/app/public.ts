@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
+import { Component, computed, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ArrowUpRight, Bell, CircleCheck, Gamepad2, KeyRound, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
@@ -48,7 +48,7 @@ const descriptions: Record<AuthKind, string> = {
   register: 'Join your friends for private chats and game nights.',
   verify: 'Confirm this email address before signing in.',
   resend: 'Enter the email address you used to register.',
-  forgot: 'Enter the email address you used to register.',
+  forgot: 'Enter the verified email address on your account.',
   reset: 'Choose a new password for your account.',
   admin: 'Use your assigned FCM administrator credentials.',
 };
@@ -57,11 +57,24 @@ const descriptions: Record<AuthKind, string> = {
   selector: 'fcm-auth-page',
   imports: [PublicHeader, FormsModule, RouterLink, LucideAngularModule],
   templateUrl: './public-auth.html',
+  styles: `
+    .registration-confirmation {
+      width: min(calc(100% - 32px), 424px);
+      padding: 24px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      background: var(--panel);
+      color: var(--text);
+    }
+    .registration-confirmation::backdrop { background: rgb(8 6 14 / 65%); }
+  `,
 })
 export class AuthPage {
   private readonly api = inject(Api);
   private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
+  private readonly registerConfirmation = viewChild<ElementRef<HTMLDialogElement>>('registerConfirmation');
+  readonly registrationContinue = viewChild<ElementRef<HTMLAnchorElement>>('registrationContinue');
   readonly session = inject(SessionStore);
   readonly kind = this.route.snapshot.data['kind'] as AuthKind;
   readonly title = titles[this.kind];
@@ -79,6 +92,8 @@ export class AuthPage {
   readonly hasPassword = this.isLogin || this.kind === 'register' || this.kind === 'reset';
   readonly minPasswordLength = this.isLogin ? 1 : 12;
   readonly canUsePasskey = this.kind === 'login' && passkeysSupported();
+  readonly registrationTitle = 'Admin approval pending';
+  readonly registrationNextSteps = 'You can sign in and use FCM now. Add your phone number and email in your profile for review.';
   private readonly passkeyRequest = new AbortController();
   username = '';
   password = '';
@@ -139,11 +154,12 @@ export class AuthPage {
           break;
         }
         case 'register': {
-          const delivery = await this.api.post<EmailDelivery>('/auth/register', {
-            fullName: this.fullName.trim(), username: this.username.trim(), email: this.email.trim(),
+          await this.api.post('/auth/register', {
+            fullName: this.fullName.trim(), username: this.username.trim(),
             password: this.password, consentAccepted: this.consentAccepted,
           });
-          this.emailAccepted(delivery, 'verification');
+          this.success.set(this.registrationTitle);
+          this.registerConfirmation()?.nativeElement.showModal?.();
           break;
         }
         case 'verify':
@@ -236,7 +252,7 @@ export class AuthPage {
         }
         @case ('help') {
           <p class="kicker">Support</p><h1>Help with FCM</h1>
-          <section><h2>Access your account</h2><p>Verify your email before your first sign-in. Use your assigned username and duration when starting each session.</p><a routerLink="/forgot-password">Reset your password</a></section>
+          <section><h2>Access your account</h2><p>Choose a username and password to create an account, then sign in and use FCM. Add your phone number and email in your profile for Admin review.</p><a routerLink="/forgot-password">Reset your password with a verified email</a></section>
           <section><h2>Join a game</h2><p>Open Games after signing in and enter the room code your friend shared. The same link works with either eligible credential.</p></section>
           <section><h2>When the server wakes up</h2><p>Sign-in and chat can take longer after the service has been idle. Keep the page open while it connects and retry any failed messages using their existing draft in the conversation.</p></section>
           <a class="button" routerLink="/app/help">Open support</a>

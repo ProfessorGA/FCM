@@ -11,7 +11,10 @@ interface AdminOverview {
   users: number; pending: number; conversations: number; messageCount: number; openReports: number; activeToday: number;
 }
 interface AdminUser {
-  id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string;
+  id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string | null; contactSubmittedAt?: string | null;
+}
+interface ContactReview {
+  fullName: string | null; email: string | null; phone: string | null; submittedAt: string | null; reviewVersion: string;
 }
 interface UserPage { items: AdminUser[]; nextCursor: string | null }
 interface AdminAccount {
@@ -117,6 +120,7 @@ export class Admin {
   readonly reviewItems = signal<ReviewMessage[] | null>(null);
   readonly reviewCursor = signal<string | null>(null);
   readonly statusUser = signal<AdminUser | null>(null);
+  readonly contactReview = signal<{ user: AdminUser; details: ContactReview } | null>(null);
   readonly statuses = statusOptions;
   readonly tabs = investigationTabs;
   readonly elevationCodePattern = /^[0-9]{6}$/;
@@ -180,9 +184,22 @@ export class Admin {
     return active?.mode === 'super' || !!active?.permissions.includes(permission);
   }
 
+  canReviewContact(user: AdminUser) {
+    return !!user.contactSubmittedAt && user.status !== 'approved' && user.status !== 'erased' &&
+      this.can('verification.manage') && (user.status !== 'suspended' || this.can('users.suspend'));
+  }
+
+  canChooseStatus(user: AdminUser, status: string) {
+    if (status === 'suspended') return this.can('users.suspend');
+    if (!this.can('verification.manage')) return false;
+    if (status === 'approved') return !!user.emailVerifiedAt && !user.contactSubmittedAt;
+    return status !== 'reverification' || !!user.emailVerifiedAt;
+  }
+
   async load() {
     this.loading.set(true);
     this.problem.set('');
+    this.contactReview.set(null);
     try {
       switch (this.page) {
         case 'overview': {
@@ -268,6 +285,40 @@ export class Admin {
     });
   }
 
+  chooseStatus(user: AdminUser) {
+    this.contactReview.set(null);
+    this.statusUser.set(user);
+    this.statusChoice = this.statusReason = '';
+  }
+
+  async openContactReview(user: AdminUser) {
+    if (!this.canReviewContact(user)) return;
+    await this.run(async () => {
+      this.statusUser.set(null);
+      this.contactReview.set(null);
+      const details = await this.api.get<ContactReview>(`/admin/users/${user.id}/contact-review`);
+      this.contactReview.set({ user, details });
+    });
+  }
+
+  async approveContactReview() {
+    const review = this.contactReview();
+    if (!review?.details.email || !review.details.phone || !review.details.submittedAt) return;
+    await this.run(async () => {
+      try {
+        await this.api.patch(`/admin/users/${review.user.id}`, { status: 'approved', reviewVersion: review.details.reviewVersion });
+      } catch (error) {
+        if (!(error instanceof HttpErrorResponse) || error.status !== 409) throw error;
+        this.contactReview.set(null);
+        this.problem.set(errorMessage(error, 'Contact details changed. Open the review again.'));
+        return;
+      }
+      this.contactReview.set(null);
+      await this.loadUsers();
+      this.feedback.set('Account approved.');
+    });
+  }
+
   async revoke(user: AdminUser) {
     await this.run(async () => {
       await this.api.post('/admin/users/' + user.id + '/revoke-sessions');
@@ -275,7 +326,12 @@ export class Admin {
     });
   }
 
-  async search(more = false) { await this.run(() => this.loadUsers(more ? this.userCursor() : null)); }
+  async search(more = false) {
+    await this.run(async () => {
+      if (!more) this.contactReview.set(null);
+      await this.loadUsers(more ? this.userCursor() : null);
+    });
+  }
   async moreAdmins() { await this.run(() => this.loadAdminAccounts(this.adminCursor())); }
   openAdminForm(account: AdminAccount | null = null) {
     this.editingAdmin.set(account);

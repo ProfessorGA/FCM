@@ -84,6 +84,15 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("ContactEmailCiphertext")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ContactPhoneCiphertext")
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset?>("ContactSubmittedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 

@@ -155,6 +155,56 @@ describe('Super Admin elevation', () => {
   });
 });
 
+describe('Manual account approval', () => {
+  it('loads a single user’s contact details on demand and approves that version', async () => {
+    const user = {
+      id: 'pending-user', username: 'river', displayName: 'River', status: 'pending',
+      emailVerifiedAt: null, contactSubmittedAt: '2026-12-01T00:00:00Z',
+    };
+    const details = {
+      fullName: 'River Example', email: 'river@example.test', phone: '+1 555 010 0200',
+      submittedAt: user.contactSubmittedAt, reviewVersion: 'review-version',
+    };
+    let approved = false;
+    const get = vi.fn(async (path: string) => path.endsWith('/contact-review') ? details : {
+      items: [approved ? { ...user, status: 'approved' } : user], nextCursor: null,
+    });
+    const patch = vi.fn(async () => { approved = true; });
+    TestBed.configureTestingModule({
+      imports: [Admin],
+      providers: [
+        provideRouter([]), { provide: Api, useValue: { get, patch } },
+        { provide: ActivatedRoute, useValue: { snapshot: { data: { page: 'users' }, paramMap: convertToParamMap({}) } } },
+        { provide: SessionStore, useValue: { current: signal({ mode: 'admin', permissions: ['verification.manage'] }) } },
+        { provide: Realtime, useValue: { syncWith: () => () => {}, event: signal(null) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(Admin);
+    await fixture.componentInstance.load();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const root = fixture.nativeElement as HTMLElement;
+    const button = (label: string) => Array.from(root.querySelectorAll('button')).find(item => item.textContent?.trim() === label)!;
+    expect(root.textContent).not.toContain(details.email);
+    expect(get.mock.calls.every(([path]) => path === '/admin/users')).toBe(true);
+
+    button('Review contact details').click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(get).toHaveBeenLastCalledWith('/admin/users/pending-user/contact-review');
+    expect(root.textContent).toContain(details.email);
+    expect(root.textContent).toContain(details.phone);
+
+    button('Approve account').click();
+    await fixture.whenStable();
+    fixture.detectChanges();
+    expect(patch).toHaveBeenCalledWith('/admin/users/pending-user', { status: 'approved', reviewVersion: 'review-version' });
+    expect(root.textContent).toContain('Account approved.');
+    expect(root.textContent).not.toContain(details.email);
+  });
+});
+
 describe('Super Admin account directory', () => {
   it('provisions explicit grants and sends only a supplied replacement password', async () => {
     const account = {

@@ -65,7 +65,7 @@ public static class GameRoutes
             if (username is null || username.Length is < 2 or > 80) throw InviteUnavailable();
             var recipient = await accounts.Accounts.AsNoTracking().SingleOrDefaultAsync(account =>
                 account.NormalizedUsername == username && account.OwnerId != player.OwnerId
-                && (account.Mode == "main" && account.Discoverable && account.EmailVerifiedAt != null
+                && (account.Mode == "main" && account.Discoverable
                     && (account.Status == "pending" || account.Status == "approved")
                     || account.Mode == "demo" && account.Status == "approved"), ct) ?? throw InviteUnavailable();
             if (await social.Blocks.AnyAsync(row => row.OwnerId == player.OwnerId && row.BlockedId == recipient.OwnerId

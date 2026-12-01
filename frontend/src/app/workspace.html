@@ -10,7 +10,7 @@
     <a class="card overview-link" routerLink="/app/notifications"><span class="feature-icon ember"><lucide-icon [img]="icons.Bell" [size]="20" /></span><h2>Notifications</h2><p>Catch up on new activity.</p></a>
   </div>
   @if (session.current()?.status === 'pending') {
-    <p class="notice" role="status">Your email is verified. Account review is pending.</p>
+    <div class="notice"><span role="status">Admin approval is pending. You can use FCM while you wait.</span> <a routerLink="/app/profile">Review contact details</a></div>
   }
 } @else {
   <header class="page-head"><h1>{{heading[0]}}</h1><p>{{heading[1]}}</p></header>
@@ -120,12 +120,27 @@
       <div class="grid-two">
         @if (profile(); as account) {
           <section class="card stack">
-            <div class="row"><span class="avatar big" aria-hidden="true">{{account.displayName[0]}}</span><div><h2>{{account.displayName}}</h2><p class="muted">{{'@' + account.username}} · {{account.email}}</p></div></div>
+            <div class="row"><span class="avatar big" aria-hidden="true">{{account.displayName[0]}}</span><div><h2>{{account.displayName}}</h2><p class="muted">{{'@' + account.username}} @if (account.email) { · {{account.email}} }</p></div></div>
             <form #profileForm="ngForm" class="form-stack" (ngSubmit)="saveProfile()">
               <label>Display name<input name="displayName" [(ngModel)]="account.displayName" maxlength="60" required></label>
               <label>Full name<input name="fullName" [(ngModel)]="account.fullName" maxlength="100" required></label>
               <label class="check-label"><input type="checkbox" name="discoverable" [(ngModel)]="account.discoverable"><span>Let people find me by username</span></label>
               <button type="submit" class="button button-primary" [disabled]="actionPending() || profileForm.invalid">Save profile</button>
+            </form>
+          </section>
+          <section class="card stack" aria-labelledby="contact-review-heading">
+            <h2 id="contact-review-heading">Admin approval</h2>
+            @if (account.status === 'approved') {
+              <p class="muted" role="status">Your account is approved. Changing your contact details sends them for review again.</p>
+            } @else if (account.contactSubmittedAt) {
+              <p class="muted" role="status">Your contact details are waiting for Admin review. You can keep using FCM.</p>
+            } @else {
+              <p class="muted" role="status">Add your phone and email so an Admin can review your account. You can use FCM while you wait.</p>
+            }
+            <form #contactForm="ngForm" class="form-stack" (ngSubmit)="contactForm.valid && submitContactReview()">
+              <label>Email address<input type="email" name="contactEmail" autocomplete="email" maxlength="254" [(ngModel)]="contactEmail" email required></label>
+              <label>Phone number<input type="tel" name="contactPhone" autocomplete="tel" maxlength="32" [(ngModel)]="contactPhone" required></label>
+              <button class="button" type="submit" [disabled]="actionPending() || contactForm.invalid">{{account.contactSubmittedAt ? 'Update contact details' : 'Submit for review'}}</button>
             </form>
           </section>
         }

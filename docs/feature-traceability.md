@@ -9,7 +9,7 @@ Routes below use the `/api/v1` prefix except for the SignalR hub and CLI command
 | BUILD-03 | — | /health/ready | Eight Social migrations plus Identity and Games histories | OPS-02, OPS-03 | Local migrations and encrypted restore verified. Docker build configured in CI. |
 | BUILD-04 | — | — | — | DOC-01 | This matrix and the limitations register cover the checkpoint. |
 | PUB-01 | /, /help, /privacy, /login, /register, /verify, /reset-password | /auth/* | users, credentials, identity_mail_outbox | ID-HTTP, WEB-01 | Local verification and login exercised. Live email depends on configuration. |
-| IAM-01 | /register, /verify, /app | /auth/register, /auth/verify, /auth/login | users, consent_records, email_verification_tokens | ID-HTTP, SOC-01 | Verified locally. |
+| IAM-01 | /register, /app/profile, /admin/users | /auth/register, /auth/login, /users/me/contact-review, /admin/users | users, consent_records, security_events | ID-HTTP, SOC-01 | Users can sign in while manual contact review is pending. |
 | IAM-02 | /login, /app, /demo | /auth/login, /auth/demo, /rooms | users, role_grants, sessions, game_participants | ID-HTTP, SOC-06, GAME-DB | Verified at HTTP and database boundaries. |
 | IAM-03 | /login, /forgot-password, /reset-password | /auth/login, /auth/forgot, /auth/reset | credentials, password_reset_tokens, identity_mail_outbox | ID-CRYPTO, ID-HTTP | Verified locally for cryptographic and selected HTTP cases. |
 | IAM-04 | Session menu | /auth/session, /auth/extend, /auth/logout, /sessions | sessions, security_events | ID-HTTP, WEB-01 | Revocation, expiry, concurrent sockets and duration verified locally. Hosted browser matrix pending. |
@@ -46,8 +46,8 @@ Routes below use the `/api/v1` prefix except for the SignalR hub and CLI command
 
 ## Verification
 
-- **ID-CRYPTO, ID-HTTP** cover Argon2id, TOTP, consented signup and email verification, temporary session behavior, Demo and admin mode isolation, devices, recovery, and elevation.
-- **SOC-01–07** run `deployment/smoke-social.py` against an isolated development API and pickup mailbox. They cover friendship, concurrent retry, durable event cursor, chat actions, membership privacy, Demo denials and preferences.
+- **ID-CRYPTO, ID-HTTP** cover Argon2id, TOTP, consented signup, manual contact review, legacy email verification and recovery, temporary session behavior, Demo and admin mode isolation, devices, and elevation.
+- **SOC-01–07** run `deployment/smoke-social.py` against an isolated development API. They cover friendship, concurrent retry, durable event cursor, chat actions, membership privacy, Demo denials and preferences.
 - **GAME-RULES, GAME-DB** run the tests in `backend/FriendsPlatform.Tests/Games`. Set `FCM_TEST_POSTGRES` for transaction and migration verification.
 - **WEB-01** checks the public and authenticated surfaces in real Chromium, including the small viewport, a keyboard move, theme title persistence and logout branding. **WEB-02** covers Angular tests and its production build.
 - **OPS-01** records verified official provider limits. **OPS-02** covers build, OpenAPI and migrations. **OPS-03** exercises encrypted backup, restores into a new database, compares row counts, and checks EF migration histories. **OPS-04** covers bounded retention and repeatability.

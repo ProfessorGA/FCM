@@ -13,10 +13,12 @@
     }
     @if (success()) {
       <div class="notice positive" role="status"><lucide-icon [img]="icons.CircleCheck" [size]="19" /> {{success()}}</div>
-      @if (emailPickup()) {
+      @if (kind === 'register') {
+        <p class="muted">{{registrationNextSteps}}</p>
+      } @else if (emailPickup()) {
         <p class="muted">Open the newest <code>.eml</code> file for your address in the email pickup folder on the computer running FCM. The standard Windows setup uses <code>.local/dev-mail</code>.</p>
       }
-      <a class="button button-primary full" routerLink="/login">Continue to sign in</a>
+      <a #registrationContinue class="button button-primary full" routerLink="/login">Continue to sign in</a>
     } @else if ((kind === 'verify' || kind === 'reset') && !token) {
       <div class="notice error" role="alert">Open the secure link from your email to continue.</div>
       <a class="button full" routerLink="/login">Back to sign in</a>
@@ -28,7 +30,7 @@
         @if (kind === 'register' || isLogin) {
           <label>Username<input name="username" autocomplete="username" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{2,29}" maxlength="30" [(ngModel)]="username" required spellcheck="false" autocapitalize="none"></label>
         }
-        @if (kind === 'register' || kind === 'resend' || kind === 'forgot') {
+        @if (kind === 'resend' || kind === 'forgot') {
           <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" [(ngModel)]="email" required></label>
         }
         @if (hasPassword) {
@@ -74,15 +76,25 @@
         </button>
       }
     }
-    @if (!success() || kind === 'register') {
+    @if (!success()) {
       <div class="auth-meta">
         @if (kind === 'login') { <a routerLink="/forgot-password">Forgot password?</a><a routerLink="/register">Create account</a> }
         @else if (kind === 'admin') { <a routerLink="/login">User sign in</a> }
         @else if (!success()) { <a routerLink="/login">Back to sign in</a> }
-        @if (kind === 'login' || kind === 'register' || kind === 'verify') {
+        @if (kind === 'login' || kind === 'verify') {
           <a routerLink="/resend-verification">Resend verification link</a>
         }
       </div>
     }
   </div>
 </main>
+@if (kind === 'register') {
+  <dialog #registerConfirmation class="registration-confirmation" aria-labelledby="registration-title" aria-describedby="registration-next-steps"
+    (close)="registrationContinue()?.nativeElement?.focus()">
+    <div class="form-stack">
+      <h2 id="registration-title">{{registrationTitle}}</h2>
+      <p id="registration-next-steps">{{registrationNextSteps}}</p>
+      <a class="button button-primary full" routerLink="/login" autofocus>Continue to sign in</a>
+    </div>
+  </dialog>
+}

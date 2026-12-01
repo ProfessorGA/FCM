@@ -24,11 +24,33 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
             query = query.Where(a => a.Id.CompareTo(cursor) > 0);
         var items = await query.OrderBy(a => a.Id).Take(51).Select(a => new
         {
-            a.Id, a.Username, a.DisplayName, a.EmailVerifiedAt, a.CreatedAt,
+            a.Id, a.Username, a.DisplayName, a.EmailVerifiedAt, a.ContactSubmittedAt, a.CreatedAt,
             status = a.Status == "suspended" && a.SuspendedUntil <= now ? a.StatusBeforeSuspension ?? "rejected" : a.Status,
             suspendedUntil = a.SuspendedUntil > now ? a.SuspendedUntil : null
         }).ToArrayAsync(ct);
         return Results.Ok(new { items = items.Take(50), nextCursor = items.Length > 50 ? items[49].Id : (Guid?)null });
+    }
+
+    public async Task<IResult> ContactReviewAsync(Guid id, HttpContext context, CancellationToken ct)
+    {
+        if (!Permitted(context, "verification.manage"))
+            return Results.Forbid();
+
+        var account = await db.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id && a.Mode == "main" && a.Status != "erased", ct);
+        if (account is null)
+            return Results.NotFound();
+
+        var contact = new
+        {
+            fullName = secrets.Unprotect(account.FullNameCiphertext, $"profile-name/{id}"),
+            email = secrets.Unprotect(account.ContactEmailCiphertext, $"contact-email/{id}"),
+            phone = secrets.Unprotect(account.ContactPhoneCiphertext, $"contact-phone/{id}"),
+            submittedAt = account.ContactSubmittedAt,
+            reviewVersion = account.Version
+        };
+        access.Audit(id, "account.contact-reviewed", IdentityActions.ReadId(context, "session_id"), IdentityActions.ReadId(context));
+        await db.SaveChangesAsync(ct);
+        return Results.Ok(contact);
     }
 
     public async Task<IResult> UpdateAsync(Guid id, AdminDecisionInput input, HttpContext context, CancellationToken ct)
@@ -44,10 +66,20 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         account.RestoreExpiredSuspension(now);
         if (account.Status == "suspended" && !Permitted(context, "users.suspend"))
             return Results.Forbid();
-        if (input.Status == "approved" && account.EmailVerifiedAt is null)
-            return Results.Problem(statusCode: 409, title: "The user needs to verify their email first.");
-        if (input.Status == "reverification" && !email.Available)
-            return IdentityActions.EmailUnavailable();
+        if (input.Status == "approved")
+        {
+            if (account.ContactSubmittedAt is not null && input.ReviewVersion != account.Version)
+                return Results.Problem(statusCode: 409, title: "Open the current contact details before approving this account.");
+            if (account.ContactSubmittedAt is null && account.EmailVerifiedAt is null)
+                return Results.Problem(statusCode: 409, title: "The user needs to submit their email address and phone number for review.");
+        }
+        if (input.Status == "reverification")
+        {
+            if (account.EmailCiphertext is null || account.EmailLookup is null)
+                return Results.Problem(statusCode: 409, title: "This account does not have an email address for email verification.");
+            if (!email.Available)
+                return IdentityActions.EmailUnavailable();
+        }
 
         var actor = IdentityActions.ReadId(context);
         var adminSession = IdentityActions.ReadId(context, "session_id");

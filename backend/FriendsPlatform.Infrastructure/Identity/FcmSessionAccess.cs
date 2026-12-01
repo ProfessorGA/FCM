@@ -19,9 +19,9 @@ public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock)
                join account in db.Accounts.AsNoTracking() on session.AccountId equals account.Id
                join owner in db.Accounts.AsNoTracking() on account.OwnerId equals owner.Id
                where session.RevokedAt == null && session.ExpiresAt > now &&
-               ((account.Mode == "main" && account.EmailVerifiedAt != null &&
+               ((account.Mode == "main" &&
                     (account.Status == "pending" || account.Status == "approved"))
-                || (account.Mode == "demo" && account.Status == "approved" && owner.EmailVerifiedAt != null &&
+                || (account.Mode == "demo" && account.Status == "approved" && owner.Mode == "main" &&
                     (owner.Status == "pending" || owner.Status == "approved" || owner.Status == "suspended" &&
                      owner.SuspendedUntil <= now && (owner.StatusBeforeSuspension == "pending" || owner.StatusBeforeSuspension == "approved")))
                 || ((account.Mode == "admin" || account.Mode == "super") && account.Status == "approved"))

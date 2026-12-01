@@ -11,12 +11,11 @@ public sealed partial class IdentityHttpTests
         var email = $"{username}@example.test";
         var password = Infrastructure.Identity.IdentitySecrets.NewToken();
         await Request(requester, "/auth/register", HttpMethod.Post,
-            new { fullName = "Erasure fixture", username, email, password, consentAccepted = true },
-            HttpStatusCode.Accepted);
-        var token = await PickupToken("verify", email);
-        await Request(requester, "/auth/verify", HttpMethod.Post, new { token }, HttpStatusCode.NoContent);
+            new { fullName = "Erasure fixture", username, password, consentAccepted = true },
+            HttpStatusCode.Created);
         var signedIn = await Login(requester, username, password);
         var owner = signedIn.GetProperty("id").GetGuid();
+        await Request(requester, "/users/me/contact-review", HttpMethod.Put, new { email, phone = "+1 202 555 0113" });
         await SeedPrivacyPasskeysAsync(requester, password);
 
         await Request(remaining, "/friends/requests", HttpMethod.Post, new { username }, HttpStatusCode.Created);
@@ -70,7 +69,7 @@ public sealed partial class IdentityHttpTests
         await Request(requester, "/privacy", HttpMethod.Put, new { analyticsAccepted = true });
         await Request(requester, "/analytics/activity", HttpMethod.Post, new { page = "dashboard", durationSeconds = 10 }, HttpStatusCode.NoContent);
         var analytics = await Request(admin, "/admin/analytics");
-        Assert.True(analytics.GetProperty("verified").GetInt32() > 0);
+        Assert.True(analytics.GetProperty("registered").GetInt32() > 0);
         Assert.True(analytics.TryGetProperty("registeredDevices", out _));
         var health = await Request(admin, "/admin/health");
         Assert.True(health.GetProperty("databaseBytes").GetInt64() > 0);
@@ -82,7 +81,7 @@ public sealed partial class IdentityHttpTests
         Assert.False(push.GetProperty("categories").GetProperty("groups").GetBoolean());
 
         var export = await Request(requester, "/privacy/export");
-        Assert.Equal(email, Assert.Single(export.GetProperty("profile").EnumerateArray()).GetProperty("email").GetString());
+        Assert.Equal(email, Assert.Single(export.GetProperty("profile").EnumerateArray()).GetProperty("contactEmail").GetString());
         var exportMessage = Assert.Single(export.GetProperty("messages").EnumerateArray());
         Assert.Equal(ownMessage, exportMessage.GetProperty("id").GetGuid());
         Assert.DoesNotContain("Conversation partner message stays.", export.GetRawText());

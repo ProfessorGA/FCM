@@ -39,7 +39,7 @@ internal sealed class PasskeyActions(
         var sessionId = IdentityActions.ReadId(context, "session_id");
         var now = clock.GetUtcNow();
         var account = await db.Accounts.SingleOrDefaultAsync(a => a.Id == accountId &&
-            a.Mode == "main" && a.EmailVerifiedAt != null && (a.Status == "pending" || a.Status == "approved"), ct);
+            a.Mode == "main" && (a.Status == "pending" || a.Status == "approved"), ct);
         if (account is null)
             return Results.Unauthorized();
         if (await AtCapacityAsync(accountId, ct))
@@ -97,7 +97,7 @@ internal sealed class PasskeyActions(
         var status = await db.Accounts.FindAsync([account], ct);
         var session = await db.Sessions.FindAsync([sessionId], ct);
         if (credential is null || credential.Version != challenge.CredentialVersion ||
-            status is not { Mode: "main", EmailVerifiedAt: not null, Status: "pending" or "approved" } ||
+            status is not { Mode: "main", Status: "pending" or "approved" } ||
             session is null || session.RevokedAt is not null || session.ExpiresAt <= clock.GetUtcNow())
             return Results.Unauthorized();
         if (await AtCapacityAsync(account, ct))

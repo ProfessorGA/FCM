@@ -43,6 +43,40 @@ internal sealed class IdentityAccountActions(
         }
     }
 
+    public async Task<IResult> SubmitContactReviewAsync(ContactReviewInput input, HttpContext context, CancellationToken ct)
+    {
+        var contact = new ContactReviewInput(input.Email?.Trim() ?? "", input.Phone?.Trim() ?? "");
+        if (IdentityValidation.ContactReview.Validate(contact) is { IsValid: false } errors)
+            return Results.ValidationProblem(errors.ToDictionary());
+
+        var id = IdentityActions.ReadId(context);
+        var account = await db.Accounts.SingleOrDefaultAsync(a => a.Id == id && a.Mode == "main", ct);
+        if (account is null || account.Status is not ("pending" or "approved"))
+            return Results.Forbid();
+
+        if (account.ContactSubmittedAt is not null &&
+            contact.Email == secrets.Unprotect(account.ContactEmailCiphertext, $"contact-email/{id}") &&
+            contact.Phone == secrets.Unprotect(account.ContactPhoneCiphertext, $"contact-phone/{id}"))
+            return Results.Ok(ProfileView(account));
+
+        account.ContactEmailCiphertext = secrets.Protect(contact.Email, $"contact-email/{id}");
+        account.ContactPhoneCiphertext = secrets.Protect(contact.Phone, $"contact-phone/{id}");
+        account.ContactSubmittedAt = clock.GetUtcNow();
+        account.Status = "pending";
+        account.Version = Guid.NewGuid();
+        access.Audit(id, "account.contact-submitted", IdentityActions.ReadId(context, "session_id"));
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            return Results.Ok(ProfileView(account));
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict();
+        }
+    }
+
     public async Task<IResult> DemoAsync(DemoInput input, HttpContext context, CancellationToken ct)
     {
         if (IdentityValidation.Demo.Validate(input) is { IsValid: false } errors)
@@ -322,6 +356,9 @@ internal sealed class IdentityAccountActions(
         account.Id, account.Username, account.DisplayName,
         fullName = secrets.Unprotect(account.FullNameCiphertext, $"profile-name/{account.Id}"),
         email = secrets.Unprotect(account.EmailCiphertext, $"profile-email/{account.Id}"),
+        contactEmail = secrets.Unprotect(account.ContactEmailCiphertext, $"contact-email/{account.Id}"),
+        contactPhone = secrets.Unprotect(account.ContactPhoneCiphertext, $"contact-phone/{account.Id}"),
+        account.ContactSubmittedAt,
         account.Status, account.Discoverable, account.RequireTrustedHistory
     };
 

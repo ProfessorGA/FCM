@@ -12,7 +12,7 @@ The script verifies the publisher checksums for Node.js and PostgreSQL before ex
 
 1. Open `FriendsPlatform.slnx` in Visual Studio. Set **FriendsPlatform.Api** as the startup project, select its launch profile, and press **F5**. Check [API readiness](http://localhost:8080/api/v1/health/ready).
 2. Open the repository root in VS Code. Run **Tasks: Run Task**, then **FCM: Install frontend dependencies** once after setup or a lockfile change. Run **FCM: Start frontend** for each development session.
-3. Open [FCM](http://localhost:4200), register with a test address, and open the newest verification message in `.local/dev-mail`. The Angular development proxy sends both API and SignalR traffic to port 8080.
+3. Open [FCM](http://localhost:4200), register a test account, and sign in. Use Profile to submit a phone number and email for an Admin to review. The Angular development proxy sends both API and SignalR traffic to port 8080.
 
 After reboot, run **FCM: Start PostgreSQL** from VS Code's task list before pressing **F5**. PowerShell 7 also supports `.\deployment\windows-dev.ps1 -StartDatabase` and `.\deployment\windows-dev.ps1 -StopDatabase`.
 
@@ -63,7 +63,7 @@ The API authenticates from hashed, database-backed opaque session tokens. Accoun
 
 ## Email and Web Push
 
-For arbitrary recipient addresses, configure a verified existing domain in Resend, set `Identity__Email__Mode=Resend`, and enter the restricted sending API key and verified From address in Render. Registration and recovery require working email. Without a verified sender, leave email blocked while you configure a provider. Do not use a real email provider for local tests. [Resend pricing](https://resend.com/pricing) · [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction)
+Registration and manual contact review work without an email provider. For legacy verification and recovery email, configure a verified domain in Resend, set `Identity__Email__Mode=Resend`, and enter the restricted sending API key and verified From address in Render. Use local pickup for testing those legacy flows. [Resend pricing](https://resend.com/pricing) · [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction)
 
 For optional Web Push, generate a VAPID pair locally and enter `Push__Subject` (contact URI), `Push__PublicKey`, and `Push__PrivateKey` in Render. The browser prompts after an explicit user action. Payloads are generic. Support varies by browser and installation state. Browser or email delivery may be delayed until the API runs.
 

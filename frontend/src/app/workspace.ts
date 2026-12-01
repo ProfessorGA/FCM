@@ -21,7 +21,10 @@ export interface Friends {
   sent: FriendRequest[];
   blocked: Person[];
 }
-interface Profile extends Person { fullName: string; email: string; status: string; discoverable: boolean; requireTrustedHistory?: boolean }
+interface Profile extends Person {
+  fullName: string; email: string | null; status: string; discoverable: boolean; requireTrustedHistory?: boolean;
+  contactEmail: string | null; contactPhone: string | null; contactSubmittedAt: string | null;
+}
 interface Privacy { version: string; essential: boolean; analyticsAccepted: boolean; chatReviewDisclosure: string }
 interface Device { id: string; label: string; createdAt: string; isCurrent: boolean }
 interface ActiveSession extends Device { lastSeenAt: string; expiresAt: string }
@@ -39,7 +42,7 @@ const headings: Record<string, [string, string]> = {
   activity: ['Activity', 'Recent activity recorded for your account.'],
   privacy: ['Privacy center', 'Review what FCM collects and set your consent preferences.'],
   devices: ['Devices & sessions', 'Manage where your account is signed in.'],
-  profile: ['Profile', 'Manage your display name, discovery, and game-only credentials.'],
+  profile: ['Profile', 'Manage your contact details, display name, and sign-in settings.'],
   appearance: ['Appearance', 'Make your workspace comfortable for you.'],
   'notification-settings': ['Notification settings', 'Choose what may appear in a notification preview.'],
   blocked: ['Blocked users', 'Review the accounts you’ve blocked.'],
@@ -94,6 +97,8 @@ export class Workspace {
   demoUsername = '';
   demoPassword = '';
   demoName = '';
+  contactEmail = '';
+  contactPhone = '';
   mfaPassword = '';
   mfaCode = '';
   reportUser: Person | null = null;
@@ -124,13 +129,19 @@ export class Workspace {
     try {
       switch (this.page) {
         case 'overview':
+          void this.session.refresh().catch(() => undefined);
+          await this.loadFriends();
+          break;
         case 'friends':
         case 'blocked': await this.loadFriends(); break;
         case 'search': if (this.searchText) await this.search(false); break;
-        case 'profile':
-          this.profile.set(await this.api.get<Profile>('/users/me'));
+        case 'profile': {
+          const profile = await this.api.get<Profile>('/users/me');
+          this.profile.set(profile);
+          this.setContactFields(profile);
           void this.api.get<{ enabled: boolean }>('/auth/mfa').then(value => this.mfaEnabled.set(value.enabled)).catch(() => undefined);
           break;
+        }
         case 'privacy': this.privacy.set(await this.api.get<Privacy>('/privacy')); break;
         case 'devices': await Promise.all([this.loadDevices(), this.api.get<Profile>('/users/me').then(profile => this.profile.set(profile))]); break;
         case 'activity': this.activity.set(await this.api.get<ActivityEvent[]>('/activity')); break;
@@ -209,6 +220,19 @@ export class Workspace {
       if (profile) this.profile.set(profile);
       await this.session.refresh();
       this.feedback.set('Profile saved.');
+    });
+  }
+
+  async submitContactReview() {
+    const email = this.contactEmail.trim();
+    const phone = this.contactPhone.trim();
+    if (!email || !phone) return;
+    await this.run(async () => {
+      const profile = await this.api.put<Profile>('/users/me/contact-review', { email, phone });
+      this.profile.set(profile);
+      this.setContactFields(profile);
+      this.feedback.set(profile.status === 'approved' ? 'Contact details are already approved.' : 'Contact details saved for Admin review.');
+      await this.session.refresh().catch(() => undefined);
     });
   }
 
@@ -347,6 +371,11 @@ export class Workspace {
 
   readable(kind: string) {
     return kind.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, first => first.toUpperCase());
+  }
+
+  private setContactFields(profile: Profile) {
+    this.contactEmail = profile.contactEmail ?? profile.email ?? '';
+    this.contactPhone = profile.contactPhone ?? '';
   }
 
   private async loadFriends() {

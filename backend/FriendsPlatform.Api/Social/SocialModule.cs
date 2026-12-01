@@ -85,7 +85,7 @@ internal static class SocialModule
     }
 
     internal static IQueryable<IdentityAccount> DiscoverableAccounts(this IdentityDbContext db) =>
-        db.Accounts.Where(a => a.Mode == "main" && a.EmailVerifiedAt != null
+        db.Accounts.Where(a => a.Mode == "main"
             && (a.Status == "approved" || a.Status == "pending"));
 
     internal static void Enqueue(this SocialDbContext db, Guid userId, string kind, DateTimeOffset now, Guid? conversationId = null) =>

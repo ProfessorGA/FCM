@@ -1,13 +1,10 @@
-"""Run the FCM social scenarios against a disposable local API and pickup mailbox."""
+"""Run the FCM social scenarios against a disposable local API."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
 import json
-from pathlib import Path
-import re
 import secrets
-import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlparse
 from urllib.request import HTTPCookieProcessor, Request, build_opener
@@ -50,36 +47,24 @@ class Api:
         }, 200)[1]
 
 
-def mail_token(mailbox, address):
-    for _ in range(80):
-        for message in mailbox.glob("*.eml"):
-            content = message.read_text(encoding="utf-8-sig")
-            token = re.search(r"/verify\?token=([\w-]+)", content)
-            if f"To: {address}\n" in content and token:
-                return token.group(1)
-        time.sleep(0.25)
-    raise AssertionError("A development verification email did not arrive.")
-
-
-def account(api, mailbox, name, password):
-    email = f"{name}@example.test"
-    api.post("/auth/register", {
-        "fullName": f"Test {name}", "username": name, "email": email,
+def account(api, name, password):
+    _, registration = api.post("/auth/register", {
+        "fullName": f"Test {name}", "username": name,
         "password": password, "consentAccepted": True,
-    }, 202)
-    api.post("/auth/verify", {"token": mail_token(mailbox, email)}, 200, 204)
+    }, 201)
+    assert registration["status"] == "pending"
     person = api.login(name, password)
     assert person["mode"] == "main" and person["status"] == "pending"
     return api.get("/users/me")["id"] if "id" in api.get("/users/me") else person["ownerId"]
 
 
-def run(origin, mailbox):
+def run(origin):
     first, second, outsider = (Api(origin) for _ in range(3))
     suffix = secrets.token_hex(4)
     password = "Local-test!" + secrets.token_urlsafe(22)
     alice, ben = f"alice{suffix}", f"ben{suffix}"
-    alice_id = account(first, mailbox, alice, password)
-    ben_id = account(second, mailbox, ben, password)
+    alice_id = account(first, alice, password)
+    ben_id = account(second, ben, password)
     assert first.get("/users/search?" + urlencode({"q": ben}))[0]["id"] == ben_id
     request = first.post("/friends/requests", {"username": ben}, 201)[1]
     assert second.get("/friends")["received"][0]["user"]["id"] == alice_id
@@ -158,8 +143,7 @@ def run(origin, mailbox):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api", default="http://localhost:8080")
-    parser.add_argument("--mail-dir", type=Path, required=True)
     args = parser.parse_args()
     if urlparse(args.api).hostname not in {"localhost", "127.0.0.1", "::1"}:
         parser.error("Use a loopback URL for a disposable test deployment.")
-    run(args.api.rstrip("/"), args.mail_dir)
+    run(args.api.rstrip("/"))

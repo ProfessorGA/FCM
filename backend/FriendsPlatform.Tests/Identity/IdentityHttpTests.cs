@@ -7,6 +7,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using FriendsPlatform.Infrastructure.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting.Internal;
 
 namespace FriendsPlatform.Tests.Identity;
 
@@ -15,7 +17,7 @@ public sealed partial class IdentityHttpTests
     private const string Origin = "http://localhost:4200";
 
     [IdentityHttpFact]
-    public async Task VerifiesAnAccountAndIsolatesDemoAndAdministrativeSessions()
+    public async Task ReviewsARegisteredAccountAndIsolatesDemoAndAdministrativeSessions()
     {
         using var main = Browser();
         using var second = Browser();
@@ -29,20 +31,13 @@ public sealed partial class IdentityHttpTests
         var password = IdentitySecrets.NewToken();
         var replacement = IdentitySecrets.NewToken();
 
-        var registered = await Request(main, "/auth/register", HttpMethod.Post, new
+        var registration = new
         {
-            fullName = "Integration account", username, email, password, consentAccepted = true
-        }, HttpStatusCode.Accepted);
-        Assert.Equal("pickup", registered.GetProperty("delivery").GetString());
-        var resend = await Request(main, "/auth/resend-verification", HttpMethod.Post, new { email }, HttpStatusCode.Accepted);
-        var unknown = await Request(main, "/auth/resend-verification", HttpMethod.Post,
-            new { email = $"unknown-{email}" }, HttpStatusCode.Accepted);
-        Assert.Equal("pickup", resend.GetProperty("delivery").GetString());
-        Assert.Equal(resend.GetRawText(), unknown.GetRawText());
-        await Login(main, username, password, expected: HttpStatusCode.Forbidden);
-        var verify = await PickupToken("verify", email);
-        await Request(main, "/auth/verify", HttpMethod.Post, new { token = verify }, HttpStatusCode.NoContent);
-        await Request(main, "/auth/verify", HttpMethod.Post, new { token = verify }, HttpStatusCode.BadRequest);
+            fullName = "Integration account", username, password, consentAccepted = true
+        };
+        var registered = await Request(main, "/auth/register", HttpMethod.Post, registration, HttpStatusCode.Created);
+        Assert.Equal("pending", registered.GetProperty("status").GetString());
+        await Request(main, "/auth/register", HttpMethod.Post, registration, HttpStatusCode.Conflict);
 
         var account = await Login(main, username, password);
         var accountId = account.GetProperty("id").GetGuid();
@@ -108,7 +103,20 @@ public sealed partial class IdentityHttpTests
         Assert.Empty(nextPage.GetProperty("items").EnumerateArray());
         await Request(admin, $"/admin/users/{accountId}", HttpMethod.Patch, new { status = "suspended" }, HttpStatusCode.Forbidden);
         await Request(admin, $"/admin/users/{accountId}/revoke-sessions", HttpMethod.Post, new { }, HttpStatusCode.Forbidden);
-        await Request(admin, $"/admin/users/{accountId}", HttpMethod.Patch, new { status = "approved", reason = "Verified in test" });
+        var contact = new { email = $"manual-{email}", phone = "+1 202 555 0109" };
+        await Request(second, "/users/me/contact-review", HttpMethod.Put, contact);
+        await Request(second, $"/admin/users/{accountId}/contact-review", expected: HttpStatusCode.Forbidden);
+        var reviewRoute = $"/admin/users/{accountId}/contact-review";
+        var contactReview = await Request(admin, reviewRoute);
+        Assert.Equal(contact.email, contactReview.GetProperty("email").GetString());
+        var firstReviewVersion = contactReview.GetProperty("reviewVersion").GetGuid();
+        var replacementContact = new { contact.email, phone = "+1 202 555 0110" };
+        await Request(second, "/users/me/contact-review", HttpMethod.Put, replacementContact);
+        await Request(admin, $"/admin/users/{accountId}", HttpMethod.Patch,
+            new { status = "approved", reviewVersion = firstReviewVersion }, HttpStatusCode.Conflict);
+        contactReview = await Request(admin, reviewRoute);
+        await Request(admin, $"/admin/users/{accountId}", HttpMethod.Patch,
+            new { status = "approved", reason = "Reviewed in test", reviewVersion = contactReview.GetProperty("reviewVersion").GetGuid() });
         var approved = await Request(second, "/auth/session");
         Assert.Equal("approved", approved.GetProperty("status").GetString());
         var elevated = await Request(admin, "/admin/elevate", HttpMethod.Post, new
@@ -167,6 +175,15 @@ public sealed partial class IdentityHttpTests
         await Request(admin, "/auth/logout", HttpMethod.Post, new { }, HttpStatusCode.NoContent);
         await Request(admin, "/auth/session", expected: HttpStatusCode.Unauthorized);
 
+        await SetLegacyEmailAsync(accountId, email);
+        var resend = await Request(main, "/auth/resend-verification", HttpMethod.Post, new { email }, HttpStatusCode.Accepted);
+        var unknown = await Request(main, "/auth/resend-verification", HttpMethod.Post,
+            new { email = $"unknown-{email}" }, HttpStatusCode.Accepted);
+        Assert.Equal("pickup", resend.GetProperty("delivery").GetString());
+        Assert.Equal(resend.GetRawText(), unknown.GetRawText());
+        var verify = await PickupToken("verify", email);
+        await Request(main, "/auth/verify", HttpMethod.Post, new { token = verify }, HttpStatusCode.NoContent);
+        await Request(main, "/auth/verify", HttpMethod.Post, new { token = verify }, HttpStatusCode.BadRequest);
         var forgot = await Request(main, "/auth/forgot", HttpMethod.Post, new { email }, HttpStatusCode.Accepted);
         Assert.Equal("pickup", forgot.GetProperty("delivery").GetString());
         var reset = await PickupToken("reset-password", email);
@@ -202,6 +219,21 @@ public sealed partial class IdentityHttpTests
         await ExpireSession(accountId);
         await Request(main, "/auth/session", expected: HttpStatusCode.Unauthorized);
         await Request(main, "/auth/extend", HttpMethod.Post, new { durationMinutes = 15 }, HttpStatusCode.Unauthorized);
+    }
+
+    private static async Task SetLegacyEmailAsync(Guid accountId, string email)
+    {
+        var settings = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+        var secrets = new IdentitySecrets(settings, new HostingEnvironment { EnvironmentName = "Development" });
+        var options = new DbContextOptionsBuilder<IdentityDbContext>().UseNpgsql(TestSetting("DB")).Options;
+        await using var db = new IdentityDbContext(options);
+        var account = await db.Accounts.SingleAsync(account => account.Id == accountId);
+        Assert.Null(account.EmailVerifiedAt);
+        Assert.Null(account.EmailLookup);
+        account.EmailLookup = secrets.EmailLookup(email);
+        account.EmailCiphertext = secrets.Protect(email, $"profile-email/{accountId}");
+        account.Version = Guid.NewGuid();
+        await db.SaveChangesAsync();
     }
 
     private static async Task ExpireSuspension(Guid accountId)

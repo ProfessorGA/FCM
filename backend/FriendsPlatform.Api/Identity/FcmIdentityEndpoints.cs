@@ -111,6 +111,8 @@ public static class FcmIdentityEndpoints
         users.MapGet("", (HttpContext context, IdentityAccountActions accounts, CancellationToken ct) => accounts.ProfileAsync(context, ct));
         users.MapPatch("", (ProfileInput input, HttpContext context, IdentityAccountActions accounts, CancellationToken ct) =>
             accounts.UpdateProfileAsync(input, context, ct));
+        users.MapPut("/contact-review", (ContactReviewInput input, HttpContext context, IdentityAccountActions accounts, CancellationToken ct) =>
+            accounts.SubmitContactReviewAsync(input, context, ct)).RequireRateLimiting(Restricted);
 
         var sessions = api.MapGroup("/sessions").RequireAuthorization().WithTags("Sessions");
         sessions.MapGet("", (HttpContext context, IdentityAccountActions accounts, CancellationToken ct) => accounts.SessionsAsync(context, ct));
@@ -147,6 +149,8 @@ public static class FcmIdentityEndpoints
             .RequireRateLimiting(AuthRate);
         admin.MapGet("/users", (Guid? after, string? q, HttpContext context, IdentityAdminActions actions, CancellationToken ct) => actions.ListAsync(after, q, context, ct))
             .RequireAuthorization(FcmIdentityPolicies.Admin);
+        admin.MapGet("/users/{id:guid}/contact-review", (Guid id, HttpContext context, IdentityAdminActions actions, CancellationToken ct) =>
+            actions.ContactReviewAsync(id, context, ct)).RequireAuthorization(FcmIdentityPolicies.Admin);
         admin.MapPatch("/users/{id:guid}", (Guid id, AdminDecisionInput input, HttpContext context,
             IdentityAdminActions actions, CancellationToken ct) => actions.UpdateAsync(id, input, context, ct)).RevalidateRealtimeSessions()
             .RequireAuthorization(FcmIdentityPolicies.Admin);

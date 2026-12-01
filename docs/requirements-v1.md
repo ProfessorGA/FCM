@@ -6,8 +6,8 @@ The build specification calls for a private friends and games web app with Main,
 - **BUILD-02** (Operator) Keep Angular 21, .NET 10, SignalR and PostgreSQL deployable on Vercel Hobby, Render Free and Neon Free. Verify current free quotas and avoid paid resources and artificial keepalives.
 - **BUILD-03** (Operator) Supply Docker, Compose, manual hosting configuration, migrations, environment placeholders, continuous integration, and an encrypted, verified backup and restore procedure.
 - **BUILD-04** (Operator) Record a requirement-to-test matrix, actual measured verification, known gaps and any continuation steps. Do not claim an unverified deployment or feature.
-- **PUB-01** (Guest) Offer landing, help, privacy, a single player sign-in and registration, email verification and password reset.
-- **IAM-01** (Main) Register with name, unique username, email, password and disclosure acknowledgment. Require verification and allow verified users to enter while review is pending.
+- **PUB-01** (Guest) Offer landing, help, privacy, a single player sign-in and registration, and legacy verified-email recovery.
+- **IAM-01** (Main) Register with name, unique username, password and disclosure acknowledgment. Allow immediate sign-in and app access. Collect phone and email in Profile for manual Admin review.
 - **IAM-02** (Main / Demo) Resolve credentials on the server. Keep independently credentialed Main and Demo profiles under one owner. Demo reveals a minimal nickname and game-only views.
 - **IAM-03** (All) Use salted Argon2id hashes, secure single-use expiring token hashes, enumeration-safe responses, rate limiting and account lockout.
 - **IAM-04** (All) Use secure HttpOnly revocable sessions, HTTPS, origin protections, fixation protection, and bounded login and extension durations. Use a server-authoritative expiry and show a two-minute warning.

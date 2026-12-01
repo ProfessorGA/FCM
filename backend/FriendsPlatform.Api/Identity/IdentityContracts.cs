@@ -2,7 +2,7 @@ using FluentValidation;
 
 namespace FriendsPlatform.Api.Identity;
 
-public sealed record RegisterInput(string FullName, string Username, string Email, string Password, bool ConsentAccepted);
+public sealed record RegisterInput(string FullName, string Username, string Password, bool ConsentAccepted);
 public sealed record LoginInput(string Username, string Password, int DurationMinutes, string? Code = null);
 public sealed record MfaSetupInput(string Password);
 public sealed record MfaConfirmInput(string Password, string Code);
@@ -14,9 +14,10 @@ public sealed record DurationInput(int DurationMinutes);
 public sealed record ElevationInput(string Username, string Password, string Code);
 public sealed record DemoInput(string Username, string Password, string DisplayName);
 public sealed record ProfileInput(string DisplayName, string FullName, bool Discoverable, bool? RequireTrustedHistory = null);
+public sealed record ContactReviewInput(string Email, string Phone);
 public sealed record EnrollDeviceInput(string Label);
 public sealed record PrivacyInput(bool AnalyticsAccepted);
-public sealed record AdminDecisionInput(string Status, string? Reason, int? SuspendMinutes = null);
+public sealed record AdminDecisionInput(string Status, string? Reason, int? SuspendMinutes = null, Guid? ReviewVersion = null);
 
 public sealed record SessionView(Guid Id, Guid OwnerId, string Username, string DisplayName, string Mode,
     DateTimeOffset ExpiresAt, DateTimeOffset ServerTime, string Status, string[] Permissions, Guid SessionId);
@@ -31,7 +32,6 @@ internal static class IdentityValidation
     {
         v => v.RuleFor(x => x.FullName).NotEmpty().MaximumLength(120),
         v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
-        v => v.RuleFor(x => x.Email).NotEmpty().MaximumLength(254).EmailAddress().Must(SafeEmail),
         v => v.RuleFor(x => x.Password).NotEmpty().Length(12, 128),
         v => v.RuleFor(x => x.ConsentAccepted).Equal(true).WithMessage("Acknowledge the privacy notice to register.")
     };
@@ -97,6 +97,13 @@ internal static class IdentityValidation
         v => v.RuleFor(x => x.FullName).NotEmpty().MaximumLength(120)
     };
 
+    public static readonly InlineValidator<ContactReviewInput> ContactReview = new()
+    {
+        v => v.RuleFor(x => x.Email).NotEmpty().MaximumLength(254).EmailAddress().Must(SafeEmail),
+        v => v.RuleFor(x => x.Phone).NotEmpty().MaximumLength(32).Must(SafePhone)
+            .WithMessage("Enter a phone number with 7–15 digits, including the country code if needed.")
+    };
+
     public static readonly InlineValidator<EnrollDeviceInput> Device = new()
     {
         v => v.RuleFor(x => x.Label).NotEmpty().MaximumLength(70)
@@ -143,4 +150,9 @@ internal static class IdentityValidation
 
     private static bool SafeEmail(string? email) =>
         email is not null && !email.Any(char.IsControl) && !email.Contains(' ') && email == email.Trim();
+
+    private static bool SafePhone(string? phone) => phone is { Length: > 0 } &&
+        phone.Count(char.IsAsciiDigit) is >= 7 and <= 15 &&
+        phone.TrimStart('+').All(c => char.IsAsciiDigit(c) || c is ' ' or '(' or ')' or '-' or '.') &&
+        phone.Count(c => c == '+') <= 1;
 }

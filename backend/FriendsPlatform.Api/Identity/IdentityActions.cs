@@ -17,42 +17,34 @@ internal sealed class IdentityActions(
     {
         if (IdentityValidation.Register.Validate(input) is { IsValid: false } errors)
             return Results.ValidationProblem(errors.ToDictionary());
-        if (!email.Available)
-            return EmailUnavailable();
 
         var normalized = Normalize(input.Username);
-        var recipient = input.Email.Trim();
-        var lookup = secrets.EmailLookup(recipient);
+        if (await db.Accounts.AnyAsync(a => a.NormalizedUsername == normalized, cancellationToken))
+            return UsernameUnavailable();
         var passwordHash = await passwords.HashAsync(input.Password, cancellationToken);
-
-        if (await db.Accounts.AnyAsync(a => a.NormalizedUsername == normalized || a.EmailLookup == lookup, cancellationToken))
-            return EmailRequestAccepted();
 
         var now = clock.GetUtcNow();
         var account = new IdentityAccount
         {
             Username = input.Username, NormalizedUsername = normalized, DisplayName = input.Username,
-            Mode = "main", Status = "pending", EmailLookup = lookup, CreatedAt = now
+            Mode = "main", Status = "pending", CreatedAt = now
         };
         account.OwnerId = account.Id;
         account.FullNameCiphertext = secrets.Protect(input.FullName.Trim(), $"profile-name/{account.Id}");
-        account.EmailCiphertext = secrets.Protect(recipient, $"profile-email/{account.Id}");
         db.Accounts.Add(account);
         db.Credentials.Add(new IdentityCredential { AccountId = account.Id, PasswordHash = passwordHash });
         db.ConsentRecords.Add(new IdentityConsent { AccountId = account.Id, Version = ConsentVersion, RecordedAt = now });
-        email.QueueVerification(account, recipient, now);
         access.Audit(account.Id, "account.created");
 
         try
         {
             await db.SaveChangesAsync(cancellationToken);
-            mailSignal.Wake();
         }
         catch (DbUpdateException exception) when (UniqueConflict(exception))
         {
-            return EmailRequestAccepted();
+            return UsernameUnavailable();
         }
-        return EmailRequestAccepted();
+        return Results.Created("/api/v1/users/me", new { account.Status });
     }
 
     public async Task<IResult> ResendVerificationAsync(EmailInput input, CancellationToken cancellationToken)
@@ -207,13 +199,13 @@ internal sealed class IdentityActions(
             access.Audit(account.Id, "account.suspension-elapsed");
         if (account.Mode == "demo")
         {
-            var ownerValid = await db.Accounts.AnyAsync(a => a.Id == account.OwnerId && a.EmailVerifiedAt != null &&
+            var ownerValid = await db.Accounts.AnyAsync(a => a.Id == account.OwnerId && a.Mode == "main" &&
                 (a.Status == "pending" || a.Status == "approved" || a.Status == "suspended" && a.SuspendedUntil <= now &&
                  (a.StatusBeforeSuspension == "pending" || a.StatusBeforeSuspension == "approved")), cancellationToken);
             if (!ownerValid || account.Status != "approved")
                 return InactiveAccount();
         }
-        else if (account.Mode == "main" && (account.EmailVerifiedAt is null || account.Status is not ("pending" or "approved")) ||
+        else if (account.Mode == "main" && account.Status is not ("pending" or "approved") ||
                  account.Mode == "admin" && account.Status != "approved")
         {
             return InactiveAccount();
@@ -242,7 +234,7 @@ internal sealed class IdentityActions(
     internal async Task<IResult> SignInWithPasskeyAsync(IdentityAccount account, IdentityPasskey passkey,
         int duration, HttpContext context, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        if (account.Mode != "main" || account.EmailVerifiedAt is null)
+        if (account.Mode != "main")
             return Results.Unauthorized();
         if (account.RestoreExpiredSuspension(now))
             access.Audit(account.Id, "account.suspension-elapsed");
@@ -541,6 +533,7 @@ internal sealed class IdentityActions(
     internal static IResult EmailUnavailable() => Results.Problem(statusCode: 503,
         title: "Email delivery is unavailable.");
     private static IResult InvalidToken() => Results.Problem(statusCode: 400, title: "This link is invalid or expired.");
+    private static IResult UsernameUnavailable() => Results.Problem(statusCode: 409, title: "This username is unavailable.");
     private static IResult InactiveAccount() => Results.Problem(statusCode: 403,
-        title: "Verify your email or contact support to resume access.");
+        title: "This account is unavailable. Contact support to resume access.");
 }

@@ -49,9 +49,10 @@
         <form class="row" (ngSubmit)="search()"><div class="grow"><label class="sr-only" for="admin-search">Search accounts by username</label><input id="admin-search" name="username" placeholder="Search usernames" [(ngModel)]="searchName" maxlength="30"></div><button class="button" type="submit" [disabled]="busy()">Search</button></form>
         <div class="divider-list">
           @for (user of users(); track user.id) {
-            <div class="list-row"><span class="avatar" aria-hidden="true">{{user.displayName[0]}}</span><div class="grow"><strong>{{user.displayName}}</strong><p>{{'@' + user.username}}</p></div><span class="pill">{{user.status}}</span>
+            <div class="list-row"><span class="avatar" aria-hidden="true">{{user.displayName[0]}}</span><div class="grow"><strong>{{user.displayName}}</strong><p>{{'@' + user.username}} @if (user.status === 'pending' && !user.emailVerifiedAt && !user.contactSubmittedAt) { · Awaiting contact details }</p></div><span class="pill">{{user.status}}</span>
               @if (session.current()?.mode === 'super') { <a class="button" [routerLink]="['/super-admin/users',user.id]">Investigate</a> }
-              @if (can('verification.manage') || can('users.suspend')) { <button class="button" type="button" [disabled]="busy()" (click)="statusUser.set(user); statusChoice = ''; statusReason = ''">Change status</button> }
+              @if (canReviewContact(user)) { <button class="button" type="button" [disabled]="busy()" (click)="openContactReview(user)">Review contact details</button> }
+              @if (can('verification.manage') || can('users.suspend')) { <button class="button" type="button" [disabled]="busy()" (click)="chooseStatus(user)">Change status</button> }
               @if (can('sessions.revoke')) { <button class="button button-danger" type="button" [disabled]="busy()" (click)="revoke(user)">Revoke sessions</button> }
             </div>
           } @empty { <p class="muted">No matching accounts.</p> }
@@ -216,7 +217,7 @@
     @case ('investigation') {
       @if (investigation(); as result) {
         <section class="card stack">
-          <div class="row row-spaced"><div><h2>{{result.user.displayName}}</h2><p class="muted">{{'@' + result.user.username}} · {{result.user.status}}</p></div><button type="button" class="button" (click)="statusUser.set(result.user); statusChoice = ''; statusReason = ''">Change status</button></div>
+          <div class="row row-spaced"><div><h2>{{result.user.displayName}}</h2><p class="muted">{{'@' + result.user.username}} · {{result.user.status}}</p></div><button type="button" class="button" (click)="chooseStatus(result.user)">Change status</button></div>
           <nav class="tabs" aria-label="Investigation topics">
             @for (item of tabs; track item.id) { <button type="button" [class.active]="investigationTab() === item.id" [attr.aria-pressed]="investigationTab() === item.id" (click)="openTab(item.id)">{{item.name}}</button> }
           </nav>
@@ -272,11 +273,32 @@
     }
   }
 }
+@if (contactReview(); as review) {
+  <section class="card stack overlay-card" aria-labelledby="contact-review-title">
+    <h2 id="contact-review-title">Review contact details for {{review.user.displayName}}</h2>
+    @if (review.details.submittedAt && review.details.email && review.details.phone) {
+      <div class="stack-tight">
+        <div><strong>Full name</strong><p>{{review.details.fullName}}</p></div>
+        <div><strong>Email address</strong><p class="wrap-code">{{review.details.email}}</p></div>
+        <div><strong>Phone number</strong><p>{{review.details.phone}}</p></div>
+        <p class="muted">Submitted {{review.details.submittedAt | date:'medium'}}</p>
+      </div>
+    } @else {
+      <p class="muted">The user has yet to submit both contact details.</p>
+    }
+    <div class="row">
+      @if (review.details.submittedAt && review.details.email && review.details.phone) {
+        <button type="button" class="button button-primary" [disabled]="busy()" (click)="approveContactReview()">Approve account</button>
+      }
+      <button type="button" class="button" [disabled]="busy()" (click)="contactReview.set(null)">Close</button>
+    </div>
+  </section>
+}
 @if (statusUser(); as user) {
   <section class="card form-stack overlay-card" aria-labelledby="status-label">
     <h2 id="status-label">Change status for {{user.displayName}}</h2>
     <form class="form-stack" #statusForm="ngForm" (ngSubmit)="reviewStatus()">
-      <label>Action<select name="status" [(ngModel)]="statusChoice" required><option value="">Choose action</option>@for (option of statuses; track option.id) { @if (can(option.id === 'suspended' ? 'users.suspend' : 'verification.manage')) { <option [value]="option.id">{{option.name}}</option> } }</select></label>
+      <label>Action<select name="status" [(ngModel)]="statusChoice" required><option value="">Choose action</option>@for (option of statuses; track option.id) { @if (canChooseStatus(user, option.id)) { <option [value]="option.id">{{option.name}}</option> } }</select></label>
       @if (statusChoice === 'suspended') { <label>Suspension in minutes<input type="number" name="suspendMinutes" [(ngModel)]="suspendMinutes" min="15" max="10080" required></label> }
       <label>Reason<textarea name="reason" [(ngModel)]="statusReason" maxlength="300" rows="2"></textarea></label>
       <div class="row"><button type="submit" class="button button-primary" [disabled]="statusForm.invalid || busy()">Save status</button><button type="button" class="button" (click)="statusUser.set(null)">Cancel</button></div>
