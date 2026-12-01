@@ -50,9 +50,11 @@ public static class GameRoutes
             await signals.PublishAsync(await rooms.MoveAsync(Player(context.User), id, request, ct), ct));
         routes.MapPost("/{id:guid}/leave", async (Guid id, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>
             await signals.PublishAsync(await rooms.LeaveAsync(Player(context.User), id, ct), ct));
-        routes.MapPost("/{id:guid}/rematch", async (Guid id, HttpContext context, GameRoomService rooms, CancellationToken ct) =>
+        routes.MapPost("/{id:guid}/rematch", async (Guid id, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>
         {
-            var room = await rooms.RematchAsync(Player(context.User), id, ct);
+            var (room, sourceVersion) = await rooms.RematchAsync(Player(context.User), id, ct);
+            await signals.NotifyAsync(id, sourceVersion, ct);
+            await signals.NotifyAsync(room.Id, room.Version, ct);
             return Results.Created($"/api/v1/rooms/{room.Id}", room);
         });
         routes.MapPost("/{id:guid}/resume-ticket", async (Guid id, HttpContext context, GameRoomService rooms, CancellationToken ct) =>
@@ -123,15 +125,20 @@ public sealed class GameSignals(RealtimeAudience realtime, ILogger<GameSignals> 
 {
     public async Task<IResult> PublishAsync(GameRoomView room, CancellationToken ct)
     {
+        await NotifyAsync(room.Id, room.Version, ct);
+        return Results.Ok(room);
+    }
+
+    internal async Task NotifyAsync(Guid roomId, long version, CancellationToken ct)
+    {
         try
         {
-            await realtime.SendRoomAsync(room.Id, "GameStateChanged", new { SchemaVersion = 1, RoomId = room.Id, room.Version }, ct);
+            await realtime.SendRoomAsync(roomId, "GameStateChanged", new { SchemaVersion = 1, RoomId = roomId, Version = version }, ct);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             logger.LogWarning(error, "Realtime update of a committed room version failed.");
         }
-        return Results.Ok(room);
     }
 
     public async Task InviteAsync(Guid recipient, GameInviteView invite, CancellationToken ct)

@@ -30,10 +30,13 @@ public sealed partial class IdentityHttpTests
         var email = $"{username}@example.test";
         var password = IdentitySecrets.NewToken();
         var replacement = IdentitySecrets.NewToken();
+        var contact = new { email = $"manual-{email}", phone = "+1 202 555 0109" };
 
+        await Request(main, "/auth/register", HttpMethod.Post,
+            new { fullName = "Integration account", username, password, consentAccepted = true }, HttpStatusCode.BadRequest);
         var registration = new
         {
-            fullName = "Integration account", username, password, consentAccepted = true
+            fullName = "Integration account", username, password, consentAccepted = true, contact.email, contact.phone
         };
         var registered = await Request(main, "/auth/register", HttpMethod.Post, registration, HttpStatusCode.Created);
         Assert.Equal("pending", registered.GetProperty("status").GetString());
@@ -43,6 +46,10 @@ public sealed partial class IdentityHttpTests
         var accountId = account.GetProperty("id").GetGuid();
         Assert.Equal("main", account.GetProperty("mode").GetString());
         Assert.Equal("pending", account.GetProperty("status").GetString());
+        var profile = await Request(main, "/users/me");
+        Assert.Equal(contact.email, profile.GetProperty("contactEmail").GetString());
+        Assert.Equal(contact.phone, profile.GetProperty("contactPhone").GetString());
+        Assert.Null(profile.GetProperty("email").GetString());
         await Request(main, "/admin/password", HttpMethod.Post,
             new { currentPassword = password, newPassword = replacement }, HttpStatusCode.Forbidden);
         var extended = await Request(main, "/auth/extend", HttpMethod.Post, new { durationMinutes = 15 });
@@ -103,12 +110,11 @@ public sealed partial class IdentityHttpTests
         Assert.Empty(nextPage.GetProperty("items").EnumerateArray());
         await Request(admin, $"/admin/users/{accountId}", HttpMethod.Patch, new { status = "suspended" }, HttpStatusCode.Forbidden);
         await Request(admin, $"/admin/users/{accountId}/revoke-sessions", HttpMethod.Post, new { }, HttpStatusCode.Forbidden);
-        var contact = new { email = $"manual-{email}", phone = "+1 202 555 0109" };
-        await Request(second, "/users/me/contact-review", HttpMethod.Put, contact);
         await Request(second, $"/admin/users/{accountId}/contact-review", expected: HttpStatusCode.Forbidden);
         var reviewRoute = $"/admin/users/{accountId}/contact-review";
         var contactReview = await Request(admin, reviewRoute);
         Assert.Equal(contact.email, contactReview.GetProperty("email").GetString());
+        Assert.Equal(contact.phone, contactReview.GetProperty("phone").GetString());
         var firstReviewVersion = contactReview.GetProperty("reviewVersion").GetGuid();
         var replacementContact = new { contact.email, phone = "+1 202 555 0110" };
         await Request(second, "/users/me/contact-review", HttpMethod.Put, replacementContact);
@@ -230,6 +236,7 @@ public sealed partial class IdentityHttpTests
         var account = await db.Accounts.SingleAsync(account => account.Id == accountId);
         Assert.Null(account.EmailVerifiedAt);
         Assert.Null(account.EmailLookup);
+        Assert.Null(account.EmailCiphertext);
         account.EmailLookup = secrets.EmailLookup(email);
         account.EmailCiphertext = secrets.Protect(email, $"profile-email/{accountId}");
         account.Version = Guid.NewGuid();

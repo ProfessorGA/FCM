@@ -23,25 +23,30 @@ async function openAuth(path: string, delivery: { delivery: 'pickup' } | null = 
 }
 
 describe('public authentication', () => {
-  it('registers without contact details and explains that sign-in is available during review', async () => {
+  it('requires contact details at registration and explains that sign-in is available during review', async () => {
     const { harness, page, root, post } = await openAuth('/register');
     const dialog = root.querySelector('dialog')!;
     const showModal = vi.fn(() => { dialog.open = true; });
     Object.defineProperty(dialog, 'showModal', { value: showModal });
-    expect(root.querySelector('input[name="email"]')).toBeNull();
+    expect(root.querySelector('input[name="email"][type="email"][required]')).not.toBeNull();
+    expect(root.querySelector('input[name="phone"][type="tel"][required]')).not.toBeNull();
     expect(root.querySelector('a[href="/resend-verification"]')).toBeNull();
     page.fullName = '  Test Member  ';
     page.username = '  test-member  ';
+    page.email = '  member@example.test  ';
+    page.phone = '  +1 202 555 0109  ';
     page.password = 'only-for-this-test';
     page.consentAccepted = true;
     await page.submit();
     harness.detectChanges();
     expect(post).toHaveBeenCalledWith('/auth/register', {
-      fullName: 'Test Member', username: 'test-member', password: 'only-for-this-test', consentAccepted: true,
+      fullName: 'Test Member', username: 'test-member', email: 'member@example.test', phone: '+1 202 555 0109',
+      password: 'only-for-this-test', consentAccepted: true,
     });
     expect(showModal).toHaveBeenCalledOnce();
     expect(dialog.textContent).toContain('Admin approval pending');
     expect(dialog.textContent).toContain('You can sign in and use FCM now.');
+    expect(dialog.textContent).toContain('An Admin will review the phone number and email address you submitted.');
     expect(dialog.querySelector('a[href="/login"]')?.textContent).toContain('Continue to sign in');
   });
 

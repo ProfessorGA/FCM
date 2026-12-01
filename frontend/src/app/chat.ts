@@ -33,6 +33,7 @@ interface Message {
   clientOperationId: string;
   reactions: Reaction[];
   isRead: boolean;
+  isUnread: boolean;
 }
 interface ThreadPage { items: Message[]; nextCursor: string | null }
 interface PendingMessage {
@@ -82,16 +83,21 @@ export class Chat {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
   private readonly destroyed = inject(DestroyRef);
-  private readonly realtime = inject(Realtime);
+  readonly realtime = inject(Realtime);
   private readonly memory = inject(ChatMemory);
   readonly session = inject(SessionStore);
   readonly icons = { ArrowLeft, CircleHelp, Inbox, MessageCircle, Pin, Plus, Send, Settings2, Users, X };
-  readonly groupListOnly = this.route.snapshot.data['page'] === 'groups';
   readonly conversationId = signal(this.route.snapshot.paramMap.get('id'));
   readonly conversations = signal<Conversation[]>([]);
-  readonly filtered = computed(() => this.conversations().filter(item => !this.groupListOnly || this.isGroup(item)));
   readonly current = computed(() => this.conversations().find(item => item.id === this.conversationId()));
+  readonly groupTab = computed(() => {
+    const current = this.current();
+    return current ? this.isGroup(current) : this.route.snapshot.data['page'] === 'groups';
+  });
+  readonly filtered = computed(() => this.conversations().filter(item => this.isGroup(item) === this.groupTab()));
   readonly messages = signal<Message[]>([]);
+  readonly highlighted = signal<ReadonlySet<string>>(new Set());
+  readonly firstHighlighted = computed(() => this.messages().find(message => this.isHighlighted(message))?.id);
   readonly pending = computed(() => this.memory.pending().filter(message => message.conversationId === this.conversationId()));
   readonly pagination = signal<string | null>(null);
   readonly loading = signal(true);
@@ -188,9 +194,15 @@ export class Chat {
 
   isGroup(item: Conversation) { return item.kind.toLowerCase() === 'group'; }
   mine(item: Message) { return this.session.current()?.ownerId === item.senderId; }
+  isHighlighted(item: Message) { return !item.deletedAt && this.highlighted().has(item.id); }
   repliedTo(id: string) { return this.messages().find(message => message.id === id); }
   isRoomLink(body: string | null) { return !!body && /^\/join\/[A-HJ-NP-Z2-9]{7}$/i.test(body); }
   myRole() { return this.members().find(member => member.user.id === this.session.current()?.ownerId)?.role ?? ''; }
+
+  openConversation(item: Conversation) {
+    this.showConversations.set(false);
+    if (item.id === this.conversationId()) void this.refreshThread({ markRead: true, scroll: true }).catch(() => undefined);
+  }
 
   changeDraft(value: string) {
     this.draft = value;
@@ -390,6 +402,7 @@ export class Chat {
     this.conversationId.set(id);
     this.showConversations.set(!id);
     this.messages.set([]);
+    this.highlighted.set(new Set());
     this.pagination.set(null);
     this.reply.set(null);
     this.editing.set(null);
@@ -441,16 +454,21 @@ export class Chat {
     }
     if (this.conversationId() !== id || term !== this.activeQuery || sequence !== this.requestVersion) return;
     const hadItems = this.messages().length > 0;
+    const log = this.log()?.nativeElement;
+    const nearLatest = !!log && log.scrollHeight - log.scrollTop - log.clientHeight < 80;
     this.messages.update(previous => this.mergeMessages(previous, page.items));
     if (!hadItems) this.pagination.set(page.nextCursor);
     for (const message of page.items) this.memory.remove(message.clientOperationId);
-    if (options.markRead && !term) {
+    const unread = page.items.filter(message => message.isUnread && !message.deletedAt);
+    if (!term && unread.length) this.highlighted.update(previous => new Set([...previous, ...unread.map(message => message.id)]));
+    if (!term && (options.scroll || !hadItems)) this.scrollToLatest(true);
+    else if (nearLatest && options.markRead) this.scrollToLatest();
+    if (options.markRead && !term && unread.length && !this.showConversations() && document.visibilityState !== 'hidden') {
       try {
-        await this.api.post('/conversations/' + id + '/read');
-        if (this.conversationId() === id) this.conversations.update(items => items.map(item => item.id === id ? { ...item, unreadCount: 0 } : item));
+        await this.api.post('/conversations/' + id + '/read', { throughMessageId: page.items[0].id });
+        await Promise.allSettled([this.refreshLists(), this.realtime.refreshUnreadChats()]);
       } catch { /* A read receipt can be retried on reconnect. */ }
     }
-    if (options.scroll) this.scrollToLatest();
   }
 
   private mergeMessages(previous: Message[], incoming: Message[]) {
@@ -470,6 +488,7 @@ export class Chat {
   private clearThread() {
     this.stopTyping();
     this.messages.set([]);
+    this.highlighted.set(new Set());
     this.pagination.set(null);
     this.members.set([]);
     this.reply.set(null);
@@ -484,10 +503,16 @@ export class Chat {
     this.typingActive = false;
   }
 
-  private scrollToLatest() {
+  private scrollToLatest(preferFirstUnread = false) {
+    const id = this.conversationId();
     requestAnimationFrame(() => {
+      if (id !== this.conversationId() || this.showConversations()) return;
       const log = this.log()?.nativeElement;
-      if (log) log.scrollTop = log.scrollHeight;
+      if (!log) return;
+      const firstUnread = preferFirstUnread ? log.querySelector('.unread-divider') : null;
+      log.scrollTop = firstUnread
+        ? log.scrollTop + firstUnread.getBoundingClientRect().top - log.getBoundingClientRect().top - 8
+        : log.scrollHeight;
     });
   }
 

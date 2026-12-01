@@ -7,8 +7,12 @@
     <nav aria-label="Workspace">
       <p class="sidebar-label">{{mode() === 'main' ? 'YOUR SPACE' : mode() === 'demo' ? 'GAME SPACE' : mode() === 'super' ? 'ELEVATED ADMIN' : 'ADMIN CONSOLE'}}</p>
       @for (link of links(); track link.path) {
-        <a [routerLink]="link.path" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: link.exact ?? false }" ariaCurrentWhenActive="page" (click)="expanded.set(false)">
+        @let chats = link.path === '/app/chats';
+        <a [routerLink]="link.path" routerLinkActive #activeLink="routerLinkActive" [routerLinkActiveOptions]="{ exact: link.exact ?? false }"
+          [class.active]="activeLink.isActive || (chats && onGroupTab())" [attr.aria-current]="activeLink.isActive || (chats && onGroupTab()) ? 'page' : null"
+          [attr.aria-label]="chats ? chatsLabel() : null" (click)="expanded.set(false)">
           <lucide-icon [img]="link.icon" [size]="19" /> {{link.label}}
+          @if (chats && realtime.unreadChats().total; as unread) { <span class="chat-count nav-chat-count" aria-hidden="true">{{unread > 99 ? '99+' : unread}}</span> }
         </a>
       }
     </nav>
@@ -42,6 +46,10 @@
           <lucide-icon [img]="icons.LockKeyhole" [size]="15" /> <span>{{remaining()}}</span>
         </button>
         @if (mode() === 'main') {
+          <a class="icon-button notification-link mobile-chat-link" routerLink="/app/chats" [attr.aria-label]="chatsLabel()">
+            <lucide-icon [img]="icons.MessageCircle" [size]="20" />
+            @if (realtime.unreadChats().total; as unread) { <span class="unread-badge" aria-hidden="true">{{unread > 99 ? '99+' : unread}}</span> }
+          </a>
           <a class="icon-button notification-link" routerLink="/app/notifications" [attr.aria-label]="'Notifications' + (realtime.unreadNotifications() ? ', ' + realtime.unreadNotifications() + ' unread' : '')">
             <lucide-icon [img]="icons.Bell" [size]="20" />
             @if (realtime.unreadNotifications()) { <span class="unread-badge" aria-hidden="true">{{realtime.unreadNotifications()}}</span> }
@@ -84,6 +92,16 @@
       </section>
     }
     @if (message()) { <p class="shell-error notice error" role="alert">{{message()}}</p> }
+    @if (mode() === 'main') {
+      @if (incomingChat(); as notice) {
+        <div class="chat-notice">
+          <lucide-icon [img]="icons.MessageCircle" [size]="20" aria-hidden="true" />
+          <span role="status">New chat message</span>
+          <a class="text-button" [routerLink]="['/app/chats', notice.conversationId]" (click)="realtime.chatNotice.set(null)">Open chat</a>
+          <button class="icon-button" type="button" aria-label="Dismiss chat notification" (click)="realtime.chatNotice.set(null)"><lucide-icon [img]="icons.X" [size]="17" /></button>
+        </div>
+      }
+    }
     <main id="main-content" class="workspace-main"><router-outlet /></main>
   </div>
 </div>

@@ -14,7 +14,7 @@ public sealed record GamePlayerView(int Slot, string Nickname, bool Ready, bool 
 public sealed record GameRoomView(Guid Id, string Code, string GameId, long Version, string Status, bool Solo,
     GamePlayerView[] Players, int MySlot, int HostSlot, int? TurnSlot, DateTimeOffset? Deadline,
     int TurnSeconds, int GraceSeconds, GameView? State, int[] WinnerSlots, string? ResultReason,
-    DateTimeOffset UpdatedAt, DateTimeOffset ServerTime);
+    DateTimeOffset UpdatedAt, DateTimeOffset ServerTime, Guid? RematchRoomId);
 public sealed record GameInviteView(Guid Id, Guid RoomId, string GameId, string FromNickname, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt);
 public sealed record GameResumeView(string Ticket, DateTimeOffset ExpiresAt);
 public sealed record GameTotals(int Played, int Wins, int Losses, int Draws);
@@ -23,7 +23,7 @@ public sealed record AdminGameOverview(int OpenRooms, int CreatedIn24Hours, int 
 public sealed record AdminGameRoom(Guid Id, string GameId, string Status, long Version, int PlayerCount, DateTimeOffset UpdatedAt, DateTimeOffset? Deadline);
 public sealed record GameMaintenanceResult(int RoomsUpdated, int ExpiredTickets, int ClosedInvitations);
 
-public sealed class GameRequestException(int statusCode, string message) : Exception(message)
+public sealed class GameRequestException(int statusCode, string message, Exception? innerException = null) : Exception(message, innerException)
 {
     public int StatusCode { get; } = statusCode;
 }
@@ -52,20 +52,11 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
             throw Invalid("Select a 15–180 second turn timer, 2–60 minute lobby and 30–300 second reconnection grace period.");
 
         var now = Now;
-        if (await db.Rooms.CountAsync(room => (room.Status == Lobby || room.Status == Playing)
-            && room.UpdatedAt > now.AddHours(-2)
-            && room.Participants.Any(player => player.OwnerId == user.OwnerId && !player.Forfeited), ct) >= 10)
-            throw new GameRequestException(429, "Leave an active room before creating another.");
+        await RequireCreationCapacityAsync(user.OwnerId, now, ct);
 
         for (int attempt = 0; attempt < 3; attempt++)
         {
-            var room = NewRoom(game.Id, request, now);
-            room.Participants.Add(NewPlayer(room.Id, user, 0));
-            if (request.Solo && game.Id is not (GameCatalog.WordPuzzle or GameCatalog.MemoryMatch or GameCatalog.FriendsQuiz))
-                room.Participants.Add(new()
-                {
-                    Id = Guid.NewGuid(), RoomId = room.Id, Slot = 1, Nickname = "Computer", Ready = true
-                });
+            var room = NewRoom(game.Id, request, user, now);
             db.Rooms.Add(room);
 
             try
@@ -257,13 +248,46 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         return View(room, player.Slot, state);
     }
 
-    public async Task<GameRoomView> RematchAsync(GameIdentity user, Guid id, CancellationToken ct)
+    public async Task<(GameRoomView Room, long SourceVersion)> RematchAsync(GameIdentity user, Guid id, CancellationToken ct)
     {
-        var room = await FindAsync(id, ct);
-        _ = Player(room, user);
-        if (AdvanceDeadline(room)) await SaveAsync(ct);
-        if (room.Status != Complete) throw Conflict("Finish the game before requesting a rematch.");
-        return await CreateAsync(user, new(room.GameId, room.Solo, room.TurnSeconds, room.LobbyMinutes, room.GraceSeconds), ct);
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                var source = await FindAsync(id, ct);
+                _ = Player(source, user);
+                if (AdvanceDeadline(source)) await SaveAsync(ct);
+                if (source.Status != Complete) throw Conflict("Finish the game before requesting a rematch.");
+                if (source.Result?.Reason == "moderated") throw Conflict("This room was ended by a moderator.");
+
+                if (source.RematchRoomId is Guid rematchId)
+                {
+                    var existing = await FindAsync(rematchId, ct);
+                    if (AdvanceDeadline(existing)) await SaveAsync(ct);
+                    if (existing.Status != Expired)
+                    {
+                        if (existing.Status != Lobby && existing.Participants.All(player => player.OwnerId != user.OwnerId))
+                            throw Conflict("The rematch has already started. Create a new room to play another game.");
+                        return (await JoinRoomAsync(user, existing, null, ct), source.Version);
+                    }
+                }
+
+                var now = Now;
+                await RequireCreationCapacityAsync(user.OwnerId, now, ct);
+                var request = new CreateGameRoom(source.GameId, source.Solo, source.TurnSeconds, source.LobbyMinutes, source.GraceSeconds);
+                var next = NewRoom(source.GameId, request, user, now);
+                source.RematchRoomId = next.Id;
+                Touch(source);
+                db.Rooms.Add(next);
+                await SaveAsync(ct);
+                return (View(next, 0), source.Version);
+            }
+            catch (GameRequestException error) when (error.InnerException is DbUpdateException)
+            {
+                db.ChangeTracker.Clear();
+            }
+        }
+        throw Conflict("The rematch changed. Try opening it again.");
     }
 
     public async Task<GameResumeView> CreateResumeTicketAsync(GameIdentity user, Guid id, CancellationToken ct)
@@ -483,16 +507,31 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         return true;
     }
 
-    private static GameRoom NewRoom(string gameId, CreateGameRoom request, DateTimeOffset now)
+    private async Task RequireCreationCapacityAsync(Guid ownerId, DateTimeOffset now, CancellationToken ct)
+    {
+        if (await db.Rooms.CountAsync(room => (room.Status == Lobby || room.Status == Playing)
+            && room.UpdatedAt > now.AddHours(-2)
+            && room.Participants.Any(player => player.OwnerId == ownerId && !player.Forfeited), ct) >= 10)
+            throw new GameRequestException(429, "Leave an active room before creating another.");
+    }
+
+    private static GameRoom NewRoom(string gameId, CreateGameRoom request, GameIdentity user, DateTimeOffset now)
     {
         Span<char> code = stackalloc char[7];
         RandomNumberGenerator.GetItems(RoomAlphabet.AsSpan(), code);
-        return new()
+        var room = new GameRoom
         {
             Id = Guid.NewGuid(), Code = new string(code), GameId = gameId, Version = 1, Solo = request.Solo,
             TurnSeconds = request.TurnSeconds, GraceSeconds = request.GraceSeconds, LobbyMinutes = request.LobbyMinutes,
             CreatedAt = now, UpdatedAt = now, Deadline = now.AddMinutes(request.LobbyMinutes)
         };
+        room.Participants.Add(NewPlayer(room.Id, user, 0));
+        if (request.Solo && gameId is not (GameCatalog.WordPuzzle or GameCatalog.MemoryMatch or GameCatalog.FriendsQuiz))
+            room.Participants.Add(new GameParticipant
+            {
+                Id = Guid.NewGuid(), RoomId = room.Id, Slot = 1, Nickname = "Computer", Ready = true
+            });
+        return room;
     }
 
     private static GameParticipant NewPlayer(Guid roomId, GameIdentity user, int slot) => new()
@@ -629,7 +668,7 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         catch (DbUpdateException error) when (error is DbUpdateConcurrencyException ||
             error.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            throw Conflict("The room changed. Refresh and try again.");
+            throw new GameRequestException(409, "The room changed. Refresh and try again.", error);
         }
     }
 
@@ -643,7 +682,7 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
             room.Participants.OrderBy(row => row.Slot).Select(row => new GamePlayerView(row.Slot, row.Nickname, row.Ready, row.Forfeited, row.Bot)).ToArray(),
             mySlot, room.HostSlot, room.Status == Playing ? state?.TurnSlot : null, room.Deadline, room.TurnSeconds,
             room.GraceSeconds, state is null ? null : GameRules.View(room.GameId, state), state?.WinnerSlots ?? [],
-            room.Result?.Reason, room.UpdatedAt, Now);
+            room.Result?.Reason, room.UpdatedAt, Now, room.RematchRoomId);
     }
 
     private static GameInviteView InviteView(GameInvitation row, string gameId) =>

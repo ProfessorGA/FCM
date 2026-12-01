@@ -12,7 +12,7 @@ The script verifies the publisher checksums for Node.js and PostgreSQL before ex
 
 1. Open `FriendsPlatform.slnx` in Visual Studio. Set **FriendsPlatform.Api** as the startup project, select its launch profile, and press **F5**. Check [API readiness](http://localhost:8080/api/v1/health/ready).
 2. Open the repository root in VS Code. Run **Tasks: Run Task**, then **FCM: Install frontend dependencies** once after setup or a lockfile change. Run **FCM: Start frontend** for each development session.
-3. Open [FCM](http://localhost:4200), register a test account, and sign in. Use Profile to submit a phone number and email for an Admin to review. The Angular development proxy sends both API and SignalR traffic to port 8080.
+3. Open [FCM](http://localhost:4200), register a test account with an email address and phone number, and sign in. An Admin can review the contact details, and the account can use FCM while approval is pending. The Angular development proxy sends both API and SignalR traffic to port 8080.
 
 After reboot, run **FCM: Start PostgreSQL** from VS Code's task list before pressing **F5**. PowerShell 7 also supports `.\deployment\windows-dev.ps1 -StartDatabase` and `.\deployment\windows-dev.ps1 -StopDatabase`.
 

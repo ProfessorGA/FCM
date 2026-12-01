@@ -8,6 +8,41 @@ namespace FriendsPlatform.Tests.Games;
 public sealed class GamesPostgresTests
 {
     [GamesDatabaseFact]
+    public async Task BothPlayersCanJoinAndStartTheSameRematchAfterConcurrentRequests()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var (first, second, original) = await MakePlayingRoomAsync(options);
+            await using (var finishing = new GamesDbContext(options))
+            {
+                var rooms = new GameRoomService(finishing, TimeProvider.System);
+                Assert.Equal("complete", (await rooms.LeaveAsync(second, original.Id, default)).Status);
+            }
+
+            async Task<GameRoomView> Rematch(GameIdentity player)
+            {
+                await using var context = new GamesDbContext(options);
+                return (await new GameRoomService(context, TimeProvider.System).RematchAsync(player, original.Id, default)).Room;
+            }
+
+            var joined = await Task.WhenAll(Rematch(first), Rematch(second));
+            Assert.Equal(joined[0].Id, joined[1].Id);
+            Assert.NotEqual(original.Id, joined[0].Id);
+            Assert.Equal(404, (await Assert.ThrowsAsync<GameRequestException>(() => Rematch(MakePlayer("Stranger")))).StatusCode);
+
+            await using var reopened = new GamesDbContext(options);
+            var service = new GameRoomService(reopened, TimeProvider.System);
+            var id = joined[0].Id;
+            await service.ReadyAsync(first, id, true, default);
+            await service.ReadyAsync(second, id, true, default);
+            var host = joined[0].HostSlot == joined[0].MySlot ? first : second;
+            Assert.Equal("playing", (await service.StartAsync(host, id, default)).Status);
+            Assert.Equal(id, (await Rematch(second)).Id);
+            Assert.Equal(2, await reopened.Rooms.CountAsync());
+        });
+    }
+
+    [GamesDatabaseFact]
     public async Task ConcurrentMovesCommitOnceAndTheSameOperationCanBeRetriedAfterReconnect()
     {
         await WithDatabaseAsync(async options =>

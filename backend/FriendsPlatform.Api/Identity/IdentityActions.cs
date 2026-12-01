@@ -17,6 +17,9 @@ internal sealed class IdentityActions(
     {
         if (IdentityValidation.Register.Validate(input) is { IsValid: false } errors)
             return Results.ValidationProblem(errors.ToDictionary());
+        var contact = new ContactReviewInput(input.Email?.Trim() ?? "", input.Phone?.Trim() ?? "");
+        if (IdentityValidation.ContactReview.Validate(contact) is { IsValid: false } contactErrors)
+            return Results.ValidationProblem(contactErrors.ToDictionary());
 
         var normalized = Normalize(input.Username);
         if (await db.Accounts.AnyAsync(a => a.NormalizedUsername == normalized, cancellationToken))
@@ -31,10 +34,12 @@ internal sealed class IdentityActions(
         };
         account.OwnerId = account.Id;
         account.FullNameCiphertext = secrets.Protect(input.FullName.Trim(), $"profile-name/{account.Id}");
+        IdentityAccountActions.StoreContactForReview(account, contact, secrets, now);
         db.Accounts.Add(account);
         db.Credentials.Add(new IdentityCredential { AccountId = account.Id, PasswordHash = passwordHash });
         db.ConsentRecords.Add(new IdentityConsent { AccountId = account.Id, Version = ConsentVersion, RecordedAt = now });
         access.Audit(account.Id, "account.created");
+        access.Audit(account.Id, "account.contact-submitted");
 
         try
         {

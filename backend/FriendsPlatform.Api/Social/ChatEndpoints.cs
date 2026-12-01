@@ -13,6 +13,7 @@ internal static class ChatEndpoints
     internal static void Map(RouteGroupBuilder api)
     {
         api.MapGet("/conversations", List);
+        api.MapGet("/conversations/unread", Unread);
         api.MapGet("/conversations/events", Events);
         api.MapPost("/conversations/direct", CreateDirect);
         api.MapGet("/conversations/{id:guid}/messages", History);
@@ -51,13 +52,9 @@ internal static class ChatEndpoints
             .Where(m => membershipIds.Contains(m.ConversationId) && m.DeletedAt == null && (m.ExpiresAt == null || m.ExpiresAt > now))
             .GroupBy(m => m.ConversationId).Select(g => g.OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).First())
             .ToDictionaryAsync(m => m.ConversationId, ct);
-        var unread = await (from m in db.Messages
-            join member in db.Members on m.ConversationId equals member.ConversationId
-            where membershipIds.Contains(member.ConversationId) && member.UserId == own && m.SenderId != own
-                && m.DeletedAt == null && (m.ExpiresAt == null || m.ExpiresAt > now)
-                && m.CreatedAt >= member.JoinedAt && (member.ReadThrough == null || m.CreatedAt > member.ReadThrough)
-            group m by m.ConversationId into conversation
-            select new { Id = conversation.Key, Count = conversation.Count() }).ToDictionaryAsync(r => r.Id, r => r.Count, ct);
+        var unread = await UnreadMessages(db, own, now).Where(m => membershipIds.Contains(m.ConversationId))
+            .GroupBy(m => m.ConversationId).Select(group => new { Id = group.Key, Count = group.Count() })
+            .ToDictionaryAsync(row => row.Id, row => row.Count, ct);
 
         return Results.Ok(memberships.Select(x =>
         {
@@ -75,6 +72,23 @@ internal static class ChatEndpoints
                 room.RetentionHours, room.ArchivedAt, x.member.Role
             };
         }));
+    }
+
+    private static IQueryable<ChatMessage> UnreadMessages(SocialDbContext db, Guid userId, DateTimeOffset now) =>
+        from member in db.Members.AsNoTracking()
+        join message in db.Messages.AsNoTracking() on member.ConversationId equals message.ConversationId
+        where member.UserId == userId && member.LeftAt == null && message.SenderId != userId
+            && message.DeletedAt == null && (message.ExpiresAt == null || message.ExpiresAt > now)
+            && message.CreatedAt >= member.JoinedAt && (member.ReadThrough == null || message.CreatedAt > member.ReadThrough)
+        select message;
+
+    private static async Task<IResult> Unread(ClaimsPrincipal user, SocialDbContext db, CancellationToken ct)
+    {
+        var totals = await (from message in UnreadMessages(db, user.Identity(), SocialModule.Now)
+            join room in db.Conversations.AsNoTracking() on message.ConversationId equals room.Id
+            group message by room.Kind into chats
+            select new { Kind = chats.Key, Count = chats.Count() }).ToDictionaryAsync(row => row.Kind, row => row.Count, ct);
+        return Results.Ok(new { Total = totals.Values.Sum(), Direct = totals.GetValueOrDefault("direct"), Group = totals.GetValueOrDefault("group") });
     }
 
     private static async Task<IResult> CreateDirect(
@@ -110,12 +124,12 @@ internal static class ChatEndpoints
         var member = await db.ActiveMembers(id).AsNoTracking().SingleOrDefaultAsync(a => a.UserId == user.Identity(), ct);
         return member is null
             ? Results.NotFound()
-            : await HistoryPage(db, identity, protection, id, user.Identity(), member.JoinedAt, before, q, ct);
+            : await HistoryPage(db, identity, protection, id, user.Identity(), member.JoinedAt, before, q, ct, member);
     }
 
     internal static async Task<IResult> HistoryPage(
         SocialDbContext db, IdentityDbContext identity, SocialProtection protection, Guid id, Guid viewer,
-        DateTimeOffset joined, string? before, string? q, CancellationToken ct)
+        DateTimeOffset joined, string? before, string? q, CancellationToken ct, ConversationMember? member = null)
     {
         if (!SocialModule.ParseCursor(before, out var timestamp, out var messageId) || q?.Length > 100)
             return SocialModule.Invalid("Invalid cursor or search term.");
@@ -131,7 +145,7 @@ internal static class ChatEndpoints
         var rows = term.Length == 0 ? window : window
             .Where(m => m.DeletedAt == null && protection.Decrypt(m.Body, m.Id).Contains(term, StringComparison.OrdinalIgnoreCase))
             .ToArray();
-        var items = await FormatMessages(rows, viewer, db, identity, protection, ct);
+        var items = await FormatMessages(rows, viewer, db, identity, protection, ct, member);
         return Results.Ok(new
         {
             Items = items,
@@ -180,7 +194,7 @@ internal static class ChatEndpoints
         await Broadcast(db, id, "MessageCreated", now, ct);
         await QueueChatPush(db, id, own, now, ct);
         var people = await FriendEndpoints.People(identity, [own], ct);
-        return Results.Created($"/api/v1/conversations/{id}/messages", Format(message, people, [], own, false, protection));
+        return Results.Created($"/api/v1/conversations/{id}/messages", Format(message, people, [], own, false, false, protection));
     }
 
     private static async Task<IResult> Edit(
@@ -254,14 +268,21 @@ internal static class ChatEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> Read(ClaimsPrincipal user, SocialDbContext db, Guid id, CancellationToken ct)
+    private static async Task<IResult> Read(ClaimsPrincipal user, SocialDbContext db, Guid id, ReadInput? input, CancellationToken ct)
     {
         var own = user.Identity();
         var member = await db.ActiveMembers(id).SingleOrDefaultAsync(m => m.UserId == own, ct);
         if (member == null)
             return Results.NotFound();
-        var visibleThrough = await db.Messages.Where(m => m.ConversationId == id && m.CreatedAt >= member.JoinedAt)
-            .MaxAsync(m => (DateTimeOffset?)m.CreatedAt, ct);
+        var visible = db.Messages.Where(m => m.ConversationId == id && m.CreatedAt >= member.JoinedAt);
+        DateTimeOffset? visibleThrough;
+        if (input?.ThroughMessageId is Guid through)
+        {
+            visibleThrough = await visible.Where(m => m.Id == through).Select(m => (DateTimeOffset?)m.CreatedAt).SingleOrDefaultAsync(ct);
+            if (visibleThrough == null) return Results.NotFound();
+        }
+        else
+            visibleThrough = await visible.MaxAsync(m => (DateTimeOffset?)m.CreatedAt, ct);
         if (visibleThrough != null && (member.ReadThrough == null || visibleThrough > member.ReadThrough))
         {
             member.ReadThrough = visibleThrough;
@@ -334,7 +355,8 @@ internal static class ChatEndpoints
     }
 
     private static async Task<MessageDto[]> FormatMessages(
-        ChatMessage[] rows, Guid viewer, SocialDbContext db, IdentityDbContext identity, SocialProtection protection, CancellationToken ct)
+        ChatMessage[] rows, Guid viewer, SocialDbContext db, IdentityDbContext identity, SocialProtection protection,
+        CancellationToken ct, ConversationMember? member = null)
     {
         if (rows.Length == 0)
             return [];
@@ -345,15 +367,17 @@ internal static class ChatEndpoints
         var readThrough = await db.ActiveMembers(rows[0].ConversationId).Where(m => m.UserId != viewer)
             .MaxAsync(m => m.ReadThrough, ct);
         return rows.Select(r => Format(r, users, reactions[r.Id], viewer,
-            r.SenderId == viewer && r.CreatedAt <= readThrough, protection)).ToArray();
+            r.SenderId == viewer && r.CreatedAt <= readThrough,
+            member != null && r.SenderId != viewer && r.DeletedAt == null &&
+                (member.ReadThrough == null || r.CreatedAt > member.ReadThrough), protection)).ToArray();
     }
 
     private static MessageDto Format(ChatMessage row, IReadOnlyDictionary<Guid, PersonDto> people,
-        IEnumerable<MessageReaction> reactions, Guid viewer, bool read, SocialProtection protection) =>
+        IEnumerable<MessageReaction> reactions, Guid viewer, bool read, bool unread, SocialProtection protection) =>
         new(row.Id, row.ConversationId, row.SenderId, people.GetValueOrDefault(row.SenderId)?.DisplayName ?? "Member",
             row.DeletedAt != null || row.ExpiresAt <= SocialModule.Now ? "" : protection.Decrypt(row.Body, row.Id), row.CreatedAt,
             row.EditedAt, row.DeletedAt, row.ReplyToId, row.ClientOperationId,
-            reactions.GroupBy(r => r.Emoji).Select(g => new ReactionDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer))).ToArray(), read);
+            reactions.GroupBy(r => r.Emoji).Select(g => new ReactionDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer))).ToArray(), read, unread);
 
     private static ConversationMember Member(Guid room, Guid user, string role, DateTimeOffset now) =>
         new() { ConversationId = room, UserId = user, Role = role, JoinedAt = now };
@@ -546,6 +570,7 @@ internal static class ChatEndpoints
     private sealed record EditInput(string? Body);
     private sealed record ReactionInput(string? Emoji);
     private sealed record PinInput(bool Pinned);
+    private sealed record ReadInput(Guid? ThroughMessageId);
     private sealed record InviteInput(bool Accept);
     private sealed record RoleInput(string? Role);
     private sealed record RetentionInput(int? RetentionHours);
@@ -563,5 +588,5 @@ internal static class ChatEndpoints
     private sealed record ReactionDto(string Emoji, int Count, bool Mine);
     private sealed record MessageDto(Guid Id, Guid ConversationId, Guid SenderId, string SenderName, string Body,
         DateTimeOffset CreatedAt, DateTimeOffset? EditedAt, DateTimeOffset? DeletedAt, Guid? ReplyToId,
-        Guid ClientOperationId, ReactionDto[] Reactions, bool IsRead);
+        Guid ClientOperationId, ReactionDto[] Reactions, bool IsRead, bool IsUnread);
 }

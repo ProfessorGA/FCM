@@ -223,7 +223,8 @@
                 <p class="muted">{{ active.resultReason === 'forfeit' ? 'A player forfeited the game.' : 'A player ran out of reconnection time.' }}</p>
               }
               @if (active.status === 'complete' && active.resultReason !== 'moderated') {
-                <div><button type="button" class="button button-primary" (click)="rematch()" [disabled]="busy()">Start a rematch</button></div>
+                <div><button type="button" class="button button-primary" (click)="rematch()" [disabled]="busy()">{{ active.rematchRoomId ? 'Join rematch' : 'Start a rematch' }}</button></div>
+                @if (!active.solo) { <p class="muted">Players from this game can join the same rematch lobby from this result screen.</p> }
               }
             </div>
           }

@@ -11,11 +11,10 @@ public sealed partial class IdentityHttpTests
         var email = $"{username}@example.test";
         var password = Infrastructure.Identity.IdentitySecrets.NewToken();
         await Request(requester, "/auth/register", HttpMethod.Post,
-            new { fullName = "Erasure fixture", username, password, consentAccepted = true },
+            new { fullName = "Erasure fixture", username, password, email, phone = "+1 202 555 0113", consentAccepted = true },
             HttpStatusCode.Created);
         var signedIn = await Login(requester, username, password);
         var owner = signedIn.GetProperty("id").GetGuid();
-        await Request(requester, "/users/me/contact-review", HttpMethod.Put, new { email, phone = "+1 202 555 0113" });
         await SeedPrivacyPasskeysAsync(requester, password);
 
         await Request(remaining, "/friends/requests", HttpMethod.Post, new { username }, HttpStatusCode.Created);

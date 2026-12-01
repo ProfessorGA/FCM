@@ -92,6 +92,13 @@
     }
     @case ('notifications') {
       <div class="stack">
+        @if (realtime.unreadChats().total; as unread) {
+          <section class="card stack-tight" aria-labelledby="unread-notification-heading">
+            <h2 id="unread-notification-heading">Unread chats</h2>
+            <p role="status">{{unread}} unread {{unread === 1 ? 'message' : 'messages'}}</p>
+            <div><a class="button" routerLink="/app/chats">Open chats</a></div>
+          </section>
+        }
         @if (groupInvites().length) {
           <section class="card stack-tight"><h2>Group invitations</h2>
             @for (invite of groupInvites(); track invite.id) {
@@ -105,7 +112,7 @@
         <section class="card divider-list" aria-label="Account notifications">
           @for (item of notifications(); track item.id) {
             <div class="list-row"><span class="feature-icon violet"><lucide-icon [img]="icons.Bell" [size]="19" /></span><div class="grow"><strong>{{readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div>@if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }</div>
-          } @empty { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> }
+          } @empty { @if (!realtime.unreadChats().total) { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> } }
         </section>
       </div>
     }

@@ -126,7 +126,7 @@ describe('trusted device chat history', () => {
       get: vi.fn(async (path: string) => {
         if (!trusted) throw new HttpErrorResponse({ status: 403 });
         if (path.endsWith('/messages')) {
-          return { items: [{ id: 'm-one', senderId: 'peer', senderName: 'Peer', createdAt: time, body: message, reactions: [] }], nextCursor: null };
+          return { items: [{ id: 'm-one', senderId: 'peer', senderName: 'Peer', createdAt: time, body: message, reactions: [], isUnread: true }], nextCursor: null };
         }
         return [{ id: routeId, title: 'The group', kind: 'group', lastMessage: message, unreadCount: 0, archivedAt: archived ? time : null }];
       }),
@@ -138,7 +138,7 @@ describe('trusted device chat history', () => {
         provideRouter([]), { provide: Api, useValue: api },
         { provide: ActivatedRoute, useValue: { paramMap: of(params), snapshot: { data: {}, paramMap: params } } },
         { provide: SessionStore, useValue: { current: signal({ id: 'account-one', ownerId: 'account-one' }) } },
-        { provide: Realtime, useValue: { syncWith: () => () => {}, event: signal(null) } },
+        { provide: Realtime, useValue: { syncWith: () => () => {}, event: signal(null), unreadChats: signal({ total: 1, direct: 0, group: 1 }), refreshUnreadChats: vi.fn().mockResolvedValue(undefined) } },
       ],
     });
     const fixture = TestBed.createComponent(Chat);
@@ -146,6 +146,8 @@ describe('trusted device chat history', () => {
     await fixture.componentInstance.reload();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).toContain(message);
+    expect(fixture.nativeElement.querySelector('.unread-divider')?.textContent).toContain('New messages');
+    expect(fixture.nativeElement.querySelector('.new-message')?.textContent).toContain(message);
     expect(fixture.nativeElement.querySelector('#new-message')).not.toBeNull();
     archived = true;
     await fixture.componentInstance.reload();

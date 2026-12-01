@@ -93,12 +93,13 @@ export class AuthPage {
   readonly minPasswordLength = this.isLogin ? 1 : 12;
   readonly canUsePasskey = this.kind === 'login' && passkeysSupported();
   readonly registrationTitle = 'Admin approval pending';
-  readonly registrationNextSteps = 'You can sign in and use FCM now. Add your phone number and email in your profile for review.';
+  readonly registrationNextSteps = 'You can sign in and use FCM now. An Admin will review the phone number and email address you submitted.';
   private readonly passkeyRequest = new AbortController();
   username = '';
   password = '';
   fullName = '';
   email = '';
+  phone = '';
   consentAccepted = false;
   duration = '60';
   customMinutes = 90;
@@ -156,6 +157,7 @@ export class AuthPage {
         case 'register': {
           await this.api.post('/auth/register', {
             fullName: this.fullName.trim(), username: this.username.trim(),
+            email: this.email.trim(), phone: this.phone.trim(),
             password: this.password, consentAccepted: this.consentAccepted,
           });
           this.success.set(this.registrationTitle);
@@ -233,6 +235,7 @@ export class AuthPage {
       @switch (kind()) {
         @case ('privacy') {
           <p class="kicker">Your account</p><h1>Privacy &amp; consent</h1>
+          <section><h2>Account review</h2><p>Authorized administrators can view the email address and phone number you submit for manual account review.</p></section>
           <section><h2>Chats and rooms</h2><p>FCM processes chat messages on the server to deliver, store and search messages. Authorized Super Admins can review private chat content for safety and support. Access is audited. People in the conversation may keep their own copies.</p></section>
           <section><h2>Activity and analytics</h2><p>Essential logs keep sign-in and the service working. Optional analytics are limited to activity within FCM and require your consent. Guest detail is retained for 7 days and registered detail for 30 days. Aggregates may be kept longer.</p></section>
           @if (!session.current()) {
@@ -252,7 +255,7 @@ export class AuthPage {
         }
         @case ('help') {
           <p class="kicker">Support</p><h1>Help with FCM</h1>
-          <section><h2>Access your account</h2><p>Choose a username and password to create an account, then sign in and use FCM. Add your phone number and email in your profile for Admin review.</p><a routerLink="/forgot-password">Reset your password with a verified email</a></section>
+          <section><h2>Access your account</h2><p>Enter your phone number and email when you register for Admin review. Sign in with your username and password and use FCM while approval is pending.</p><a routerLink="/forgot-password">Reset your password with a verified email</a></section>
           <section><h2>Join a game</h2><p>Open Games after signing in and enter the room code your friend shared. The same link works with either eligible credential.</p></section>
           <section><h2>When the server wakes up</h2><p>Sign-in and chat can take longer after the service has been idle. Keep the page open while it connects and retry any failed messages using their existing draft in the conversation.</p></section>
           <a class="button" routerLink="/app/help">Open support</a>

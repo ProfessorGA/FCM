@@ -30,8 +30,12 @@
         @if (kind === 'register' || isLogin) {
           <label>Username<input name="username" autocomplete="username" pattern="[a-zA-Z][a-zA-Z0-9_.\-]{2,29}" maxlength="30" [(ngModel)]="username" required spellcheck="false" autocapitalize="none"></label>
         }
-        @if (kind === 'resend' || kind === 'forgot') {
-          <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" [(ngModel)]="email" required></label>
+        @if (kind === 'register' || kind === 'resend' || kind === 'forgot') {
+          <label>Email address<input name="email" type="email" autocomplete="email" maxlength="254" [(ngModel)]="email" email required></label>
+        }
+        @if (kind === 'register') {
+          <label>Phone number<input name="phone" type="tel" autocomplete="tel" maxlength="32" [(ngModel)]="phone" aria-describedby="registration-contact-hint" required></label>
+          <p id="registration-contact-hint" class="help-text">An Admin will review your email and phone number after you register.</p>
         }
         @if (hasPassword) {
           <label>Password<input name="password" type="password" [autocomplete]="isLogin ? 'current-password' : 'new-password'" [minlength]="minPasswordLength" maxlength="128" [(ngModel)]="password" required></label>

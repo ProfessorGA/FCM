@@ -14,7 +14,6 @@ const mainNavigation = [
   { label: 'Overview', path: '/app', icon: LayoutGrid, exact: true },
   { label: 'Chats', path: '/app/chats', icon: MessageCircle },
   { label: 'Friends', path: '/app/friends', icon: Users },
-  { label: 'Groups', path: '/app/groups', icon: Globe2 },
   { label: 'Games', path: '/app/games', icon: Gamepad2 },
   { label: 'Invitations', path: '/app/invitations', icon: Ticket },
 ];
@@ -66,7 +65,7 @@ export class Shell {
     return mode === 'main' ? mainNavigation : mode === 'demo' ? demoNavigation : adminNav(mode);
   });
   readonly tools = mainTools;
-  readonly icons = { Activity, Bell, Compass, DoorOpen, LockKeyhole, Menu, Monitor, Palette, Search, Shield, Sparkles, X };
+  readonly icons = { Activity, Bell, Compass, DoorOpen, LockKeyhole, Menu, MessageCircle, Monitor, Palette, Search, Shield, Sparkles, X };
   readonly nowLabel = computed(() => {
     const state = this.realtime.state();
     return ({
@@ -86,11 +85,35 @@ export class Shell {
   extendMinutes = 15;
 
   constructor() {
-    if (this.mode() === 'main') void this.realtime.refreshUnreadNotifications().catch(() => undefined);
+    if (this.mode() === 'main') {
+      void this.realtime.refreshUnreadNotifications().catch(() => undefined);
+      void this.realtime.refreshUnreadChats().catch(() => undefined);
+    }
+    effect(onCleanup => {
+      if (this.mode() !== 'main' || !this.realtime.chatNotice()) return;
+      const timer = setTimeout(() => this.realtime.chatNotice.set(null), 8000);
+      onCleanup(() => clearTimeout(timer));
+    });
     effect(() => {
       const remaining = this.session.milliseconds();
       if (remaining > 0 && remaining <= 120000) this.extendOpen.set(true);
     });
+  }
+
+  chatsLabel() {
+    const total = this.realtime.unreadChats().total;
+    return total ? `Chats, ${total} unread` : 'Chats';
+  }
+
+  onGroupTab() { return this.routeIs('/app/groups'); }
+
+  incomingChat() {
+    const notice = this.realtime.chatNotice();
+    return notice && !this.routeIs('/app/chats/' + notice.conversationId) ? notice : null;
+  }
+
+  private routeIs(url: string) {
+    return this.router.isActive(url, { paths: 'exact', queryParams: 'ignored', matrixParams: 'ignored', fragment: 'ignored' });
   }
 
   @HostListener('document:keydown', ['$event'])

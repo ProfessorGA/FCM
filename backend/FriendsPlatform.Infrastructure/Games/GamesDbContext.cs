@@ -34,6 +34,7 @@ public sealed class GameRoom
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public DateTimeOffset? Deadline { get; set; }
+    public Guid? RematchRoomId { get; set; }
     public List<GameParticipant> Participants { get; set; } = [];
     public GameSnapshot? Snapshot { get; set; }
     public GameResult? Result { get; set; }
@@ -160,8 +161,10 @@ public sealed class GamesDbContext(DbContextOptions<GamesDbContext> options) : D
             entity.Property(row => row.Status).HasMaxLength(12);
             entity.Property(row => row.Version).IsConcurrencyToken();
             entity.HasIndex(row => row.Code).IsUnique();
+            entity.HasIndex(row => row.RematchRoomId).IsUnique();
             entity.HasIndex(row => new { row.Status, row.Deadline });
             entity.HasIndex(row => new { row.UpdatedAt, row.Id });
+            entity.HasOne<GameRoom>().WithMany().HasForeignKey(row => row.RematchRoomId).OnDelete(DeleteBehavior.SetNull);
             entity.HasOne<GameDefinitionRow>().WithMany().HasForeignKey(row => row.GameId)
                 .HasPrincipalKey(row => row.Slug).OnDelete(DeleteBehavior.Restrict);
         });

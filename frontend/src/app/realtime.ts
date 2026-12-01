@@ -10,6 +10,9 @@ const events = [
 ];
 
 export interface RealtimeEvent { name: string; payload: unknown; received: number }
+interface UnreadChats { total: number; direct: number; group: number }
+const noUnreadChats: UnreadChats = { total: 0, direct: 0, group: 0 };
+const unreadChatEvents = new Set(['MessageCreated', 'MessageDeleted', 'ReadReceiptUpdated', 'ConversationChanged']);
 function sessionKey(active: Session | null) {
   return active?.sessionId ?? active?.id ?? '';
 }
@@ -30,12 +33,17 @@ export class Realtime {
   private syncRevision = 0;
   private attempts = 0;
   private changedDuringSync = false;
+  private unreadRevision = 0;
+  private unreadTimer?: ReturnType<typeof setTimeout>;
+  private incomingConversation: string | null = null;
   private syncListeners = new Map<() => Promise<void>, string>();
   private memberships = new Map<SubscriptionKind, Set<string>>();
   readonly state = signal<ConnectionState>('connecting');
   readonly event = signal<RealtimeEvent | null>(null);
   readonly presence = signal<Record<string, boolean>>({});
   readonly unreadNotifications = signal(0);
+  readonly unreadChats = signal<UnreadChats>(noUnreadChats);
+  readonly chatNotice = signal<{ conversationId: string } | null>(null);
 
   constructor() {
     this.activeKey = sessionKey(this.session.current());
@@ -49,6 +57,11 @@ export class Realtime {
       this.event.set(null);
       this.presence.set({});
       this.unreadNotifications.set(0);
+      this.unreadRevision++;
+      clearTimeout(this.unreadTimer);
+      this.incomingConversation = null;
+      this.unreadChats.set(noUnreadChats);
+      this.chatNotice.set(null);
       this.attempts = 0;
       if (!id) this.state.set('expired');
       void this.stop().then(() => this.start());
@@ -110,6 +123,33 @@ export class Realtime {
     this.unreadNotifications.set(items.filter(item => !item.readAt).length);
   }
 
+  async refreshUnreadChats() {
+    const active = this.session.current();
+    if (active?.mode !== 'main') return;
+    const revision = ++this.unreadRevision;
+    let summary: UnreadChats;
+    try {
+      summary = await this.api.get<UnreadChats>('/conversations/unread');
+    } catch (error) {
+      if (!(error instanceof HttpErrorResponse) || error.status !== 403) throw error;
+      summary = noUnreadChats;
+    }
+    if (revision !== this.unreadRevision || sessionKey(this.session.current()) !== sessionKey(active)) return;
+    const previous = this.unreadChats();
+    const conversationId = this.incomingConversation;
+    this.incomingConversation = null;
+    this.unreadChats.set(summary);
+    if (conversationId && summary.total > previous.total) this.chatNotice.set({ conversationId });
+    if (!summary.total) this.chatNotice.set(null);
+  }
+
+  private scheduleUnreadChats(conversationId?: string) {
+    if (this.session.current()?.mode !== 'main') return;
+    if (conversationId) this.incomingConversation = conversationId;
+    clearTimeout(this.unreadTimer);
+    this.unreadTimer = setTimeout(() => void this.refreshUnreadChats().catch(() => { this.incomingConversation = null; }), 140);
+  }
+
   private canStart() {
     return this.activeKey !== '' && navigator.onLine && document.visibilityState !== 'hidden';
   }
@@ -150,6 +190,9 @@ export class Realtime {
           return;
         }
         if (name === 'NotificationCreated') void this.refreshUnreadNotifications().catch(() => undefined);
+        if (unreadChatEvents.has(name)) {
+          this.scheduleUnreadChats(name === 'MessageCreated' && typeof payload?.conversationId === 'string' ? payload.conversationId : undefined);
+        }
         this.event.set({ name, payload, received: performance.now() });
       });
     }
@@ -238,7 +281,7 @@ export class Realtime {
       if (!(error instanceof HttpErrorResponse) || error.status !== 403) throw error;
       if (current()) this.cursor = null;
     }
-    if (current()) await this.refreshUnreadNotifications();
+    if (current()) await Promise.all([this.refreshUnreadNotifications(), this.refreshUnreadChats().catch(() => undefined)]);
   }
 
   private async refreshOpenViews() {

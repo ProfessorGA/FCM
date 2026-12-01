@@ -46,6 +46,7 @@ interface GameState {
 interface Room {
   id: string;
   code: string;
+  rematchRoomId?: string | null;
   gameId: string;
   version: number;
   status: 'lobby' | 'playing' | 'complete' | 'expired';

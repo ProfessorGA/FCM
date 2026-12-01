@@ -163,18 +163,20 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 continue;
             }
             var subscriptions = await db.PushSubscriptions.Where(s => s.UserId == job.UserId).Take(8).ToArrayAsync(ct);
+            var destination = job.Category == "messages" && job.ConversationId is Guid chatId
+                ? $"/app/chats/{chatId:D}" : "/app/notifications";
             var payload = JsonSerializer.Serialize(new
             {
                 notification = new
                 {
                     title = "Friends Platform",
-                    body = "You have a new notification.",
-                    tag = job.Id.ToString("N"),
+                    body = job.Category == "messages" ? "You have a new chat message." : "You have a new notification.",
+                    tag = job.ConversationId is Guid chat ? $"fcm-chat-{chat:N}" : job.Id.ToString("N"),
                     data = new
                     {
                         onActionClick = new
                         {
-                            @default = new { operation = "navigateLastFocusedOrOpen", url = "/app/notifications" }
+                            @default = new { operation = "navigateLastFocusedOrOpen", url = destination }
                         }
                     }
                 }

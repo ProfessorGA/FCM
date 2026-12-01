@@ -2,7 +2,7 @@ using FluentValidation;
 
 namespace FriendsPlatform.Api.Identity;
 
-public sealed record RegisterInput(string FullName, string Username, string Password, bool ConsentAccepted);
+public sealed record RegisterInput(string FullName, string Username, string Password, bool ConsentAccepted, string? Email, string? Phone);
 public sealed record LoginInput(string Username, string Password, int DurationMinutes, string? Code = null);
 public sealed record MfaSetupInput(string Password);
 public sealed record MfaConfirmInput(string Password, string Code);

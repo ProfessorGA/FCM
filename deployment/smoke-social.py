@@ -48,14 +48,18 @@ class Api:
 
 
 def account(api, name, password):
+    email, phone = f"{name}@example.test", "+1 202 555 0140"
     _, registration = api.post("/auth/register", {
         "fullName": f"Test {name}", "username": name,
+        "email": email, "phone": phone,
         "password": password, "consentAccepted": True,
     }, 201)
     assert registration["status"] == "pending"
     person = api.login(name, password)
     assert person["mode"] == "main" and person["status"] == "pending"
-    return api.get("/users/me")["id"] if "id" in api.get("/users/me") else person["ownerId"]
+    profile = api.get("/users/me")
+    assert profile["contactEmail"] == email and profile["contactPhone"] == phone
+    return profile["id"]
 
 
 def run(origin):
@@ -94,11 +98,21 @@ def run(origin):
 
     message = second.get(message_path)["items"]
     assert len(message) == 1 and message[0]["body"] == payload["body"]
+    assert message[0]["isUnread"] and not first.get(message_path)["items"][0]["isUnread"]
     event = second.get(f"/conversations/events?after={initial_cursor}")
     assert any(item["kind"] == "MessageCreated" and item["conversationId"] == direct for item in event["items"])
     assert second.get("/conversations")[0]["unreadCount"] == 1
-    second.post(direct_path + "/read", {}, 204)
-    assert first.get(message_path)["items"][0]["isRead"]
+    assert second.get("/conversations/unread") == {"total": 1, "direct": 1, "group": 0}
+    next_message = first.post(message_path, {"body": "Arrived after the first message was shown", "clientOperationId": str(uuid4())}, 201)[1]
+    read_path = direct_path + "/read"
+    second.post(read_path, {"throughMessageId": str(uuid4())}, 404)
+    second.post(read_path, {"throughMessageId": committed}, 204)
+    assert second.get("/conversations/unread") == {"total": 1, "direct": 1, "group": 0}
+    remaining = {item["id"]: item for item in second.get(message_path)["items"]}
+    assert remaining[next_message["id"]]["isUnread"] and not remaining[committed]["isUnread"]
+    assert next(item for item in first.get(message_path)["items"] if item["id"] == committed)["isRead"]
+    second.request("POST", read_path, expected=(204,))
+    assert second.get("/conversations/unread") == {"total": 0, "direct": 0, "group": 0}
     first.request("PATCH", f"/messages/{committed}", {"body": "Edited acceptance message"}, (204,))
     second.post(f"/messages/{committed}/reactions", {"emoji": "👍"}, 204)
     item = first.get(message_path + "?q=Edited")["items"][0]
@@ -106,7 +120,7 @@ def run(origin):
     first.request("PUT", direct_path + "/preferences", {"pinned": True}, (204,))
     assert first.get("/conversations")[0]["isPinned"]
     first.request("DELETE", f"/messages/{committed}", expected=(204,))
-    assert second.get(message_path)["items"][0]["deletedAt"]
+    assert next(item for item in second.get(message_path)["items"] if item["id"] == committed)["deletedAt"]
     assert not second.get(message_path + "?q=Edited")["items"]
 
     group = first.post("/groups", {"title": "Acceptance group", "memberIds": [ben_id],
@@ -118,8 +132,10 @@ def run(origin):
     assert not second.get(f"/conversations/{group}/messages")["items"]
     first.post(f"/conversations/{group}/messages", {"body": "After joining", "clientOperationId": str(uuid4())}, 201)
     assert second.get(f"/conversations/{group}/messages")["items"][0]["body"] == "After joining"
+    assert second.get("/conversations/unread") == {"total": 1, "direct": 0, "group": 1}
     first.request("DELETE", f"/groups/{group}/members/{ben_id}", expected=(204,))
     second.request("GET", f"/conversations/{group}/messages", expected=(404,))
+    assert second.get("/conversations/unread") == {"total": 0, "direct": 0, "group": 0}
 
     demo = f"demo{suffix}"
     first.post("/auth/demo", {"username": demo, "password": password, "displayName": "Test Demo"}, 200, 201, 204)

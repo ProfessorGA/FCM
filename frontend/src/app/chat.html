@@ -1,5 +1,5 @@
 <header class="page-head chat-page-head">
-  <div><h1>{{groupListOnly ? 'Groups' : 'Chats'}}</h1><p>{{groupListOnly ? 'Keep the whole crew in the loop.' : 'Catch up with the people in your circle.'}}</p></div>
+  <div><h1>Chats</h1><p>Catch up with the people in your circle.</p></div>
   <button class="button" type="button" [disabled]="historyRestricted()" (click)="openCreate()" [attr.aria-expanded]="groupCreate()"><lucide-icon [img]="icons.Plus" [size]="17" /> New group</button>
 </header>
 @if (historyRestricted()) {
@@ -32,19 +32,27 @@
 }
 <div class="chat-layout" [class.show-conversations]="showConversations()">
   <aside class="chat-sidebar" aria-label="Conversations">
-    <div class="chat-list-head"><h2>{{groupListOnly ? 'Your groups' : 'Conversations'}}</h2><a class="icon-button" routerLink="/app/friends" aria-label="Find a friend to message"><lucide-icon [img]="icons.Users" [size]="18" /></a></div>
+    <div class="chat-list-head"><h2>Conversations</h2><a class="icon-button" routerLink="/app/friends" aria-label="Find a friend to message"><lucide-icon [img]="icons.Users" [size]="18" /></a></div>
+    <nav class="chat-tabs" aria-label="Chat type">
+      <a routerLink="/app/chats" [class.active]="!groupTab()" [attr.aria-current]="!groupTab() ? 'page' : null">Personal
+        @if (realtime.unreadChats().direct; as count) { <span class="chat-count" [attr.aria-label]="count + ' unread messages'">{{count > 99 ? '99+' : count}}</span> }
+      </a>
+      <a routerLink="/app/groups" [class.active]="groupTab()" [attr.aria-current]="groupTab() ? 'page' : null">Groups
+        @if (realtime.unreadChats().group; as count) { <span class="chat-count" [attr.aria-label]="count + ' unread messages'">{{count > 99 ? '99+' : count}}</span> }
+      </a>
+    </nav>
     @if (loading()) { <p class="empty" role="status"><span class="spinner" aria-hidden="true"></span> Loading…</p> }
     @else {
       <div class="chat-list">
         @for (item of filtered(); track item.id) {
-          <a class="chat-list-item" [class.selected]="conversationId() === item.id" [attr.aria-current]="conversationId() === item.id ? 'page' : null" [routerLink]="['/app/chats', item.id]" (click)="showConversations.set(false)">
+          <a class="chat-list-item" [class.selected]="conversationId() === item.id" [class.has-unread]="item.unreadCount > 0" [attr.aria-current]="conversationId() === item.id ? 'page' : null" [routerLink]="['/app/chats', item.id]" (click)="openConversation(item)">
             <span class="avatar" aria-hidden="true">{{item.title[0]?.toUpperCase()}}</span>
             <div class="chat-list-copy"><strong>{{item.title}}</strong><span>{{item.lastMessage || (isGroup(item) ? 'Group conversation' : 'Direct message')}}</span></div>
-            @if (item.unreadCount) { <span class="pill" [attr.aria-label]="item.unreadCount + ' unread'">{{item.unreadCount}}</span> }
+            @if (item.unreadCount) { <span class="chat-count" [attr.aria-label]="item.unreadCount + ' unread messages'">{{item.unreadCount > 99 ? '99+' : item.unreadCount}}</span> }
             @else if (item.isPinned) { <lucide-icon [img]="icons.Pin" [size]="14" aria-label="Pinned" /> }
           </a>
         } @empty {
-          <div class="empty"><lucide-icon [img]="icons.Inbox" [size]="24" /><h3>{{groupListOnly ? 'No groups yet' : 'No chats yet'}}</h3><p>{{groupListOnly ? 'Create a group or accept an invitation.' : 'Start from your friends list.'}}</p></div>
+          <div class="empty"><lucide-icon [img]="icons.Inbox" [size]="24" /><h3>{{groupTab() ? 'No groups yet' : 'No personal chats yet'}}</h3><p>{{groupTab() ? 'Create a group or accept an invitation.' : 'Start from your friends list.'}}</p></div>
         }
       </div>
     }
@@ -97,7 +105,8 @@
         @if (pagination()) { <button type="button" class="button button-quiet more-messages" [disabled]="busy()" (click)="moreMessages()">Load older messages</button> }
         @if (loadingThread()) { <p class="empty" role="status">Loading messages…</p> }
         @for (message of messages(); track message.id) {
-          <article class="message-row" [class.mine]="mine(message)">
+          @if (!activeQuery && firstHighlighted() === message.id) { <div class="unread-divider">New messages</div> }
+          <article class="message-row" [class.mine]="mine(message)" [class.new-message]="!activeQuery && isHighlighted(message)">
             <div class="message-meta"><strong>{{mine(message) ? 'You' : message.senderName}}</strong> <time [attr.datetime]="message.createdAt">{{message.createdAt | date:'MMM d, h:mm a'}}</time>@if (message.editedAt) { <span>Edited</span> }</div>
             <div class="message-bubble" [class.deleted]="message.deletedAt">
               @if (message.deletedAt) { <p>Message deleted</p> }

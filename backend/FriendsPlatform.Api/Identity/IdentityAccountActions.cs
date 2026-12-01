@@ -59,9 +59,7 @@ internal sealed class IdentityAccountActions(
             contact.Phone == secrets.Unprotect(account.ContactPhoneCiphertext, $"contact-phone/{id}"))
             return Results.Ok(ProfileView(account));
 
-        account.ContactEmailCiphertext = secrets.Protect(contact.Email, $"contact-email/{id}");
-        account.ContactPhoneCiphertext = secrets.Protect(contact.Phone, $"contact-phone/{id}");
-        account.ContactSubmittedAt = clock.GetUtcNow();
+        StoreContactForReview(account, contact, secrets, clock.GetUtcNow());
         account.Status = "pending";
         account.Version = Guid.NewGuid();
         access.Audit(id, "account.contact-submitted", IdentityActions.ReadId(context, "session_id"));
@@ -75,6 +73,13 @@ internal sealed class IdentityAccountActions(
         {
             return Results.Conflict();
         }
+    }
+
+    internal static void StoreContactForReview(IdentityAccount account, ContactReviewInput contact, IdentitySecrets secrets, DateTimeOffset submittedAt)
+    {
+        account.ContactEmailCiphertext = secrets.Protect(contact.Email, $"contact-email/{account.Id}");
+        account.ContactPhoneCiphertext = secrets.Protect(contact.Phone, $"contact-phone/{account.Id}");
+        account.ContactSubmittedAt = submittedAt;
     }
 
     public async Task<IResult> DemoAsync(DemoInput input, HttpContext context, CancellationToken ct)

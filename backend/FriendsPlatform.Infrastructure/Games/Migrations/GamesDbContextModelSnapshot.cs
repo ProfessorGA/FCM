@@ -402,6 +402,9 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                     b.Property<int>("LobbyMinutes")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("RematchRoomId")
+                        .HasColumnType("uuid");
+
                     b.Property<bool>("Solo")
                         .HasColumnType("boolean");
 
@@ -426,6 +429,9 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                         .IsUnique();
 
                     b.HasIndex("GameId");
+
+                    b.HasIndex("RematchRoomId")
+                        .IsUnique();
 
                     b.HasIndex("Status", "Deadline");
 
@@ -519,6 +525,11 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                         .HasPrincipalKey("Slug")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("FriendsPlatform.Infrastructure.Games.GameRoom", null)
+                        .WithMany()
+                        .HasForeignKey("RematchRoomId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Games.GameSnapshot", b =>
