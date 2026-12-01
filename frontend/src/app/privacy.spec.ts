@@ -159,7 +159,7 @@ describe('trusted device chat history', () => {
     await fixture.componentInstance.reload();
     fixture.detectChanges();
     expect(fixture.nativeElement.textContent).not.toContain(message);
-    expect(fixture.nativeElement.textContent).toContain('Verify this device to open chat history');
+    expect(fixture.nativeElement.textContent).toContain('Connect this device to your chats');
     expect(fixture.nativeElement.querySelector('a[href="/app/devices"]')).not.toBeNull();
   });
 });

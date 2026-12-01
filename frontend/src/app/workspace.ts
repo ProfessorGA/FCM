@@ -25,7 +25,7 @@ interface Profile extends Person {
   fullName: string; email: string | null; status: string; discoverable: boolean; requireTrustedHistory?: boolean;
   contactEmail: string | null; contactPhone: string | null; contactSubmittedAt: string | null;
 }
-interface Privacy { version: string; essential: boolean; analyticsAccepted: boolean; chatReviewDisclosure: string }
+interface Privacy { version: string; essential: boolean; analyticsAccepted: boolean }
 interface Device { id: string; label: string; createdAt: string; isCurrent: boolean }
 interface ActiveSession extends Device { lastSeenAt: string; expiresAt: string }
 interface SecurityEvent { id: string; kind: string; occurredAt: string }
@@ -83,6 +83,11 @@ export class Workspace {
   readonly notifications = signal<Notification[]>([]);
   readonly groupInvites = signal<GroupInvite[]>([]);
   readonly transfer = signal<Transfer | null>(null);
+  readonly trustedHere = computed(() => this.devices().some(device => device.isCurrent));
+  readonly deviceLink = computed(() => {
+    const token = this.transfer()?.token;
+    return token ? new URL('/login#connect-device=' + token, location.origin).href : '';
+  });
   readonly pushSettings = signal<PushSettings | null>(null);
   readonly pushSubscribed = signal(false);
   readonly mfaEnabled = signal<boolean | null>(null);
@@ -93,7 +98,6 @@ export class Workspace {
   searchText = this.route.snapshot.queryParamMap.get('q') ?? '';
   deviceLabel = '';
   recoveryCode = '';
-  transferMinutes = 15;
   demoUsername = '';
   demoPassword = '';
   demoName = '';
@@ -106,6 +110,10 @@ export class Workspace {
   supportText = '';
 
   constructor() {
+    const navigation = this.router.currentNavigation()?.extras.info as { deviceTransfer?: string } | undefined;
+    if (this.page === 'devices' && /^[A-Za-z0-9_-]{43}$/.test(navigation?.deviceTransfer ?? '')) {
+      this.recoveryCode = navigation!.deviceTransfer!;
+    }
     const stopSync = this.realtime.syncWith(async () => {
       if (this.page === 'notifications') await this.loadNotifications();
       if (this.page === 'friends' || this.page === 'overview') await this.loadFriends();
@@ -305,7 +313,8 @@ export class Workspace {
         requireTrustedHistory: profile.requireTrustedHistory,
       });
       if (saved) this.profile.set(saved);
-      this.feedback.set('Trusted-device policy saved.');
+      this.realtime.reconnect();
+      this.feedback.set('Chat access settings saved.');
     });
   }
 
@@ -314,6 +323,7 @@ export class Workspace {
       await this.api.post('/devices/enroll', { label: this.deviceLabel.trim() });
       this.deviceLabel = '';
       await this.loadDevices();
+      this.realtime.reconnect();
       this.feedback.set('Device enrolled.');
     });
   }
@@ -334,7 +344,14 @@ export class Workspace {
   }
 
   async startTransfer() {
-    await this.run(async () => this.transfer.set(await this.api.post<Transfer>('/devices/transfer', { durationMinutes: this.transferMinutes })));
+    await this.run(async () => this.transfer.set(await this.api.post<Transfer>('/devices/transfer', { durationMinutes: 15 })));
+  }
+
+  async copyDeviceLink() {
+    await this.run(async () => {
+      await navigator.clipboard.writeText(this.deviceLink());
+      this.feedback.set('Link copied. Open it on your other device.');
+    });
   }
 
   async recoverDevice() {
@@ -342,6 +359,7 @@ export class Workspace {
       await this.api.post('/devices/recover', { token: this.recoveryCode.trim() });
       this.recoveryCode = '';
       await this.loadDevices();
+      this.realtime.reconnect();
       this.feedback.set('History access restored on this device.');
     });
   }

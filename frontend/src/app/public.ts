@@ -1,3 +1,4 @@
+import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -92,6 +93,8 @@ export class AuthPage {
   readonly hasPassword = this.isLogin || this.kind === 'register' || this.kind === 'reset';
   readonly minPasswordLength = this.isLogin ? 1 : 12;
   readonly canUsePasskey = this.kind === 'login' && passkeysSupported();
+  readonly deviceTransfer = this.kind === 'login'
+    ? /^connect-device=([A-Za-z0-9_-]{43})$/.exec(this.route.snapshot.fragment ?? '')?.[1] : undefined;
   readonly registrationTitle = 'Admin approval pending';
   readonly registrationNextSteps = 'You can sign in and use FCM now. An Admin will review the phone number and email address you submitted.';
   private readonly passkeyRequest = new AbortController();
@@ -107,6 +110,7 @@ export class AuthPage {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => this.passkeyRequest.abort());
+    if (this.deviceTransfer) inject(Location).replaceState('/login', '', history.state);
   }
 
   durationMinutes() {
@@ -206,6 +210,10 @@ export class AuthPage {
 
   private async enter(active: Session) {
     const home = homeFor(active.mode);
+    if (this.deviceTransfer && active.mode === 'main') {
+      await this.router.navigateByUrl('/app/devices', { replaceUrl: true, info: { deviceTransfer: this.deviceTransfer } });
+      return;
+    }
     const ticket = sessionStorage.getItem('fcm:room-resume');
     if (ticket && (active.mode === 'main' || active.mode === 'demo')) {
       try {

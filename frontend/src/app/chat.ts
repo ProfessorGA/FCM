@@ -3,7 +3,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, effect, inject, Injectable, signal, viewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { ArrowLeft, CircleHelp, Inbox, LucideAngularModule, MessageCircle, Pin, Plus, Send, Settings2, Users, X } from 'lucide-angular';
+import { ArrowDown, ArrowLeft, CircleHelp, Inbox, LucideAngularModule, MessageCircle, Pin, Plus, Search, Send, Settings2, Users, X } from 'lucide-angular';
 import { Api, errorMessage, query, SessionStore } from './core';
 import { Realtime } from './realtime';
 import type { Friends, Person } from './workspace';
@@ -86,7 +86,7 @@ export class Chat {
   readonly realtime = inject(Realtime);
   private readonly memory = inject(ChatMemory);
   readonly session = inject(SessionStore);
-  readonly icons = { ArrowLeft, CircleHelp, Inbox, MessageCircle, Pin, Plus, Send, Settings2, Users, X };
+  readonly icons = { ArrowDown, ArrowLeft, CircleHelp, Inbox, MessageCircle, Pin, Plus, Search, Send, Settings2, Users, X };
   readonly conversationId = signal(this.route.snapshot.paramMap.get('id'));
   readonly conversations = signal<Conversation[]>([]);
   readonly current = computed(() => this.conversations().find(item => item.id === this.conversationId()));
@@ -114,6 +114,8 @@ export class Chat {
   readonly groupPanel = signal(false);
   readonly groupCreate = signal(false);
   readonly showConversations = signal(!this.conversationId());
+  readonly findOpen = signal(false);
+  readonly awayFromLatest = signal(false);
   readonly members = signal<Member[]>([]);
   readonly friends = signal<Person[]>([]);
   readonly emojis = ['👍', '❤️', '😂', '🎉', '🙌', '😮'];
@@ -123,6 +125,7 @@ export class Chat {
   private otherTypingTimer?: ReturnType<typeof setTimeout>;
   private typingActive = false;
   private requestVersion = 0;
+  private readingConversation: string | null = null;
   private listVersion = 0;
   private operationInProgress = new Set<string>();
   draft = '';
@@ -155,6 +158,9 @@ export class Chat {
       this.stopTyping();
       clearTimeout(this.refreshTimer);
       clearTimeout(this.otherTypingTimer);
+    });
+    effect(() => {
+      if (this.log() && !this.showConversations()) this.scrollToLatest();
     });
     effect(() => {
       const event = this.realtime.event();
@@ -204,6 +210,24 @@ export class Chat {
     if (item.id === this.conversationId()) void this.refreshThread({ markRead: true, scroll: true }).catch(() => undefined);
   }
 
+  toggleFind() {
+    this.findOpen.update(value => !value);
+    if (!this.findOpen() && this.activeQuery) {
+      this.threadQuery = '';
+      void this.searchMessages();
+    }
+  }
+
+  jumpToLatest() { this.scrollToLatest(); }
+
+  messageScrolled() {
+    const log = this.log()?.nativeElement;
+    if (!log || this.showConversations()) return;
+    const atLatest = log.scrollHeight - log.scrollTop - log.clientHeight < 48;
+    this.awayFromLatest.set(!atLatest);
+    if (atLatest) void this.acknowledgeVisible();
+  }
+
   changeDraft(value: string) {
     this.draft = value;
     const id = this.conversationId();
@@ -251,8 +275,7 @@ export class Chat {
       }
       this.memory.remove(message.clientOperationId);
       if (this.conversationId() === message.conversationId) {
-        void this.refreshThread().catch(() => undefined);
-        this.scrollToLatest();
+        void this.refreshThread({ scroll: true }).catch(() => undefined);
       }
       void this.refreshLists().catch(() => undefined);
     } catch (error) {
@@ -272,7 +295,7 @@ export class Chat {
     await this.run(async () => {
       this.messages.set([]);
       this.pagination.set(null);
-      await this.refreshThread();
+      await this.refreshThread({ scroll: !this.activeQuery });
     });
   }
 
@@ -283,8 +306,14 @@ export class Chat {
     await this.run(async () => {
       const result = await this.api.get<ThreadPage>('/conversations/' + id + '/messages' + query({ before, q: this.activeQuery }));
       if (this.conversationId() === id) {
+        const log = this.log()?.nativeElement;
+        const height = log?.scrollHeight ?? 0;
+        const top = log?.scrollTop ?? 0;
         this.messages.update(items => this.mergeMessages(result.items, items));
         this.pagination.set(result.nextCursor);
+        requestAnimationFrame(() => {
+          if (log && this.conversationId() === id) log.scrollTop = top + log.scrollHeight - height;
+        });
       }
     });
   }
@@ -401,6 +430,8 @@ export class Chat {
     this.stopTyping();
     this.conversationId.set(id);
     this.showConversations.set(!id);
+    this.findOpen.set(false);
+    this.awayFromLatest.set(false);
     this.messages.set([]);
     this.highlighted.set(new Set());
     this.pagination.set(null);
@@ -461,14 +492,24 @@ export class Chat {
     for (const message of page.items) this.memory.remove(message.clientOperationId);
     const unread = page.items.filter(message => message.isUnread && !message.deletedAt);
     if (!term && unread.length) this.highlighted.update(previous => new Set([...previous, ...unread.map(message => message.id)]));
-    if (!term && (options.scroll || !hadItems)) this.scrollToLatest(true);
-    else if (nearLatest && options.markRead) this.scrollToLatest();
-    if (options.markRead && !term && unread.length && !this.showConversations() && document.visibilityState !== 'hidden') {
-      try {
-        await this.api.post('/conversations/' + id + '/read', { throughMessageId: page.items[0].id });
-        await Promise.allSettled([this.refreshLists(), this.realtime.refreshUnreadChats()]);
-      } catch { /* A read receipt can be retried on reconnect. */ }
-    }
+    if (!term && (options.scroll || !hadItems || (nearLatest && (options.markRead || unread.length)))) this.scrollToLatest();
+  }
+
+  private async acknowledgeVisible() {
+    const id = this.conversationId();
+    if (!id || this.readingConversation === id || this.activeQuery || document.visibilityState === 'hidden') return;
+    const through = this.messages().filter(message => message.isUnread && !message.deletedAt).at(-1);
+    if (!through) return;
+    this.readingConversation = id;
+    try {
+      await this.api.post('/conversations/' + id + '/read', { throughMessageId: through.id });
+      if (this.conversationId() === id) {
+        this.messages.update(items => items.map(message => message.isUnread && message.createdAt <= through.createdAt
+          ? { ...message, isUnread: false } : message));
+      }
+      await Promise.allSettled([this.refreshLists(), this.realtime.refreshUnreadChats()]);
+    } catch { /* The next visible update can retry the read receipt. */ }
+    finally { if (this.readingConversation === id) this.readingConversation = null; }
   }
 
   private mergeMessages(previous: Message[], incoming: Message[]) {
@@ -503,16 +544,14 @@ export class Chat {
     this.typingActive = false;
   }
 
-  private scrollToLatest(preferFirstUnread = false) {
+  private scrollToLatest() {
     const id = this.conversationId();
     requestAnimationFrame(() => {
       if (id !== this.conversationId() || this.showConversations()) return;
       const log = this.log()?.nativeElement;
       if (!log) return;
-      const firstUnread = preferFirstUnread ? log.querySelector('.unread-divider') : null;
-      log.scrollTop = firstUnread
-        ? log.scrollTop + firstUnread.getBoundingClientRect().top - log.getBoundingClientRect().top - 8
-        : log.scrollHeight;
+      log.scrollTop = log.scrollHeight;
+      this.messageScrolled();
     });
   }
 

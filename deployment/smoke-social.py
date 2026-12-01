@@ -103,6 +103,8 @@ def run(origin):
     assert any(item["kind"] == "MessageCreated" and item["conversationId"] == direct for item in event["items"])
     assert second.get("/conversations")[0]["unreadCount"] == 1
     assert second.get("/conversations/unread") == {"total": 1, "direct": 1, "group": 0}
+    assert second.get(f"/conversations/unread?conversationId={direct}")["conversationUnread"] == 1
+    assert second.get(f"/conversations/unread?conversationId={uuid4()}")["conversationUnread"] == 0
     next_message = first.post(message_path, {"body": "Arrived after the first message was shown", "clientOperationId": str(uuid4())}, 201)[1]
     read_path = direct_path + "/read"
     second.post(read_path, {"throughMessageId": str(uuid4())}, 404)

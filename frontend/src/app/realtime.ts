@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { effect, inject, Injectable, signal } from '@angular/core';
+import { DestroyRef, effect, inject, Injectable, signal } from '@angular/core';
 import { HubConnection, HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import { Api, ConnectionState, query, Session, SessionStore } from './core';
 
@@ -10,7 +10,7 @@ const events = [
 ];
 
 export interface RealtimeEvent { name: string; payload: unknown; received: number }
-interface UnreadChats { total: number; direct: number; group: number }
+interface UnreadChats { total: number; direct: number; group: number; conversationUnread?: number }
 const noUnreadChats: UnreadChats = { total: 0, direct: 0, group: 0 };
 const unreadChatEvents = new Set(['MessageCreated', 'MessageDeleted', 'ReadReceiptUpdated', 'ConversationChanged']);
 function sessionKey(active: Session | null) {
@@ -79,9 +79,21 @@ export class Realtime {
         this.presence.set({});
         void this.stop();
       } else {
+        void this.refreshUnreadChats().catch(() => undefined);
         this.resume();
       }
     });
+    const unreadFallback = setInterval(() => {
+      if (this.canStart() && this.session.current()?.mode === 'main' && this.state() !== 'connected') {
+        void this.refreshUnreadChats().catch(() => undefined);
+      }
+    }, 15000);
+    inject(DestroyRef).onDestroy(() => clearInterval(unreadFallback));
+  }
+
+  reconnect() {
+    this.state.set('reconnecting');
+    void this.stop().then(() => this.resume());
   }
 
   syncWith(listener: () => Promise<void>): () => void {
@@ -127,19 +139,19 @@ export class Realtime {
     const active = this.session.current();
     if (active?.mode !== 'main') return;
     const revision = ++this.unreadRevision;
+    const conversationId = this.incomingConversation;
     let summary: UnreadChats;
     try {
-      summary = await this.api.get<UnreadChats>('/conversations/unread');
+      summary = await this.api.get<UnreadChats>('/conversations/unread' + query({ conversationId }));
     } catch (error) {
       if (!(error instanceof HttpErrorResponse) || error.status !== 403) throw error;
       summary = noUnreadChats;
     }
     if (revision !== this.unreadRevision || sessionKey(this.session.current()) !== sessionKey(active)) return;
     const previous = this.unreadChats();
-    const conversationId = this.incomingConversation;
-    this.incomingConversation = null;
+    if (conversationId === this.incomingConversation) this.incomingConversation = null;
     this.unreadChats.set(summary);
-    if (conversationId && summary.total > previous.total) this.chatNotice.set({ conversationId });
+    if (conversationId && (summary.conversationUnread ?? 0) > 0 && summary.total > previous.total) this.chatNotice.set({ conversationId });
     if (!summary.total) this.chatNotice.set(null);
   }
 

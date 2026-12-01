@@ -191,7 +191,6 @@
               <button class="button button-primary" type="submit" [disabled]="actionPending()">Save consent</button>
             </form>
           </section>
-          <section class="card stack"><h2>Chat visibility</h2><p class="muted">{{current.chatReviewDisclosure}}</p><a class="button" routerLink="/privacy">Read the privacy notice</a><a class="button button-quiet" routerLink="/app/devices">Review active sessions</a></section>
         </div>
       }
       <fcm-data-rights />
@@ -245,18 +244,36 @@
           } @empty { <p class="muted">No trusted devices yet.</p> }
           <form class="row" (ngSubmit)="enrollDevice()"><div class="grow"><label class="sr-only" for="device-label">Device name</label><input id="device-label" name="label" [(ngModel)]="deviceLabel" placeholder="Name this device" maxlength="60" required></div><button class="button" type="submit" [disabled]="!deviceLabel.trim() || actionPending()">Trust device</button></form>
         </section>
-        <section class="card stack"><h2>Transfer history access</h2><p class="muted">If your account requires trusted-device verification, use a one-time code on the new device.</p>
+        <section class="card stack" id="chat-access"><h2>Chat access on other devices</h2>
           @if (profile(); as current) {
             @if (current.requireTrustedHistory !== undefined) {
-              <form class="stack-tight" (ngSubmit)="saveTrustedHistory()">
-                <label class="check-label"><input type="checkbox" name="requireTrustedHistory" [(ngModel)]="current.requireTrustedHistory"><span>Require a trusted device to open chat history</span></label>
-                <button type="submit" class="button" [disabled]="actionPending()">Save history policy</button>
-              </form>
+              @if (trustedHere()) {
+                <form class="stack-tight" (ngSubmit)="saveTrustedHistory()">
+                  <label>Allow chat history on
+                    <select name="requireTrustedHistory" [(ngModel)]="current.requireTrustedHistory">
+                      <option [ngValue]="false">Any device after sign-in</option><option [ngValue]="true">Trusted devices only</option>
+                    </select>
+                  </label>
+                  <button type="submit" class="button" [disabled]="actionPending()">Save chat access</button>
+                </form>
+              } @else if (!current.requireTrustedHistory) {
+                <p class="muted">Your chats are available when you sign in on another device.</p>
+              } @else {
+                <p class="muted">On a device that can already open your chats, create a one-time link here. Open it on this device and sign in to the same account.</p>
+              }
             }
           }
-          <button type="button" class="button" [disabled]="actionPending()" (click)="startTransfer()">Generate transfer code</button>
-          @if (transfer(); as value) { <div class="notice" role="status"><div><strong>Expires {{value.expiresAt | date:'shortTime'}}</strong><br><code class="wrap-code">{{value.token}}</code></div></div> }
-          <form class="row" (ngSubmit)="recoverDevice()"><div class="grow"><label class="sr-only" for="recovery-code">Transfer code</label><input id="recovery-code" type="password" name="code" [(ngModel)]="recoveryCode" placeholder="Transfer code" required></div><button class="button" type="submit" [disabled]="!recoveryCode.trim() || actionPending()">Use code</button></form>
+          @if (trustedHere()) {
+            <button type="button" class="button" [disabled]="actionPending()" (click)="startTransfer()">Create one-time link</button>
+            @if (transfer(); as value) {
+              <label>Link expires at {{value.expiresAt | date:'shortTime'}}<input [value]="deviceLink()" readonly (focus)="$any($event.target).select()"></label>
+              <button type="button" class="button" [disabled]="actionPending()" (click)="copyDeviceLink()">Copy link</button>
+            }
+          }
+          @if (!trustedHere() && profile()?.requireTrustedHistory || recoveryCode) {
+            <form class="row" (ngSubmit)="recoverDevice()"><div class="grow"><label for="recovery-code">Transfer code</label><input id="recovery-code" type="password" name="code" autocomplete="off" [(ngModel)]="recoveryCode" required></div><button class="button button-primary" type="submit" [disabled]="!recoveryCode.trim() || actionPending()">Connect this device</button></form>
+          }
+          @if (trustedHere() || !profile()?.requireTrustedHistory) { <a class="text-button" routerLink="/app/chats">Open chats</a> }
         </section>
         <section class="card stack"><h2>Security alerts</h2>
           @for (alert of alerts(); track alert.id) { <div class="list-row"><div><strong>{{readable(alert.kind)}}</strong><p>{{alert.occurredAt | date:'medium'}}</p></div></div> }

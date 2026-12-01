@@ -11,6 +11,9 @@
     @if (unavailable) {
       <div class="notice" role="status">The server did not respond. It may take a moment to wake up.</div>
     }
+    @if (deviceTransfer) {
+      <div class="notice" role="status">Sign in to the same account to connect this device.</div>
+    }
     @if (success()) {
       <div class="notice positive" role="status"><lucide-icon [img]="icons.CircleCheck" [size]="19" /> {{success()}}</div>
       @if (kind === 'register') {

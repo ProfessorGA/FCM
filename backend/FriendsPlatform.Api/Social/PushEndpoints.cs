@@ -156,7 +156,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 _ => false
             };
             if (allowed && job.ConversationId is Guid conversationId)
-                allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct);
+                allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct)
+                    && await ChatEndpoints.UnreadMessages(db, job.UserId, now).AnyAsync(message => message.ConversationId == conversationId, ct);
             if (!allowed)
             {
                 job.SentAt = now;

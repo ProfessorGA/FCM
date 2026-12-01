@@ -74,7 +74,7 @@ internal static class ChatEndpoints
         }));
     }
 
-    private static IQueryable<ChatMessage> UnreadMessages(SocialDbContext db, Guid userId, DateTimeOffset now) =>
+    internal static IQueryable<ChatMessage> UnreadMessages(SocialDbContext db, Guid userId, DateTimeOffset now) =>
         from member in db.Members.AsNoTracking()
         join message in db.Messages.AsNoTracking() on member.ConversationId equals message.ConversationId
         where member.UserId == userId && member.LeftAt == null && message.SenderId != userId
@@ -82,13 +82,20 @@ internal static class ChatEndpoints
             && message.CreatedAt >= member.JoinedAt && (member.ReadThrough == null || message.CreatedAt > member.ReadThrough)
         select message;
 
-    private static async Task<IResult> Unread(ClaimsPrincipal user, SocialDbContext db, CancellationToken ct)
+    private static async Task<IResult> Unread(ClaimsPrincipal user, SocialDbContext db, Guid? conversationId, CancellationToken ct)
     {
-        var totals = await (from message in UnreadMessages(db, user.Identity(), SocialModule.Now)
+        var unread = UnreadMessages(db, user.Identity(), SocialModule.Now);
+        var totals = await (from message in unread
             join room in db.Conversations.AsNoTracking() on message.ConversationId equals room.Id
             group message by room.Kind into chats
             select new { Kind = chats.Key, Count = chats.Count() }).ToDictionaryAsync(row => row.Kind, row => row.Count, ct);
-        return Results.Ok(new { Total = totals.Values.Sum(), Direct = totals.GetValueOrDefault("direct"), Group = totals.GetValueOrDefault("group") });
+        var total = totals.Values.Sum();
+        var direct = totals.GetValueOrDefault("direct");
+        var group = totals.GetValueOrDefault("group");
+        return conversationId is Guid conversation ? Results.Ok(new
+        {
+            total, direct, group, conversationUnread = await unread.CountAsync(message => message.ConversationId == conversation, ct)
+        }) : Results.Ok(new { total, direct, group });
     }
 
     private static async Task<IResult> CreateDirect(
