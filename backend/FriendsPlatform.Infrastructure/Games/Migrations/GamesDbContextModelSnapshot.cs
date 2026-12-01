@@ -127,6 +127,16 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                             Slug = "ludo",
                             SupportsSolo = true,
                             Title = "Ludo"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000008"),
+                            MaxPlayers = 8,
+                            MinPlayers = 2,
+                            Rules = "Play three rounds. Roll one die to score its number, or roll two to score their sum. A one on either of two dice makes that roll worth zero. Highest total wins.",
+                            Slug = "dice-sprint",
+                            SupportsSolo = false,
+                            Title = "Dice Sprint"
                         });
                 });
 

@@ -49,6 +49,7 @@ public static class GameRules
 
     private static readonly (int Row, int Column)[] Directions = [(1, 0), (0, 1), (1, 1), (1, -1)];
     private static readonly int[] SafeLudoSquares = [0, 8, 13, 21, 26, 34, 39, 47];
+    private const int SprintRounds = 3;
 
     public static GameState Create(string game, int slots, IReadOnlyList<int> activeSlots, Random random)
     {
@@ -79,6 +80,9 @@ public static class GameRules
             case GameCatalog.Ludo:
                 state.Tokens = Enumerable.Range(0, slots).Select(_ => new[] { -1, -1, -1, -1 }).ToArray();
                 break;
+            case GameCatalog.DiceSprint:
+                state.TurnsTaken = new int[slots];
+                break;
         }
         return state;
     }
@@ -97,6 +101,7 @@ public static class GameRules
             GameCatalog.WordPuzzle => Guess(state, actor, move, activeSlots),
             GameCatalog.SnakesAndLadders => RollSnakes(state, actor, move, activeSlots, random),
             GameCatalog.Ludo => PlayLudo(state, actor, move, activeSlots, random),
+            GameCatalog.DiceSprint => RollSprint(state, actor, move, activeSlots, random),
             _ => "This game is unavailable."
         };
     }
@@ -115,6 +120,8 @@ public static class GameRules
         GameCatalog.Ludo => new(state.Scores, Tokens: state.Tokens, Dice: state.Dice,
             LegalTokens: state.TurnAction == "move" && state.Dice is int dice ? LegalLudoTokens(state, state.TurnSlot, dice) : [],
             TurnAction: state.TurnAction),
+        GameCatalog.DiceSprint => new(state.Scores, Round: state.Complete ? SprintRounds : state.TurnsTaken[state.TurnSlot] + 1,
+            TotalRounds: SprintRounds, LastRoll: state.LastRoll),
         _ => new(state.Scores)
     };
 
@@ -122,6 +129,9 @@ public static class GameRules
     {
         switch (game)
         {
+            case GameCatalog.DiceSprint:
+                AdvanceSprint(state, activeSlots);
+                return;
             case GameCatalog.FriendsQuiz:
                 state.QuestionIndex++;
                 if (state.QuestionIndex >= state.Questions.Length)
@@ -388,6 +398,29 @@ public static class GameRules
         state.TurnAction = "roll";
         if (dice != 6) state.TurnSlot = Next(active, actor);
         return null;
+    }
+
+    private static string? RollSprint(GameState state, int actor, GameAction move, IReadOnlyList<int> active, Random random)
+    {
+        if (move.Action != "roll" || move.Index is not (1 or 2))
+            return "Choose one die or two dice.";
+
+        int[] dice = move.Index == 1 ? [random.Next(1, 7)] : [random.Next(1, 7), random.Next(1, 7)];
+        var points = dice.Length == 2 && dice.Contains(1) ? 0 : dice.Sum();
+        state.Scores[actor] += points;
+        state.LastRoll = new(actor, dice, points);
+        AdvanceSprint(state, active);
+        return null;
+    }
+
+    private static void AdvanceSprint(GameState state, IReadOnlyList<int> active)
+    {
+        state.TurnsTaken[state.TurnSlot]++;
+        var remaining = active.Where(slot => state.TurnsTaken[slot] < SprintRounds).ToArray();
+        if (remaining.Length == 0)
+            Finish(state, HighestScores(state, active));
+        else
+            state.TurnSlot = Next(remaining, state.TurnSlot);
     }
 
     private static int[] LegalLudoTokens(GameState state, int slot, int dice) => Enumerable.Range(0, 4)

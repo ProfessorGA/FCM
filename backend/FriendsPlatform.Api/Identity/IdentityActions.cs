@@ -233,11 +233,11 @@ internal sealed class IdentityActions(
             }
         }
         IdentityMfaActions.ClearFailures(identity.Credential);
-        return await StartSessionAsync(account, input.DurationMinutes, context, now, cancellationToken);
+        return await StartSessionAsync(account, input.DurationMinutes, context, now, cancellationToken, location: input.Location);
     }
 
     internal async Task<IResult> SignInWithPasskeyAsync(IdentityAccount account, IdentityPasskey passkey,
-        int duration, HttpContext context, DateTimeOffset now, CancellationToken cancellationToken)
+        int duration, HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, SignInLocation? location)
     {
         if (account.Mode != "main")
             return Results.Unauthorized();
@@ -250,11 +250,12 @@ internal sealed class IdentityActions(
         if (credential is null || credential.LockedUntil > now)
             return Results.Unauthorized();
         IdentityMfaActions.ClearFailures(credential);
-        return await StartSessionAsync(account, duration, context, now, cancellationToken, passkey.Id);
+        return await StartSessionAsync(account, duration, context, now, cancellationToken, passkey.Id, location);
     }
 
     private async Task<IResult> StartSessionAsync(IdentityAccount account, int duration,
-        HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, Guid? passkeyId = null)
+        HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, Guid? passkeyId = null,
+        SignInLocation? location = null)
     {
         var previous = await access.ByTokenAsync(cookies.Read(context, "session"), cancellationToken);
         if (previous is not null)
@@ -267,6 +268,8 @@ internal sealed class IdentityActions(
         var device = await CurrentDeviceAsync(account.Id, context, cancellationToken);
         var (session, sessionToken) = CreateSession(account, now, now.AddMinutes(duration), device);
         session.PasskeyId = passkeyId;
+        if (account.Mode == "main")
+            session.SignInLocationCiphertext = location?.Protect(secrets, session.Id);
         access.Audit(account.Id, device is null ? "session.new-device" : "session.started", session.Id);
         if (passkeyId is not null)
             access.Audit(account.Id, "passkey.signed-in", session.Id);

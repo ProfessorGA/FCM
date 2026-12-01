@@ -42,6 +42,7 @@ interface GameState {
   dice?: number;
   legalTokens?: number[];
   turnAction?: 'roll' | 'move';
+  lastRoll?: { slot: number; dice: number[]; points: number } | null;
 }
 interface Room {
   id: string;
@@ -79,7 +80,7 @@ interface ShareChat { id: string; title: string; kind: 'direct' | 'group' }
 
 const symbols: Record<string, string> = {
   'tic-tac-toe': '✕', 'connect-four': '◉', 'memory-match': '◇', 'friends-quiz': '?',
-  'word-puzzle': 'Aa', 'snakes-and-ladders': '⌁', ludo: '⚄',
+  'word-puzzle': 'Aa', 'snakes-and-ladders': '⌁', ludo: '⚄', 'dice-sprint': '⚅',
 };
 
 @Component({

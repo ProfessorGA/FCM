@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FriendsPlatform.Api.Identity;
 
 public sealed record PasskeyRegisterInput(string Label, string Password, string? Code);
-public sealed record PasskeyCompleteInput(Guid ChallengeId, JsonElement Credential);
+public sealed record PasskeyCompleteInput(Guid ChallengeId, JsonElement Credential, SignInLocation? Location = null);
 public sealed record PasskeyRetireInput(string Password, string? Code);
 
 internal sealed class PasskeyActions(
@@ -176,7 +176,7 @@ internal sealed class PasskeyActions(
         key.IsBackedUp = verified.IsBackedUp;
         key.LastUsedAt = now;
         key.Version = Guid.NewGuid();
-        return await identity.SignInWithPasskeyAsync(account, key, duration, context, now, ct);
+        return await identity.SignInWithPasskeyAsync(account, key, duration, context, now, ct, input.Location);
     }
 
     public async Task<IResult> RetireAsync(Guid id, PasskeyRetireInput input, HttpContext context, CancellationToken ct)

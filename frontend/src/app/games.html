@@ -231,6 +231,28 @@
 
           @if (active.state; as state) {
             @switch (active.gameId) {
+              @case ('dice-sprint') {
+                <section class="stack-tight" aria-label="Dice Sprint">
+                  <strong>Round {{state.round}} of {{state.totalRounds}}</strong>
+                  <div class="sprint-roll" aria-live="polite">
+                    @if (state.lastRoll; as roll) {
+                      <div class="sprint-dice" aria-label="Dice rolled">
+                        @for (die of roll.dice; track $index) { <span>{{die}}</span> }
+                      </div>
+                      <p>{{playerName(active, roll.slot)}} scored {{roll.points}} {{roll.points === 1 ? 'point' : 'points'}}</p>
+                    } @else {
+                      <p class="muted">Waiting for the first roll.</p>
+                    }
+                  </div>
+                  @if (active.status === 'playing') {
+                    <div class="row">
+                      <button type="button" class="button button-primary" (click)="play('roll', 1)" [disabled]="!myTurn()">Roll one die</button>
+                      <button type="button" class="button" (click)="play('roll', 2)" [disabled]="!myTurn()">Risk two dice</button>
+                    </div>
+                    <p class="muted">One die always scores. Two dice score zero if either rolls a one.</p>
+                  }
+                </section>
+              }
               @case ('tic-tac-toe') {
                 <div class="square-board" role="group" aria-label="Tic-Tac-Toe board">
                   @for (cell of state.board ?? []; track $index) {

@@ -1,10 +1,10 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, DecimalPipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule, NgForm } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Activity, ClipboardList, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Users } from 'lucide-angular';
-import { Api, errorMessage, query, SessionStore } from './core';
+import { Api, errorMessage, query, SessionStore, SignInLocation } from './core';
 import { Realtime } from './realtime';
 
 interface AdminOverview {
@@ -12,6 +12,7 @@ interface AdminOverview {
 }
 interface AdminUser {
   id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string | null; contactSubmittedAt?: string | null;
+  createdAt?: string; suspendedUntil?: string | null;
 }
 interface ContactReview {
   fullName: string | null; email: string | null; phone: string | null; submittedAt: string | null; reviewVersion: string;
@@ -38,7 +39,14 @@ interface AdminAnalytics {
 interface RoomAdmin { id: string; gameId: string; status: string; playerCount: number; updatedAt: string }
 interface ReviewMessage { id: string; senderName: string; body: string | null; createdAt: string; deletedAt: string | null }
 interface ReviewPage { items: ReviewMessage[]; nextCursor: string | null }
-interface Investigation { user: AdminUser; tab: string; items: Record<string, unknown>[] }
+interface InvestigationItem {
+  id: string; kind?: string; title?: string; status?: string; createdAt?: string; updatedAt?: string;
+  lastMessageAt?: string; deviceLabel?: string; expiresAt?: string; lastSeenAt?: string; location?: SignInLocation | null;
+}
+interface Investigation {
+  user: AdminUser; tab: string; items: InvestigationItem[];
+  profile?: { fullName: string | null; email: string | null; phone: string | null; lastSignIn: string | null };
+}
 interface HealthMetric {
   area: string; count: number; clientErrors: number; serverErrors: number; recentSamples: number;
   p50Milliseconds: number | null; p95Milliseconds: number | null;
@@ -69,7 +77,7 @@ const investigationTabs = [
   { id: 'games', name: 'Games' }, { id: 'security', name: 'Security' }, { id: 'reports', name: 'Reports' },
 ];
 const statusOptions = [
-  { id: 'approved', name: 'Approve' }, { id: 'rejected', name: 'Reject' },
+  { id: 'rejected', name: 'Reject' },
   { id: 'reverification', name: 'Request reverification' }, { id: 'suspended', name: 'Suspend' },
 ];
 const safeDetailKeys = [
@@ -81,8 +89,9 @@ const safeDetailKeys = [
 
 @Component({
   selector: 'fcm-admin',
-  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, LucideAngularModule],
   templateUrl: './admin.html',
+  styleUrl: './admin.css',
 })
 export class Admin {
   private readonly api = inject(Api);
@@ -184,15 +193,19 @@ export class Admin {
     return active?.mode === 'super' || !!active?.permissions.includes(permission);
   }
 
-  canReviewContact(user: AdminUser) {
-    return !!user.contactSubmittedAt && user.status !== 'approved' && user.status !== 'erased' &&
-      this.can('verification.manage') && (user.status !== 'suspended' || this.can('users.suspend'));
+  canApprove(user: AdminUser) {
+    return user.status !== 'approved' && !!(user.contactSubmittedAt || user.emailVerifiedAt) &&
+      this.can('verification.manage') && this.canChangeStatus(user);
+  }
+
+  canChangeStatus(user: AdminUser) {
+    return user.status !== 'erased' && (this.can('users.suspend') ||
+      user.status !== 'suspended' && this.can('verification.manage'));
   }
 
   canChooseStatus(user: AdminUser, status: string) {
     if (status === 'suspended') return this.can('users.suspend');
     if (!this.can('verification.manage')) return false;
-    if (status === 'approved') return !!user.emailVerifiedAt && !user.contactSubmittedAt;
     return status !== 'reverification' || !!user.emailVerifiedAt;
   }
 
@@ -281,7 +294,7 @@ export class Admin {
       this.statusChoice = this.statusReason = '';
       if (this.page === 'investigation') await this.loadInvestigation();
       else await this.loadUsers();
-      this.feedback.set('Account status updated.');
+      this.feedback.set(status === 'approved' ? 'Account approved.' : 'Account status updated.');
     });
   }
 
@@ -291,8 +304,13 @@ export class Admin {
     this.statusChoice = this.statusReason = '';
   }
 
-  async openContactReview(user: AdminUser) {
-    if (!this.canReviewContact(user)) return;
+  async openApproval(user: AdminUser) {
+    if (!this.canApprove(user)) return;
+    if (!user.contactSubmittedAt) {
+      this.chooseStatus(user);
+      this.statusChoice = 'approved';
+      return;
+    }
     await this.run(async () => {
       this.statusUser.set(null);
       this.contactReview.set(null);
@@ -314,7 +332,8 @@ export class Admin {
         return;
       }
       this.contactReview.set(null);
-      await this.loadUsers();
+      if (this.page === 'investigation') await this.loadInvestigation();
+      else await this.loadUsers();
       this.feedback.set('Account approved.');
     });
   }
@@ -420,7 +439,7 @@ export class Admin {
   }
 
   readable(value: string) {
-    return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_]/g, ' ').replace(/^./, first => first.toUpperCase());
+    return value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[-_.]/g, ' ').replace(/^./, first => first.toUpperCase());
   }
 
   mebibytes(bytes: number) {

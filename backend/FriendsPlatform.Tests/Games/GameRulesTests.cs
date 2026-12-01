@@ -113,6 +113,37 @@ public sealed class GameRulesTests
         Assert.Equal(new[] { 0 }, game.WinnerSlots);
     }
 
+    [Fact]
+    public void DiceSprintCompletesThreeRoundsWithEightPlayers()
+    {
+        var gameId = GameCatalog.DiceSprint;
+        var slots = Enumerable.Range(0, 8).ToArray();
+        Assert.Equal(8, GameCatalog.Find(gameId)!.MaxPlayers);
+        var game = GameRules.Create(gameId, slots.Length, slots, new Die(2));
+
+        Assert.NotNull(GameRules.Apply(gameId, game, 0, new("roll", 3), slots, new Die(2)));
+        Assert.Equal(0, game.TurnsTaken[0]);
+        Assert.Null(GameRules.Apply(gameId, game, 0, new("roll", 2), slots, new Die(1)));
+        Assert.Equal(0, game.LastRoll!.Points);
+        Assert.Equal(new[] { 1, 1 }, game.LastRoll.Dice);
+        GameRules.SkipTurn(gameId, game, slots);
+        Assert.Equal(2, game.TurnSlot);
+
+        for (int turn = 2; turn < 24; turn++)
+        {
+            Assert.False(game.Complete);
+            Assert.Equal(turn % 8, game.TurnSlot);
+            var die = game.TurnSlot == 7 ? new Die(6) : new Die(2);
+            Assert.Null(GameRules.Apply(gameId, game, game.TurnSlot, new("roll", 1), slots, die));
+        }
+
+        Assert.True(game.Complete);
+        Assert.Equal(new[] { 7 }, game.WinnerSlots);
+        Assert.Equal(18, game.Scores[7]);
+        Assert.Equal(3, GameRules.View(gameId, game).Round);
+        Assert.All(game.TurnsTaken, turns => Assert.Equal(3, turns));
+    }
+
     private static void Play(string gameId, GameState game, params (string Action, int Index)[] moves)
     {
         foreach (var (action, index) in moves)

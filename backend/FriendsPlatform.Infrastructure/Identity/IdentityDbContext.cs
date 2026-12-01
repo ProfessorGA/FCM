@@ -246,6 +246,7 @@ public sealed class IdentitySession
     public Guid? DeviceId { get; set; }
     public string TokenHash { get; set; } = "";
     public string DeviceLabel { get; set; } = "";
+    public string? SignInLocationCiphertext { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }

@@ -77,7 +77,8 @@ internal static class PrivacyEndpoints
             .Select(c => new { c.RecordedAt, c.Version, c.AnalyticsAccepted }).ToArrayAsync(ct);
         var sessions = await identity.Sessions.AsNoTracking().Where(s => credentialIds.Contains(s.AccountId))
             .OrderByDescending(s => s.CreatedAt).Take(limit)
-            .Select(s => new { s.AccountId, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt }).ToArrayAsync(ct);
+            .Select(s => new { s.Id, s.AccountId, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
+                s.SignInLocationCiphertext }).ToArrayAsync(ct);
         var devices = await identity.TrustedDevices.AsNoTracking().Where(d => d.AccountId == own)
             .OrderByDescending(d => d.CreatedAt).Take(limit)
             .Select(d => new { d.Label, d.CreatedAt, d.RevokedAt }).ToArrayAsync(ct);
@@ -96,7 +97,9 @@ internal static class PrivacyEndpoints
 
         return Results.Ok(new
         {
-            GeneratedAt = now, Profile = profile, Preferences = preferences, Consent = consent, Sessions = sessions,
+            GeneratedAt = now, Profile = profile, Preferences = preferences, Consent = consent,
+            Sessions = sessions.Select(s => new { s.AccountId, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
+                Location = SignInLocation.Read(secrets, s.Id, s.SignInLocationCiphertext, s.CreatedAt, now) }),
             Devices = devices, Activity = activity, Games = gamesPlayed, Support = support, Messages = items, NextCursor = next,
             MetadataCategoryLimit = limit
         });
@@ -236,7 +239,8 @@ internal static class PrivacyEndpoints
         await identity.SaveChangesAsync(ct);
         await identity.Sessions.Where(s => ids.Contains(s.AccountId))
             .ExecuteUpdateAsync(s => s.SetProperty(a => a.RevokedAt, a => a.RevokedAt ?? now)
-                .SetProperty(a => a.DeviceLabel, "Former device").SetProperty(a => a.DeviceId, (Guid?)null), ct);
+                .SetProperty(a => a.DeviceLabel, "Former device").SetProperty(a => a.DeviceId, (Guid?)null)
+                .SetProperty(a => a.SignInLocationCiphertext, (string?)null), ct);
         await identity.DeviceTransfers.Where(d => ids.Contains(d.AccountId)).ExecuteDeleteAsync(ct);
         await identity.TrustedDevices.Where(d => ids.Contains(d.AccountId)).ExecuteDeleteAsync(ct);
         await identity.PasskeyChallenges.Where(c => c.AccountId != null && ids.Contains(c.AccountId.Value)).ExecuteDeleteAsync(ct);

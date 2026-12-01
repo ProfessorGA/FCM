@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using FriendsPlatform.Api.Identity;
+using FriendsPlatform.Domain.Games;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
@@ -153,26 +154,37 @@ internal static class SocialAdminEndpoints
         });
     }
 
-    private static async Task<IResult> Investigate(ClaimsPrincipal actor, FcmSessionAccess access,
-        IdentityDbContext identity, SocialDbContext db, GamesDbContext games,
+    private static async Task<IResult> Investigate(ClaimsPrincipal actor, FcmSessionAccess access, IdentitySecrets secrets,
+        IdentityDbContext identity, SocialDbContext db, GamesDbContext games, TimeProvider clock,
         Guid id, string? tab, CancellationToken ct)
     {
-        var target = await identity.Accounts.AsNoTracking().Where(a => a.Id == id && a.Mode == "main")
-            .Select(a => new { a.Id, a.OwnerId, a.Username, a.DisplayName, a.Status, VerifiedAt = a.EmailVerifiedAt })
-            .SingleOrDefaultAsync(ct);
+        var target = await identity.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id && a.Mode == "main", ct);
         if (target == null)
             return Results.NotFound();
+        var now = clock.GetUtcNow();
+        target.RestoreExpiredSuspension(now);
+        var user = new { target.Id, target.Username, target.DisplayName, target.Status,
+            target.CreatedAt, target.ContactSubmittedAt, target.EmailVerifiedAt, target.SuspendedUntil };
         var selected = tab ?? "overview";
         object items;
+        object? profile = null;
         switch (selected)
         {
             case "overview":
-                items = new[] { target };
+                var contact = target.Status == "erased" ? null : IdentityAdminActions.ReadContact(target, secrets);
+                var lastSignIn = await identity.Sessions.Where(s => s.AccountId == id)
+                    .MaxAsync(s => (DateTimeOffset?)s.CreatedAt, ct);
+                profile = new { FullName = contact?.FullName, Email = contact?.Email, Phone = contact?.Phone, LastSignIn = lastSignIn };
+                items = Array.Empty<object>();
                 break;
             case "sessions":
-                items = await identity.Sessions.AsNoTracking().Where(s => s.AccountId == id)
+                var sessions = await identity.Sessions.AsNoTracking().Where(s => s.AccountId == id)
                     .OrderByDescending(s => s.CreatedAt).Take(50)
-                    .Select(s => new { s.Id, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt }).ToArrayAsync(ct);
+                    .Select(s => new { s.Id, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
+                        s.SignInLocationCiphertext }).ToArrayAsync(ct);
+                items = sessions.Select(s => new { s.Id, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
+                    Status = s.RevokedAt != null ? "ended" : s.ExpiresAt <= now ? "expired" : "active",
+                    Location = target.Status == "erased" ? null : SignInLocation.Read(secrets, s.Id, s.SignInLocationCiphertext, s.CreatedAt, now) });
                 break;
             case "chats":
                 items = await (from member in db.Members.AsNoTracking()
@@ -196,10 +208,12 @@ internal static class SocialAdminEndpoints
                     .Select(r => new { r.Id, r.Kind, r.CreatedAt, r.Status }).ToArrayAsync(ct);
                 break;
             case "games":
-                items = await (from player in games.Participants.AsNoTracking()
+                var rooms = await (from player in games.Participants.AsNoTracking()
                     join room in games.Rooms on player.RoomId equals room.Id
                     where player.OwnerId == target.OwnerId
-                    select new { room.Id, room.Status }).Take(50).ToArrayAsync(ct);
+                    orderby room.UpdatedAt descending
+                    select new { room.Id, room.GameId, room.Status, room.UpdatedAt }).Take(50).ToArrayAsync(ct);
+                items = rooms.Select(r => new { r.Id, r.Status, r.UpdatedAt, Title = GameCatalog.Find(r.GameId)?.Title ?? r.GameId });
                 break;
             default:
                 return SocialModule.Invalid("Choose an investigation tab.");
@@ -207,7 +221,7 @@ internal static class SocialAdminEndpoints
         access.Audit(target.Id, "investigation." + selected,
             Guid.Parse(actor.FindFirstValue("session_id")!), actor.Identity());
         await identity.SaveChangesAsync(ct);
-        return Results.Ok(new { User = target, Tab = selected, Items = items });
+        return Results.Ok(new { User = user, Tab = selected, Profile = profile, Items = items });
     }
 
     private sealed record ReviewInput(string? Reason, string? Before);

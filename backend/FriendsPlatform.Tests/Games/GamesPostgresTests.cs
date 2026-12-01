@@ -8,6 +8,40 @@ namespace FriendsPlatform.Tests.Games;
 public sealed class GamesPostgresTests
 {
     [GamesDatabaseFact]
+    public async Task DiceSprintPersistsAnEightPlayerMatchAndRejectsANinthJoin()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var players = Enumerable.Range(1, 8).Select(index => MakePlayer($"Player {index}")).ToArray();
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, TimeProvider.System);
+            var lobby = await rooms.CreateAsync(players[0], new(GameCatalog.DiceSprint), default);
+            foreach (var player in players.Skip(1))
+                await rooms.JoinAsync(player, lobby.Code, default);
+            var full = await Assert.ThrowsAsync<GameRequestException>(() => rooms.JoinAsync(MakePlayer("Ninth"), lobby.Code, default));
+            Assert.Equal(409, full.StatusCode);
+            foreach (var player in players)
+                await rooms.ReadyAsync(player, lobby.Id, true, default);
+
+            var game = await rooms.StartAsync(players[0], lobby.Id, default);
+            Assert.Equal(8, game.Players.Length);
+            for (int turn = 0; turn < 24; turn++)
+            {
+                int slot = Assert.IsType<int>(game.TurnSlot);
+                game = await rooms.MoveAsync(players[slot], game.Id, new(Guid.NewGuid(), game.Version, "roll", 1), default);
+            }
+            Assert.Equal("complete", game.Status);
+            Assert.NotEmpty(game.WinnerSlots);
+            Assert.Equal(24, await db.Moves.CountAsync());
+
+            await using var reopened = new GamesDbContext(options);
+            var result = await new GameRoomService(reopened, TimeProvider.System).GetAsync(players[7], game.Id, default);
+            Assert.Equal(8, result.State!.Scores.Length);
+            Assert.Equal(7, result.State.LastRoll!.Slot);
+        });
+    }
+
+    [GamesDatabaseFact]
     public async Task BothPlayersCanJoinAndStartTheSameRematchAfterConcurrentRequests()
     {
         await WithDatabaseAsync(async options =>

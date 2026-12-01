@@ -4,7 +4,7 @@ import { Component, computed, DestroyRef, ElementRef, inject, signal, viewChild 
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ArrowUpRight, Bell, CircleCheck, Gamepad2, KeyRound, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
-import { ADMIN_PASSWORD_CHANGED, Api, errorMessage, homeFor, Session, SessionStore } from './core';
+import { ADMIN_PASSWORD_CHANGED, Api, errorMessage, homeFor, Session, SessionStore, SignInLocation } from './core';
 import { Analytics } from './analytics';
 import { getPasskey, passkeyError, passkeysSupported } from './webauthn';
 
@@ -104,6 +104,7 @@ export class AuthPage {
   email = '';
   phone = '';
   consentAccepted = false;
+  shareLocation = false;
   duration = '60';
   customMinutes = 90;
   factorCode = '';
@@ -134,7 +135,9 @@ export class AuthPage {
       }>('/auth/passkeys/sign-in/options', { durationMinutes });
       const credential = await getPasskey(publicKey, signal);
       if (signal.aborted) return;
-      const active = await this.session.loginWithPasskey(challengeId, credential);
+      const location = await this.readSignInLocation();
+      if (signal.aborted) return;
+      const active = await this.session.loginWithPasskey(challengeId, credential, location);
       if (!signal.aborted) await this.enter(active);
     } catch (error) {
       if (!signal.aborted) this.problem.set(passkeyError(error));
@@ -154,7 +157,10 @@ export class AuthPage {
         case 'login':
         case 'admin': {
           const duration = this.durationMinutes();
-          const active = await this.session.login(this.username.trim(), this.password, duration, this.kind === 'admin', this.factorCode.trim() || undefined);
+          const location = await this.readSignInLocation();
+          if (this.passkeyRequest.signal.aborted) return;
+          const active = await this.session.login(this.username.trim(), this.password, duration, this.kind === 'admin',
+            this.factorCode.trim() || undefined, location);
           await this.enter(active);
           break;
         }
@@ -202,6 +208,15 @@ export class AuthPage {
     }
   }
 
+  private async readSignInLocation(): Promise<SignInLocation | undefined> {
+    if (this.kind !== 'login' || !this.shareLocation || !navigator.geolocation) return undefined;
+    return new Promise(resolve => navigator.geolocation.getCurrentPosition(
+      ({ coords: { latitude, longitude, accuracy } }) => resolve({ latitude, longitude, accuracy }),
+      () => resolve(undefined),
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 },
+    ));
+  }
+
   private emailAccepted(delivery: EmailDelivery, action: 'verification' | 'reset') {
     this.emailPickup.set(delivery?.delivery === 'pickup');
     const destination = this.emailPickup() ? 'saved locally' : 'sent by email';
@@ -247,6 +262,7 @@ export class AuthPage {
           <section><h2>Account review</h2><p>Authorized administrators can view the email address and phone number you submit for manual account review.</p></section>
           <section><h2>Chats and rooms</h2><p>FCM processes chat messages on the server to deliver, store and search messages. Authorized Super Admins can review private chat content for safety and support. Access is audited. People in the conversation may keep their own copies.</p></section>
           <section><h2>Activity and analytics</h2><p>Essential logs keep sign-in and the service working. Optional analytics are limited to activity within FCM and require your consent. Guest detail is retained for 7 days and registered detail for 30 days. Aggregates may be kept longer.</p></section>
+          <section><h2>Optional sign-in location</h2><p>If you choose to share your location at sign-in and allow it in your browser, FCM stores the coordinates and reported accuracy with that session. Super Admins can see them in audited investigations for 30 days.</p></section>
           @if (!session.current()) {
             <section class="stack">
               <h2>Optional guest analytics</h2>

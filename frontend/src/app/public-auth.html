@@ -62,6 +62,10 @@
         @if (kind === 'register') {
           <label class="check-label"><input type="checkbox" name="consent" [(ngModel)]="consentAccepted" required><span>I acknowledge the privacy</span></label>
         }
+        @if (kind === 'login') {
+          <label class="check-label"><input type="checkbox" name="shareLocation" [(ngModel)]="shareLocation" aria-describedby="sign-in-location-hint"><span>Share my location for this sign-in</span></label>
+          <p id="sign-in-location-hint" class="help-text">Optional. Super Admins can see a shared location in audited sign-in history for 30 days.</p>
+        }
         @if (problem()) { <div class="notice error" role="alert">{{problem()}}</div> }
         <button type="submit" class="button button-primary full" [disabled]="form.invalid || busy() || (isLogin && !validDuration())">
           @if (busy()) { <span class="spinner" aria-hidden="true"></span> Working… }

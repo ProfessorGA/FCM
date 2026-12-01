@@ -12,6 +12,7 @@ public static class GameCatalog
     public const string WordPuzzle = "word-puzzle";
     public const string SnakesAndLadders = "snakes-and-ladders";
     public const string Ludo = "ludo";
+    public const string DiceSprint = "dice-sprint";
 
     public static IReadOnlyList<GameDefinition> All { get; } =
     [
@@ -21,7 +22,8 @@ public static class GameCatalog
         new(FriendsQuiz, "Friends Quiz", 2, 4, true, "Everyone gets three general-knowledge questions. Earn one point per correct answer. The highest score wins."),
         new(WordPuzzle, "Word Puzzle", 2, 4, true, "Guess the five-letter answer. You get six guesses each. Colors show exact and misplaced letters. The first correct guess wins."),
         new(SnakesAndLadders, "Snakes and Ladders", 2, 4, true, "Roll to move, climb ladders and slide down snakes. Land exactly on square 100 to win."),
-        new(Ludo, "Ludo", 2, 4, true, "Roll six to leave home. A six gives another turn. Capture on unprotected shared squares. Bring all four tokens home on exact rolls to win.")
+        new(Ludo, "Ludo", 2, 4, true, "Roll six to leave home. A six gives another turn. Capture on unprotected shared squares. Bring all four tokens home on exact rolls to win."),
+        new(DiceSprint, "Dice Sprint", 2, 8, false, "Play three rounds. Roll one die to score its number, or roll two to score their sum. A one on either of two dice makes that roll worth zero. Highest total wins.")
     ];
 
     public static GameDefinition? Find(string? id) => All.SingleOrDefault(game => game.Id == id);
@@ -46,9 +48,12 @@ public sealed class GameState
     public int[][] Tokens { get; set; } = [];
     public int? Dice { get; set; }
     public string TurnAction { get; set; } = "roll";
+    public int[] TurnsTaken { get; set; } = [];
+    public SprintRoll? LastRoll { get; set; }
 }
 
 public sealed record WordGuess(int Slot, string Text, string[] Marks);
+public sealed record SprintRoll(int Slot, int[] Dice, int Points);
 
 public sealed record GameAction(string Action, int? Index = null, string? Text = null);
 
@@ -70,4 +75,5 @@ public sealed record GameView(
     int[][]? Tokens = null,
     int? Dice = null,
     int[]? LegalTokens = null,
-    string? TurnAction = null);
+    string? TurnAction = null,
+    SprintRoll? LastRoll = null);

@@ -1,0 +1,36 @@
+.investigation-header, .investigation-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.investigation-header .pill { margin-inline-start: 4px; }
+
+.investigation-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+
+.investigation-grid section {
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.investigation-details {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+}
+
+.investigation-details dt { font-size: .85rem; color: var(--muted); }
+.investigation-details dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.investigation-entry { padding: 12px 0; }
+
+@media (max-width: 600px) {
+  .investigation-header { align-items: flex-start; }
+  .investigation-entry { align-items: flex-start; flex-direction: column; gap: 6px; }
+}

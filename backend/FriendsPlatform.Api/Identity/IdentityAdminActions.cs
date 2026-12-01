@@ -40,18 +40,20 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         if (account is null)
             return Results.NotFound();
 
-        var contact = new
-        {
-            fullName = secrets.Unprotect(account.FullNameCiphertext, $"profile-name/{id}"),
-            email = secrets.Unprotect(account.ContactEmailCiphertext, $"contact-email/{id}"),
-            phone = secrets.Unprotect(account.ContactPhoneCiphertext, $"contact-phone/{id}"),
-            submittedAt = account.ContactSubmittedAt,
-            reviewVersion = account.Version
-        };
+        var contact = ReadContact(account, secrets);
         access.Audit(id, "account.contact-reviewed", IdentityActions.ReadId(context, "session_id"), IdentityActions.ReadId(context));
         await db.SaveChangesAsync(ct);
         return Results.Ok(contact);
     }
+
+    internal static ContactDetails ReadContact(IdentityAccount account, IdentitySecrets secrets) => new(
+        secrets.Unprotect(account.FullNameCiphertext, $"profile-name/{account.Id}"),
+        secrets.Unprotect(account.ContactEmailCiphertext, $"contact-email/{account.Id}") ??
+            secrets.Unprotect(account.EmailCiphertext, $"profile-email/{account.Id}"),
+        secrets.Unprotect(account.ContactPhoneCiphertext, $"contact-phone/{account.Id}"),
+        account.ContactSubmittedAt, account.Version);
+
+    internal sealed record ContactDetails(string? FullName, string? Email, string? Phone, DateTimeOffset? SubmittedAt, Guid ReviewVersion);
 
     public async Task<IResult> UpdateAsync(Guid id, AdminDecisionInput input, HttpContext context, CancellationToken ct)
     {

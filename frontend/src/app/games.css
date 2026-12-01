@@ -101,3 +101,28 @@
   .ludo-tokens { grid-template-columns: minmax(0, 1fr); }
   .race-cell { font-size: .62rem; }
 }
+.sprint-roll {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 12px;
+  min-height: 150px;
+  padding: 16px;
+  text-align: center;
+  background: var(--panel-raised, var(--panel));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sprint-dice { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+.sprint-dice span {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--accent);
+  font-size: 1.65rem;
+  font-weight: 700;
+}

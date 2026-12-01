@@ -189,7 +189,7 @@ describe('Manual account approval', () => {
     expect(root.textContent).not.toContain(details.email);
     expect(get.mock.calls.every(([path]) => path === '/admin/users')).toBe(true);
 
-    button('Review contact details').click();
+    button('Approve').click();
     await fixture.whenStable();
     fixture.detectChanges();
     expect(get).toHaveBeenLastCalledWith('/admin/users/pending-user/contact-review');

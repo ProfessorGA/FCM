@@ -175,12 +175,12 @@ export class SessionStore {
     return this.pending;
   }
 
-  async login(username: string, password: string, durationMinutes: number, admin: boolean, code?: string) {
-    return this.authenticate(admin ? '/admin/login' : '/auth/login', { username, password, durationMinutes, code });
+  async login(username: string, password: string, durationMinutes: number, admin: boolean, code?: string, location?: SignInLocation) {
+    return this.authenticate(admin ? '/admin/login' : '/auth/login', { username, password, durationMinutes, code, location });
   }
 
-  async loginWithPasskey(challengeId: string, credential: unknown) {
-    return this.authenticate('/auth/passkeys/sign-in/complete', { challengeId, credential });
+  async loginWithPasskey(challengeId: string, credential: unknown, location?: SignInLocation) {
+    return this.authenticate('/auth/passkeys/sign-in/complete', { challengeId, credential, location });
   }
 
   async elevate(username: string, password: string, code: string) {
@@ -314,6 +314,8 @@ export class SessionStore {
     favicon.href = canvas.toDataURL('image/png');
   }
 }
+
+export interface SignInLocation { latitude: number; longitude: number; accuracy: number }
 
 export function requireMode(...allowed: Mode[]): CanActivateFn {
   return async (_, state) => {
