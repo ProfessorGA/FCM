@@ -205,7 +205,7 @@
             [pattern]="elevationCodePattern.source" [(ngModel)]="mfaCode" #codeField="ngModel" required
             aria-describedby="elevation-code-hint" [attr.aria-invalid]="codeField.touched && codeField.invalid && mfaCode ? 'true' : null">
         </label>
-        <p id="elevation-code-hint" class="help-text">Use the current six-digit code from the Super Admin entry in your authenticator app. Include any leading zero.</p>
+        <p id="elevation-code-hint" class="help-text">Use the current six-digit code from the authenticator entry for this site. The hosted and local sites use separate entries. Include any leading zero.</p>
         @if (codeField.touched && codeField.invalid && mfaCode) {
           <p class="notice error" role="alert">Enter exactly six digits.</p>
         }

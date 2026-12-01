@@ -100,13 +100,14 @@ describe('Admin profile password changes', () => {
 
 describe('Super Admin elevation', () => {
   it('blocks an invalid code and submits a valid code with its leading zero', async () => {
-    const elevate = vi.fn().mockResolvedValue(undefined);
+    const elevate = vi.fn().mockRejectedValueOnce(new HttpErrorResponse({ status: 401 })).mockResolvedValue(undefined);
+    const refresh = vi.fn().mockResolvedValue({ mode: 'admin' });
     TestBed.configureTestingModule({
       imports: [Admin],
       providers: [
         provideRouter([]), { provide: Api, useValue: {} },
         { provide: ActivatedRoute, useValue: { snapshot: { data: { page: 'elevate' }, paramMap: convertToParamMap({}) } } },
-        { provide: SessionStore, useValue: { current: signal({ mode: 'admin' }), elevate } },
+        { provide: SessionStore, useValue: { current: signal({ mode: 'admin' }), elevate, refresh } },
         { provide: Realtime, useValue: { syncWith: () => () => {}, event: signal(null) } },
       ],
     });
@@ -143,6 +144,13 @@ describe('Super Admin elevation', () => {
     submit.click();
     await fixture.whenStable();
     expect(elevate).toHaveBeenCalledWith('Example-super', examplePassword, '012345');
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(root.textContent).toContain('try a fresh code from the authenticator entry for this site');
+    expect(navigate).not.toHaveBeenCalled();
+    screen.password = examplePassword;
+    screen.mfaCode = '023456';
+    await screen.elevate();
+    expect(elevate).toHaveBeenLastCalledWith('Example-super', examplePassword, '023456');
     expect(navigate).toHaveBeenCalledWith('/super-admin', { replaceUrl: true });
   });
 });

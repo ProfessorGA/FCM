@@ -1,3 +1,4 @@
+import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
@@ -22,6 +23,14 @@ async function openAuth(path: string, delivery: { delivery: 'pickup' } | null = 
 }
 
 describe('public authentication', () => {
+  it('tells users when email delivery blocks signup', async () => {
+    const { harness, page, root, post } = await openAuth('/register');
+    post.mockRejectedValue(new HttpErrorResponse({ status: 503, error: { title: 'Email delivery is unavailable.' } }));
+    await page.submit();
+    harness.detectChanges();
+    expect(root.querySelector('[role="alert"]')?.textContent).toContain('Email delivery is currently unavailable.');
+  });
+
   it('accepts allowed username and recovery code characters in both pattern modes', async () => {
     const { harness, page, root } = await openAuth('/login');
     page.factor.set(true);

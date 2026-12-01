@@ -1,4 +1,5 @@
 import { DatePipe } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { Component, DestroyRef, effect, inject, signal, untracked } from '@angular/core';
 import { FormsModule, NgForm } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -217,6 +218,12 @@ export class Admin {
       try {
         await this.session.elevate(this.username.trim(), this.password, code);
         await this.router.navigateByUrl('/super-admin', { replaceUrl: true });
+      } catch (error) {
+        if (!(error instanceof HttpErrorResponse) || error.status !== 401) throw error;
+        const active = await this.session.refresh();
+        if (active?.mode === 'admin') {
+          this.problem.set('Check your Super Admin password and try a fresh code from the authenticator entry for this site.');
+        }
       } finally { this.password = this.mfaCode = ''; }
     });
   }

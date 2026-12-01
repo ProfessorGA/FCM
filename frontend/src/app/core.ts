@@ -67,6 +67,9 @@ export function errorMessage(error: unknown, fallback = 'Something went wrong. P
       ? 'The server is taking longer than expected. Please try again shortly.'
       : fallback;
   }
+  if (error.status === 503 && error.error?.title === 'Email delivery is unavailable.') {
+    return 'Email delivery is currently unavailable. Please contact the site administrator.';
+  }
   if (error.status === 0 || error.status === 502 || error.status === 503) {
     return 'The server is waking up or the connection was interrupted. Please try again shortly.';
   }
