@@ -15,7 +15,6 @@ import { getPasskey, passkeyError, passkeysSupported } from './webauthn';
     <header class="public-header wrap">
       <a class="brand" routerLink="/" aria-label="FCM home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> FCM</a>
       <nav aria-label="Public navigation">
-        <a class="public-nav-link" routerLink="/privacy">Privacy</a>
         <a class="public-nav-link" routerLink="/help">Help</a>
         <a class="button button-quiet" routerLink="/login">Sign in</a>
       </nav>

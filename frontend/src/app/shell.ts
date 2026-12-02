@@ -19,7 +19,6 @@ const mainNavigation = [
 ];
 const mainTools = [
   { label: 'Activity', path: '/app/activity', icon: Activity },
-  { label: 'Privacy center', path: '/app/privacy', icon: Shield },
   { label: 'Settings', path: '/app/profile', icon: Settings2 },
   { label: 'Help & feedback', path: '/app/help', icon: CircleHelp },
 ];
