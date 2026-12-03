@@ -206,7 +206,7 @@ internal static class OperationsEndpoints
             db.Enqueue(member, "ConversationChanged", now, room);
     }
 
-    private static async Task Record(SocialDbContext db, SocialProtection protection, ClaimsPrincipal actor, string action,
+    internal static async Task Record(SocialDbContext db, SocialProtection protection, ClaimsPrincipal actor, string action,
         Guid? target, string detail, DateTimeOffset now, CancellationToken ct)
     {
         var previous = await db.PlatformAudit.AsNoTracking().OrderByDescending(a => a.Sequence).FirstOrDefaultAsync(ct);

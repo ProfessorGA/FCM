@@ -2,6 +2,7 @@ using System.Security.Claims;
 using FluentValidation;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
+using FriendsPlatform.Infrastructure.Wallet;
 using Microsoft.EntityFrameworkCore;
 
 namespace FriendsPlatform.Api.Social;
@@ -67,7 +68,8 @@ internal static class ChatEndpoints
                 ? protection.Decrypt(last.Body, last.Id) : null;
             return new
             {
-                room.Id, Title = title, room.Kind, IsPinned = x.member.Pinned, UnreadCount = unread.GetValueOrDefault(room.Id),
+                room.Id, Title = title, room.Kind, PeerId = room.Kind == "direct" ? (Guid?)DirectPeer(room, own) : null,
+                IsPinned = x.member.Pinned, UnreadCount = unread.GetValueOrDefault(room.Id),
                 LastMessageAt = preview == null ? (DateTimeOffset?)null : last?.CreatedAt, LastMessage = preview,
                 room.RetentionHours, room.ArchivedAt, x.member.Role
             };
@@ -162,7 +164,7 @@ internal static class ChatEndpoints
 
     private static async Task<IResult> Send(
         ClaimsPrincipal user, SocialDbContext db, IdentityDbContext identity, SocialProtection protection,
-        Guid id, MessageInput input, CancellationToken ct)
+        WalletPayments payments, Guid id, MessageInput input, CancellationToken ct)
     {
         var validation = await MessageValidation.Instance.ValidateAsync(input, ct);
         if (!validation.IsValid)
@@ -195,7 +197,16 @@ internal static class ChatEndpoints
             SenderId = own, ConversationId = id, ClientOperationId = input.ClientOperationId, ReplyToId = input.ReplyToId,
             CreatedAt = now, ExpiresAt = room.RetentionHours is int retention ? now.AddHours(retention) : null
         };
-        message.Body = protection.Encrypt(input.Body!.Trim(), message.Id);
+        var body = input.Body!.Trim();
+        try
+        {
+            await payments.ChargeMessageAsync(db, own, message.Id, body, input.QuoteVersion, ct);
+        }
+        catch (WalletProblem failure)
+        {
+            return Results.Problem(statusCode: failure.Status, title: failure.Message);
+        }
+        message.Body = protection.Encrypt(body, message.Id);
         db.Messages.Add(message);
         room.LastMessageAt = now;
         await Broadcast(db, id, "MessageCreated", now, ct);
@@ -205,7 +216,8 @@ internal static class ChatEndpoints
     }
 
     private static async Task<IResult> Edit(
-        ClaimsPrincipal user, SocialDbContext db, SocialProtection protection, Guid id, EditInput input, CancellationToken ct)
+        ClaimsPrincipal user, SocialDbContext db, SocialProtection protection, WalletPayments payments,
+        Guid id, EditInput input, CancellationToken ct)
     {
         var body = (input.Body ?? "").Trim();
         if (body.Length is 0 or > 4000)
@@ -220,8 +232,19 @@ internal static class ChatEndpoints
         if (room?.Kind == "direct" && await db.Blocked(own, DirectPeer(room, own), ct))
             return Results.Problem("This conversation is currently read only.", statusCode: 403);
         var now = SocialModule.Now;
+        var previous = protection.Decrypt(message.Body, id);
+        if (previous == body)
+            return Results.NoContent();
         var edit = new MessageEdit { MessageId = id, CreatedAt = now };
-        edit.PreviousBody = protection.Encrypt(protection.Decrypt(message.Body, id), edit.Id);
+        try
+        {
+            await payments.ChargeEditAsync(db, own, id, edit.Id, body, previous, input.QuoteVersion, ct);
+        }
+        catch (WalletProblem failure)
+        {
+            return Results.Problem(statusCode: failure.Status, title: failure.Message);
+        }
+        edit.PreviousBody = protection.Encrypt(previous, edit.Id);
         db.MessageEdits.Add(edit);
         message.Body = protection.Encrypt(body, id);
         message.EditedAt = now;
@@ -573,8 +596,8 @@ internal static class ChatEndpoints
 
     private sealed record DirectBody(Guid UserId);
     private sealed record GroupInput(string? Title, Guid[]? MemberIds, int? RetentionHours, bool UseSystemDefault);
-    private sealed record MessageInput(string? Body, Guid ClientOperationId, Guid? ReplyToId);
-    private sealed record EditInput(string? Body);
+    private sealed record MessageInput(string? Body, Guid ClientOperationId, Guid? ReplyToId, Guid? QuoteVersion = null);
+    private sealed record EditInput(string? Body, Guid? QuoteVersion = null);
     private sealed record ReactionInput(string? Emoji);
     private sealed record PinInput(bool Pinned);
     private sealed record ReadInput(Guid? ThroughMessageId);

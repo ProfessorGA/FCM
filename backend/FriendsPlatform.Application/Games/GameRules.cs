@@ -51,7 +51,11 @@ public static class GameRules
     private static readonly int[] SafeLudoSquares = [0, 8, 13, 21, 26, 34, 39, 47];
     private const int SprintRounds = 3;
 
-    public static GameState Create(string game, int slots, IReadOnlyList<int> activeSlots, Random random)
+    public static bool IsParallel(string game) => game is GameCatalog.TypingChallenge or GameCatalog.ReactionChallenge;
+    public const int MaxTypingLength = 180;
+
+    public static GameState Create(string game, int slots, IReadOnlyList<int> activeSlots, Random random,
+        DateTimeOffset? createdAt = null, int seconds = 45)
     {
         var state = new GameState { TurnSlot = activeSlots[0], Scores = new int[slots] };
         switch (game)
@@ -83,15 +87,33 @@ public static class GameRules
             case GameCatalog.DiceSprint:
                 state.TurnsTaken = new int[slots];
                 break;
+            case GameCatalog.Chess:
+                state.Chess = ChessRules.Create();
+                break;
+            case GameCatalog.Checkers:
+                state.Checkers = CheckersRules.Create();
+                break;
+            case GameCatalog.Sudoku:
+                state.Sudoku = new SudokuPosition();
+                break;
+            case GameCatalog.TypingChallenge:
+                state.Typing = TypingRules.Create(slots, random, createdAt ?? DateTimeOffset.UtcNow, seconds);
+                break;
+            case GameCatalog.ReactionChallenge:
+                state.Reaction = ReactionRules.Create(slots, random, createdAt ?? DateTimeOffset.UtcNow);
+                break;
         }
         return state;
     }
 
     // Returns a client-safe validation message. Invalid actions never mutate the board.
-    public static string? Apply(string game, GameState state, int actor, GameAction move, IReadOnlyList<int> activeSlots, Random random)
+    public static string? Apply(string game, GameState state, int actor, GameAction move,
+        IReadOnlyList<int> activeSlots, Random random, DateTimeOffset? receivedAt = null,
+        DateTimeOffset? signalIssuedAt = null)
     {
         if (state.Complete) return "The game is complete.";
-        if (state.TurnSlot != actor) return "Wait for your turn.";
+        if (IsParallel(game) ? !activeSlots.Contains(actor) : state.TurnSlot != actor)
+            return "Wait for your turn.";
 
         return game switch
         {
@@ -102,11 +124,17 @@ public static class GameRules
             GameCatalog.SnakesAndLadders => RollSnakes(state, actor, move, activeSlots, random),
             GameCatalog.Ludo => PlayLudo(state, actor, move, activeSlots, random),
             GameCatalog.DiceSprint => RollSprint(state, actor, move, activeSlots, random),
+            GameCatalog.Chess => ChessRules.Apply(state, move),
+            GameCatalog.Checkers => CheckersRules.Apply(state, move),
+            GameCatalog.Sudoku => SudokuRules.Apply(state, move, random),
+            GameCatalog.TypingChallenge => TypingRules.Apply(state, actor, move, activeSlots, receivedAt ?? DateTimeOffset.UtcNow),
+            GameCatalog.ReactionChallenge => ReactionRules.Apply(state, actor, move, activeSlots,
+                receivedAt ?? DateTimeOffset.UtcNow, signalIssuedAt),
             _ => "This game is unavailable."
         };
     }
 
-    public static GameView View(string game, GameState state) => game switch
+    public static GameView View(string game, GameState state, DateTimeOffset? now = null) => game switch
     {
         GameCatalog.TicTacToe or GameCatalog.ConnectFour => new(state.Scores, Board: state.Board),
         GameCatalog.MemoryMatch => new(state.Scores, Cards: state.Deck.Select<int, int?>(
@@ -122,8 +150,29 @@ public static class GameRules
             TurnAction: state.TurnAction),
         GameCatalog.DiceSprint => new(state.Scores, Round: state.Complete ? SprintRounds : state.TurnsTaken[state.TurnSlot] + 1,
             TotalRounds: SprintRounds, LastRoll: state.LastRoll),
+        GameCatalog.Chess => new(state.Scores, Strategy: ChessRules.View(state)),
+        GameCatalog.Checkers => new(state.Scores, Strategy: CheckersRules.View(state)),
+        GameCatalog.Sudoku => new(state.Scores, Sudoku: SudokuRules.View(state.Sudoku!)),
+        GameCatalog.TypingChallenge => new(state.Scores, Typing: TypingRules.View(state.Typing!, now ?? DateTimeOffset.UtcNow)),
+        GameCatalog.ReactionChallenge => new(state.Scores, Reaction: new(state.Reaction!.Results.OfType<ReactionResult>().ToArray())),
         _ => new(state.Scores)
     };
+
+    public static void FinishParallel(string game, GameState state, IReadOnlyList<int> activeSlots)
+    {
+        if (game == GameCatalog.TypingChallenge)
+            TypingRules.Finish(state, activeSlots);
+        else if (game == GameCatalog.ReactionChallenge)
+            ReactionRules.Finish(state, activeSlots);
+    }
+
+    public static bool IsParallelRoundDone(string game, GameState state, IReadOnlyList<int> activeSlots) =>
+        game switch
+        {
+            GameCatalog.TypingChallenge => activeSlots.All(seat => state.Typing!.Results[seat] is not null),
+            GameCatalog.ReactionChallenge => activeSlots.All(seat => state.Reaction!.Results[seat] is not null),
+            _ => false
+        };
 
     public static void SkipTurn(string game, GameState state, IReadOnlyList<int> activeSlots)
     {
@@ -185,6 +234,8 @@ public static class GameRules
             GameCatalog.Ludo when state.TurnAction == "move" => new("move",
                 Index: LegalLudoTokens(state, botSlot, state.Dice!.Value).MaxBy(index => state.Tokens[botSlot][index])),
             GameCatalog.Ludo => new("roll"),
+            GameCatalog.Chess => ChessRules.BotMove(state, random),
+            GameCatalog.Checkers => CheckersRules.BotMove(state, random),
             _ => throw new InvalidOperationException("This game does not use an automated opponent.")
         };
     }

@@ -1,0 +1,33 @@
+<header class="page-head">
+  <h1>Cosmetic shop</h1>
+  <p>Customize your avatar with FCM coins.</p>
+</header>
+@if (error(); as problem) { <p class="notice error" role="alert">{{problem}}</p> }
+@if (status(); as notice) { <p class="notice positive" role="status">{{notice}}</p> }
+@if (shop(); as current) {
+  <p class="row"><a class="button" routerLink="/app/wallet">{{current.balance | number}} coins in wallet</a></p>
+  <div class="wallet-grid">
+    @for (item of current.items; track item.id) {
+      <article class="card stack-tight">
+        <div class="cosmetic-preview" aria-hidden="true"><fcm-avatar-frame [frame]="item.id" [name]="name()"></fcm-avatar-frame></div>
+        <h2>{{item.name}}</h2>
+        @if (item.owned) {
+          <p class="muted">{{item.equipped ? 'Equipped' : 'In your inventory'}}</p>
+          <div><button type="button" class="button" (click)="equip(item)" [disabled]="busy()">{{item.equipped ? 'Remove frame' : 'Equip frame'}}</button></div>
+        } @else if (confirmation() === item.id) {
+          <p>Spend {{item.coins | number}} coins on {{item.name}}?</p>
+          <div class="row">
+            <button type="button" class="button button-primary" (click)="buy(item)" [disabled]="busy()">Confirm purchase</button>
+            <button type="button" class="button" (click)="confirmation.set(null)" [disabled]="busy()">Cancel</button>
+          </div>
+        } @else {
+          <p class="muted">{{item.coins | number}} coins</p>
+          <div><button type="button" class="button" (click)="buy(item)" [disabled]="busy() || current.balance < item.coins">
+            {{current.balance < item.coins ? 'Balance too low' : 'Review purchase'}}
+          </button></div>
+        }
+      </article>
+    } @empty { <p class="muted">There are no cosmetics in the shop yet.</p> }
+  </div>
+} @else if (busy()) { <p role="status" class="muted">Loading shop…</p> }
+@else { <button type="button" class="button" (click)="refresh()">Try again</button> }

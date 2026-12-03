@@ -62,7 +62,7 @@
       <header class="thread-head">
         <button type="button" class="icon-button back-to-chats" aria-label="Back to conversations" (click)="showConversations.set(true)"><lucide-icon [img]="icons.ArrowLeft" [size]="19" /></button>
         <span class="avatar" aria-hidden="true">{{item.title[0]?.toUpperCase()}}</span>
-        <div class="grow"><h2>{{item.title}}</h2><p class="line-meta">{{item.archivedAt ? 'Archived group · Read only' : item.retentionHours ? 'New messages expire after ' + item.retentionHours + ' hours' : 'Saved messages'}}</p></div>
+        <div class="grow"><h2>{{item.title}}</h2><p class="line-meta">{{item.archivedAt ? 'Archived group · Read only' : item.retentionHours ? 'New messages expire after ' + item.retentionHours + ' hours' : 'Saved messages'}} @if (item.peerId; as peer) { · <fcm-presence-badge [state]="realtime.presence()[peer]" /> }</p></div>
         <button type="button" class="icon-button" aria-label="Search this conversation" [attr.aria-expanded]="findOpen()" (click)="toggleFind()"><lucide-icon [img]="icons.Search" [size]="18" /></button>
         <button type="button" class="icon-button" [attr.aria-label]="item.isPinned ? 'Unpin conversation' : 'Pin conversation'" [attr.aria-pressed]="item.isPinned" [disabled]="busy()" (click)="pin(item)"><lucide-icon [img]="icons.Pin" [size]="18" /></button>
         <button type="button" class="icon-button" aria-label="Conversation settings" [attr.aria-expanded]="groupPanel()" (click)="openGroup()"><lucide-icon [img]="icons.Settings2" [size]="18" /></button>
@@ -73,7 +73,7 @@
             <h3>Members</h3>
             @for (member of members(); track member.user.id) {
               <div class="row">
-                <span class="grow">{{member.user.displayName}} <span class="pill">{{member.role}}</span></span>
+                <span class="grow">{{member.user.displayName}} <span class="pill">{{member.role}}</span> <fcm-presence-badge [state]="realtime.presence()[member.user.id]" /></span>
                 @if (!item.archivedAt && member.user.id === session.current()?.ownerId) {
                   @if (member.role !== 'owner') { <button class="button" type="button" [disabled]="busy()" (click)="removeMember(member)">Leave group</button> }
                 } @else if (!item.archivedAt && (myRole() === 'owner' || myRole() === 'admin')) {
@@ -114,7 +114,7 @@
             <div class="message-bubble" [class.deleted]="message.deletedAt">
               @if (message.deletedAt) { <p>Message deleted</p> }
               @else if (!item.archivedAt && editing()?.id === message.id) {
-                <form class="form-stack" (ngSubmit)="saveEdit()"><label>Edit message<textarea name="edit" [(ngModel)]="editText" maxlength="4000" rows="2" required></textarea></label><div class="row"><button type="submit" class="button button-primary" [disabled]="busy() || !editText.trim()">Save</button><button type="button" class="button" (click)="editing.set(null)">Cancel</button></div></form>
+                <form class="form-stack" (ngSubmit)="saveEdit()"><label>Edit message<textarea name="edit" [(ngModel)]="editText" maxlength="4000" rows="2" required></textarea></label><p class="muted">Going beyond the message’s longest length may cost more coins.</p><div class="row"><button type="submit" class="button button-primary" [disabled]="busy() || !editText.trim()">Save</button><button type="button" class="button" (click)="editing.set(null)">Cancel</button></div></form>
               } @else {
                 @if (message.replyToId) {
                   @if (repliedTo(message.replyToId); as parent) { <p class="reply-preview">{{parent.deletedAt ? 'Deleted message' : (parent.body || '').slice(0,100)}}</p> }
@@ -148,7 +148,7 @@
             <article class="message-row mine"><div class="message-bubble pending-bubble"><p class="message-text">{{message.body}}</p></div>
               <div class="message-actions">
                 @if (message.state === 'pending') { <span class="line-meta">Sending…</span> }
-                @else { <span class="line-meta">Send failed</span><button type="button" class="pill interactive" (click)="send(message)">Retry</button><button type="button" class="pill interactive" (click)="discard(message)">Discard</button> }
+                @else { <span class="line-meta">Send failed</span><button type="button" class="pill interactive" (click)="send(message, true)">Retry</button><button type="button" class="pill interactive" (click)="discard(message)">Discard</button> }
               </div>
             </article>
           }
@@ -163,7 +163,15 @@
         @if (reply(); as message) {
           <div class="reply-composing row row-spaced"><span>Replying to {{mine(message) ? 'your message' : message.senderName}}</span><button type="button" class="icon-button" aria-label="Cancel reply" (click)="reply.set(null)"><lucide-icon [img]="icons.X" [size]="16" /></button></div>
         }
-        <form class="row" (ngSubmit)="enqueue()"><div class="grow"><label class="sr-only" for="new-message">New message</label><textarea id="new-message" name="draft" [ngModel]="draft" (ngModelChange)="changeDraft($event)" maxlength="4000" rows="2" placeholder="Write a message…"></textarea></div><button type="submit" class="button button-primary" [disabled]="!draft.trim()"><lucide-icon [img]="icons.Send" [size]="16" /> Send</button></form>
+        <form class="row" (ngSubmit)="enqueue()"><div class="grow"><label class="sr-only" for="new-message">New message</label><textarea id="new-message" name="draft" [ngModel]="draft" (ngModelChange)="changeDraft($event)" (keydown)="composeKey($event)" maxlength="4000" rows="2" placeholder="Write a message…"></textarea></div><button type="submit" class="button button-primary" [disabled]="!draft.trim()"><lucide-icon [img]="icons.Send" [size]="16" /> Send</button></form>
+        @if (wallet(); as currentWallet) {
+          <p class="line-meta">
+            @if (characterCount() !== null) { {{characterCount()}} characters · {{coinQuote()}} coins to send · }
+            <a routerLink="/app/wallet">{{currentWallet.balance}} coin balance</a>
+            @if (currentWallet.unlimited) { · Unlimited access }
+            @else if (currentWallet.balance === 0) { · {{currentWallet.freeMessages}} free short messages left today }
+          </p>
+        }
       </div>
       }
     } @else {

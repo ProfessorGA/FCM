@@ -1,0 +1,63 @@
+.support-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+}
+
+.support-layout, .support-create { margin-block-start: 1rem; }
+
+.support-layout {
+  display: grid;
+  gap: 1rem;
+  align-items: start;
+}
+
+.support-layout-thread { grid-template-columns: minmax(0, 1fr) minmax(0, 1.7fr); }
+
+.support-fields, .support-metrics {
+  display: grid;
+  gap: 0.75rem;
+  align-items: end;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+}
+
+.support-metrics { margin: 0; }
+.support-metrics dt { color: var(--muted); }
+.support-metrics dd { font-size: 1.3rem; margin: 0; }
+.support-ticket {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.8rem;
+  padding-block: 0.75rem;
+}
+
+.support-ticket-copy { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.support-ticket-copy p, .support-messages p { margin: 0; }
+.support-id { overflow-wrap: anywhere; }
+
+.support-messages {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.support-messages li {
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.support-messages .support-staff-message { background: var(--surface); }
+.support-messages p, .support-feedback { white-space: pre-wrap; overflow-wrap: anywhere; margin-block-start: 0.4rem; }
+
+@media (max-width: 760px) {
+  .support-layout-thread { grid-template-columns: 1fr; }
+  .support-thread { grid-row: 1; }
+}
+.support-standalone { width: min(calc(100% - 2rem), 70rem); margin: 1.5rem auto 2rem; }
+.support-back { margin-block-end: 1rem; }

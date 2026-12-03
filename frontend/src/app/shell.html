@@ -45,6 +45,11 @@
         <button class="button button-quiet session-button" type="button" aria-label="Session duration" [attr.aria-expanded]="extendOpen()" (click)="extendOpen.set(!extendOpen())">
           <lucide-icon [img]="icons.LockKeyhole" [size]="15" /> <span>{{remaining()}}</span>
         </button>
+        @if (mode() === 'main' || mode() === 'demo') {
+          <a class="icon-button" [routerLink]="mode() === 'main' ? '/app/wallet' : '/demo/wallet'" aria-label="Coin wallet">
+            <lucide-icon [img]="icons.Coins" [size]="20" />
+          </a>
+        }
         @if (mode() === 'main') {
           <a class="icon-button notification-link mobile-chat-link" routerLink="/app/chats" [attr.aria-label]="chatsLabel()">
             <lucide-icon [img]="icons.MessageCircle" [size]="20" />
@@ -57,7 +62,7 @@
         }
         @if (session.current(); as active) {
           <button class="account-button" type="button" [attr.aria-label]="'Account menu for ' + active.displayName" [attr.aria-expanded]="accountMenu()" (click)="accountMenu.set(!accountMenu())">
-            <span class="avatar" aria-hidden="true">{{active.displayName.slice(0,1).toUpperCase()}}</span><span class="account-name">{{active.displayName}}</span>
+            <fcm-avatar-frame [name]="active.displayName" [frame]="cosmetics.frame()" aria-hidden="true" /><span class="account-name">{{active.displayName}}</span>
           </button>
         }
       </div>
@@ -102,6 +107,9 @@
         </div>
       }
     }
-    <main id="main-content" class="workspace-main"><router-outlet /></main>
+    <main id="main-content" class="workspace-main">
+      @if (mode() === 'main') { <fcm-location-preference /> }
+      <router-outlet />
+    </main>
   </div>
 </div>

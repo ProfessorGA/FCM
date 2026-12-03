@@ -5,7 +5,7 @@ namespace FriendsPlatform.Api.Identity;
 
 internal sealed class IdentityAccountActions(
     IdentityDbContext db, IdentitySecrets secrets, FcmPasswords passwords,
-    FcmSessionAccess access, IdentityCookies cookies, TimeProvider clock)
+    FcmSessionAccess access, IdentityCookies cookies, TimeProvider clock, FcmAccountPolicy policy)
 {
     public async Task<IResult> ProfileAsync(HttpContext context, CancellationToken ct)
     {
@@ -60,7 +60,8 @@ internal sealed class IdentityAccountActions(
             return Results.Ok(ProfileView(account));
 
         StoreContactForReview(account, contact, secrets, clock.GetUtcNow());
-        account.Status = "pending";
+        if (!policy.RequireApproval)
+            account.Status = "pending";
         account.Version = Guid.NewGuid();
         access.Audit(id, "account.contact-submitted", IdentityActions.ReadId(context, "session_id"));
 
@@ -220,6 +221,8 @@ internal sealed class IdentityAccountActions(
             await db.SaveChangesAsync(ct);
             await db.DeviceTransfers.Where(d => d.IssuerDeviceId == id && d.ConsumedAt == null)
                 .ExecuteUpdateAsync(update => update.SetProperty(d => d.ConsumedAt, now), ct);
+            await db.RefreshTokens.Where(t => t.DeviceId == id && t.RevokedAt == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(t => t.RevokedAt, now), ct);
             await db.Sessions.Where(s => s.DeviceId == id && s.RevokedAt == null)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.RevokedAt, now)
                     .SetProperty(s => s.Version, Guid.NewGuid()), ct);

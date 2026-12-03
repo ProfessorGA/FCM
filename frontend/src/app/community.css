@@ -1,0 +1,11 @@
+.community-layout { display: grid; gap: 1rem; max-width: 55rem; margin-inline: auto; }
+.community-fields { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.community-entry .row { flex-wrap: wrap; }
+.community-entry .row p { margin: 0; }
+.community-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.community-actions { border-top: 1px solid var(--border); padding-top: 0.65rem; }
+.community-selected { border-color: var(--accent); }
+.community-audience { align-self: start; max-width: min(100%, 15rem); }
+.community-comment { display: grid; gap: 0.4rem; padding-block: 0.65rem; }
+.community-comment button { justify-self: start; }
+.community-invitations { max-height: 14rem; overflow: auto; }

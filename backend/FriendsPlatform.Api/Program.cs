@@ -4,9 +4,11 @@ using FriendsPlatform.Api.Games;
 using FriendsPlatform.Api.Identity;
 using FriendsPlatform.Api.Realtime;
 using FriendsPlatform.Api.Social;
+using FriendsPlatform.Api.Wallet;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
+using FriendsPlatform.Infrastructure.Wallet;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.SignalR;
@@ -49,6 +51,7 @@ builder.Services.AddFcmIdentity(builder.Configuration);
 builder.Services.AddFcmGames(builder.Configuration);
 builder.Services.AddScoped<GameSignals>();
 builder.Services.AddSocial(connection.ConnectionString);
+builder.Services.AddFcmWallet(connection.ConnectionString);
 builder.Services.AddSignalR(options =>
 {
     options.MaximumReceiveMessageSize = 8_192;
@@ -132,8 +135,11 @@ app.MapFcmIdentity();
 app.MapSocial();
 AnalyticsEndpoints.Map(app);
 app.MapFcmGames();
+app.MapFcmWallet();
+PresencePeers.Map(app);
+PushEndpoints.MapAdministration(app);
 app.MapHub<RealtimeHub>("/hubs/realtime", options => options.CloseOnAuthenticationExpiration = true)
-    .RequireAuthorization();
+    .RequireAuthorization(policy => policy.RequireClaim("mode", "main", "demo", "admin", "super"));
 
 var migrateOnly = args.Contains("--migrate", StringComparer.Ordinal);
 var maintenanceOnly = args.Contains("--maintenance", StringComparer.Ordinal);
@@ -143,6 +149,7 @@ if (migrateOnly || app.Configuration.GetValue<bool>("Database:Migrate"))
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<SocialDbContext>().Database.MigrateAsync();
     await scope.ServiceProvider.GetRequiredService<GamesDbContext>().Database.MigrateAsync();
+    await scope.ServiceProvider.GetRequiredService<WalletDbContext>().Database.MigrateAsync();
 }
 if (maintenanceOnly)
 {

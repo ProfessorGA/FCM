@@ -2,6 +2,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, DestroyRef, inject, Injectable, InjectionToken, signal } from '@angular/core';
 import { CanActivateFn, Router } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
+import { isInstalledApp } from './installed-app';
 
 export interface RuntimeConfig {
   apiOrigin: string;
@@ -10,7 +11,7 @@ export interface RuntimeConfig {
 
 export const RUNTIME_CONFIG = new InjectionToken<RuntimeConfig>('FCM runtime configuration');
 
-export type Mode = 'main' | 'demo' | 'admin' | 'super';
+export type Mode = 'main' | 'demo' | 'admin' | 'super' | 'limited';
 export type ConnectionState =
   'connecting' | 'connected' | 'degraded' | 'reconnecting' | 'syncing' | 'offline' | 'expired';
 
@@ -89,6 +90,7 @@ export function homeFor(mode: Mode): string {
     case 'demo': return '/demo';
     case 'admin': return '/admin';
     case 'super': return '/super-admin';
+    case 'limited': return '/account/status';
   }
 }
 
@@ -112,6 +114,7 @@ export class SessionStore {
   private generation = 0;
   private authMutations = 0;
   private deviceTransfer: string | null = null;
+  private nextRestoreAttempt = 0;
   readonly current = signal<Session | null>(null);
   readonly preferences = signal<Preferences | null>(null);
   readonly unauthorized = signal(false);
@@ -123,7 +126,14 @@ export class SessionStore {
   constructor() {
     const timer = setInterval(() => {
       this.clock.set(Date.now());
-      if (this.current() && this.milliseconds() <= 0) this.expire();
+      if (this.current() && this.milliseconds() <= 0) {
+        if (this.canRestoreMobile() && !this.authMutations) {
+          if (document.visibilityState === 'visible' && !this.pending && Date.now() >= this.nextRestoreAttempt) {
+            this.nextRestoreAttempt = Date.now() + 15000;
+            void this.refresh().catch(() => undefined);
+          }
+        } else this.expire();
+      }
     }, 1000);
     this.channel?.addEventListener('message', event => {
       const active = this.current();
@@ -156,7 +166,7 @@ export class SessionStore {
   refresh(): Promise<Session | null> {
     if (this.pending) return this.pending;
     const generation = this.generation;
-    this.pending = this.api.get<Session>('/auth/session')
+    this.pending = this.readSession()
       .then(session => {
         if (this.generation === generation) {
           const sameAccount = this.current()?.id === session.id && this.current()?.mode === session.mode;
@@ -173,6 +183,28 @@ export class SessionStore {
       })
       .finally(() => { this.pending = undefined; });
     return this.pending;
+  }
+
+  private canRestoreMobile() {
+    const mode = this.current()?.mode;
+    return isInstalledApp() && (!mode || mode === 'main') && !/^\/(?:admin|super-admin)(?:\/|$)/.test(location.pathname);
+  }
+
+  private async readSession() {
+    try {
+      return await this.api.get<Session>('/auth/session');
+    } catch (error) {
+      if (!(error instanceof HttpErrorResponse) || error.status !== 401 || this.authMutations || !this.canRestoreMobile()) throw error;
+      if (!navigator.locks) return this.api.post<Session>('/auth/trusted-mobile/refresh');
+      return navigator.locks.request('fcm-trusted-session', async () => {
+        // Another open tab may have rotated the cookie while this one waited.
+        try { return await this.api.get<Session>('/auth/session'); }
+        catch (retry) {
+          if (!(retry instanceof HttpErrorResponse) || retry.status !== 401) throw retry;
+          return this.api.post<Session>('/auth/trusted-mobile/refresh');
+        }
+      });
+    }
   }
 
   async login(username: string, password: string, durationMinutes: number, admin: boolean, code?: string, location?: SignInLocation) {

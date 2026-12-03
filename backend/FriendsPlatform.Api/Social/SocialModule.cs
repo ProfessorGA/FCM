@@ -40,6 +40,7 @@ internal static class SocialModule
         WorkspaceEndpoints.Map(main);
         PushEndpoints.Map(main);
         SocialAdminEndpoints.Map(endpoints);
+        SupportEndpoints.Map(endpoints);
         PrivacyEndpoints.Map(endpoints);
         OperationsEndpoints.Map(endpoints);
         return endpoints;

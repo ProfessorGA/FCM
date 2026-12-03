@@ -3,6 +3,7 @@ using FriendsPlatform.Api.Identity;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
+using FriendsPlatform.Infrastructure.Wallet;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -30,7 +31,7 @@ internal static class PrivacyEndpoints
     }
 
     private static async Task<IResult> Export(ClaimsPrincipal user, string? before,
-        IdentityDbContext identity, SocialDbContext db, GamesDbContext games,
+        IdentityDbContext identity, SocialDbContext db, GamesDbContext games, WalletDbContext walletDb,
         IdentitySecrets secrets, SocialProtection protection, CancellationToken ct)
     {
         if (!SocialModule.ParseCursor(before, out var timestamp, out var cursorId))
@@ -94,13 +95,50 @@ internal static class PrivacyEndpoints
         var support = (await db.Reports.AsNoTracking().Where(r => r.ReporterId == own)
             .OrderByDescending(r => r.CreatedAt).Take(limit).ToArrayAsync(ct))
             .Select(r => new { r.Id, r.Kind, r.Status, r.CreatedAt, Details = protection.Decrypt(r.Details, r.Id) });
+        var tickets = await db.SupportTickets.AsNoTracking().Where(t => t.OwnerId == own)
+            .OrderByDescending(t => t.UpdatedAt).ThenByDescending(t => t.Id).Take(limit).ToArrayAsync(ct);
+        var ticketIds = tickets.Select(ticket => ticket.Id).ToArray();
+        var ticketMessages = await db.SupportMessages.AsNoTracking().Where(m => ticketIds.Contains(m.TicketId))
+            .OrderByDescending(m => m.CreatedAt).ThenByDescending(m => m.Id).Take(limit).ToArrayAsync(ct);
+        var wallet = await walletDb.Wallets.AsNoTracking().Where(w => w.AccountId == own)
+            .Select(w => new { w.Balance, w.Unlimited }).SingleOrDefaultAsync(ct);
+        var walletLedger = await walletDb.Entries.AsNoTracking().Where(e => e.AccountId == own)
+            .OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Id).Take(limit)
+            .Select(e => new { e.Id, e.Kind, e.Delta, e.BeforeBalance, e.AfterBalance, e.CreatedAt,
+                e.BeforeUnlimited, e.AfterUnlimited }).ToArrayAsync(ct);
+        var dailyClaims = await walletDb.Claims.AsNoTracking().Where(c => c.AccountId == own)
+            .OrderByDescending(c => c.Day).Take(limit)
+            .Select(c => new { c.Day, c.Level, c.Amount, c.ClaimedAt }).ToArrayAsync(ct);
+        var cosmeticPurchases = await walletDb.Purchases.AsNoTracking().Where(p => p.AccountId == own)
+            .OrderByDescending(p => p.PurchasedAt).ThenBy(p => p.ItemId).Take(limit)
+            .Select(p => new { p.ItemId, p.Coins, p.Equipped, p.PurchasedAt }).ToArrayAsync(ct);
+        var challengeAttempts = await walletDb.ChallengeAttempts.AsNoTracking().Where(a => a.AccountId == own)
+            .OrderByDescending(a => a.Day).ThenByDescending(a => a.Number).Take(limit)
+            .Select(a => new { a.Day, a.Number, a.ChallengeId, a.Choice, a.Correct, a.Coins, a.Experience, a.AttemptedAt })
+            .ToArrayAsync(ct);
+        var experience = await walletDb.ExperienceEvents.AsNoTracking().Where(e => e.AccountId == own)
+            .OrderByDescending(e => e.Day).Take(limit).Select(e => new { e.Day, e.Points }).ToArrayAsync(ct);
 
         return Results.Ok(new
         {
             GeneratedAt = now, Profile = profile, Preferences = preferences, Consent = consent,
             Sessions = sessions.Select(s => new { s.AccountId, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
                 Location = SignInLocation.Read(secrets, s.Id, s.SignInLocationCiphertext, s.CreatedAt, now) }),
-            Devices = devices, Activity = activity, Games = gamesPlayed, Support = support, Messages = items, NextCursor = next,
+            Devices = devices, Activity = activity, Games = gamesPlayed, Support = support,
+            SupportTickets = tickets.Select(ticket => new
+            {
+                ticket.Id, ticket.Category, ticket.Priority, ticket.Status, ticket.CreatedAt, ticket.UpdatedAt, ticket.ResolvedAt,
+                Subject = protection.Decrypt(ticket.Subject, ticket.Id), ticket.FeedbackRating, ticket.FeedbackAt,
+                FeedbackComment = ticket.FeedbackComment is { } comment ? protection.Decrypt(comment, ticket.Id) : null
+            }),
+            SupportMessages = ticketMessages.Select(message => new
+            {
+                message.Id, message.TicketId, message.FromStaff, message.CreatedAt,
+                Body = protection.Decrypt(message.Body, message.Id)
+            }),
+            Wallet = wallet, WalletLedger = walletLedger, DailyCoinClaims = dailyClaims,
+            CosmeticPurchases = cosmeticPurchases, ChallengeAttempts = challengeAttempts, Experience = experience,
+            Messages = items, NextCursor = next,
             MetadataCategoryLimit = limit
         });
     }
@@ -271,6 +309,7 @@ internal static class PrivacyEndpoints
         await db.PushSubscriptions.Where(p => p.UserId == owner).ExecuteDeleteAsync(ct);
         await db.PushQueue.Where(p => p.UserId == owner).ExecuteDeleteAsync(ct);
         await db.Notifications.Where(n => n.UserId == owner).ExecuteDeleteAsync(ct);
+        await db.SupportTickets.Where(ticket => ticket.OwnerId == owner).ExecuteDeleteAsync(ct);
         await db.DeliveryEvents.Where(e => e.UserId == owner).ExecuteDeleteAsync(ct);
         await db.Activity.Where(a => a.UserId == owner).ExecuteDeleteAsync(ct);
         await db.Reports.Where(r => r.ReporterId == owner)

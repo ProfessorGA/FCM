@@ -10,11 +10,13 @@ const events = [
 ];
 
 export interface RealtimeEvent { name: string; payload: unknown; received: number }
+export type PresenceState = 'active' | 'idle' | 'offline' | 'unavailable';
+interface PresencePeer { userId: string; state: PresenceState }
 interface UnreadChats { total: number; direct: number; group: number; conversationUnread?: number }
 const noUnreadChats: UnreadChats = { total: 0, direct: 0, group: 0 };
 const unreadChatEvents = new Set(['MessageCreated', 'MessageDeleted', 'ReadReceiptUpdated', 'ConversationChanged']);
 function sessionKey(active: Session | null) {
-  return active?.sessionId ?? active?.id ?? '';
+  return active && active.mode !== 'limited' ? active.sessionId ?? active.id : '';
 }
 
 type SubscriptionKind = 'Conversation' | 'Room' | 'Investigation';
@@ -36,11 +38,14 @@ export class Realtime {
   private unreadRevision = 0;
   private unreadTimer?: ReturnType<typeof setTimeout>;
   private incomingConversation: string | null = null;
+  private lastInteraction = Date.now();
+  private presenceRevision = 0;
+  private backgroundStop?: ReturnType<typeof setTimeout>;
   private syncListeners = new Map<() => Promise<void>, string>();
   private memberships = new Map<SubscriptionKind, Set<string>>();
   readonly state = signal<ConnectionState>('connecting');
   readonly event = signal<RealtimeEvent | null>(null);
-  readonly presence = signal<Record<string, boolean>>({});
+  readonly presence = signal<Record<string, PresenceState>>({});
   readonly unreadNotifications = signal(0);
   readonly unreadChats = signal<UnreadChats>(noUnreadChats);
   readonly chatNotice = signal<{ conversationId: string } | null>(null);
@@ -73,22 +78,42 @@ export class Realtime {
       void this.stop();
     });
     globalThis.addEventListener('online', () => this.resume());
+    const rememberInteraction = () => {
+      const wasIdle = Date.now() - this.lastInteraction >= 45000;
+      this.lastInteraction = Date.now();
+      if (wasIdle) this.reportPresence();
+    };
+    document.addEventListener('pointerdown', rememberInteraction, { passive: true });
+    document.addEventListener('keydown', rememberInteraction);
     document.addEventListener('visibilitychange', () => {
+      clearTimeout(this.backgroundStop);
       if (document.visibilityState === 'hidden') {
         this.event.set(null);
         this.presence.set({});
-        void this.stop();
+        this.reportPresence();
+        this.backgroundStop = setTimeout(() => void this.stop(), 45000);
       } else {
         void this.refreshUnreadChats().catch(() => undefined);
         this.resume();
+        this.reportPresence();
+        void this.refreshPresence().catch(() => undefined);
       }
     });
+    const heartbeat = setInterval(() => {
+      if (document.visibilityState === 'visible') this.reportPresence();
+    }, 20000);
     const unreadFallback = setInterval(() => {
       if (this.canStart() && this.session.current()?.mode === 'main' && this.state() !== 'connected') {
         void this.refreshUnreadChats().catch(() => undefined);
       }
     }, 15000);
-    inject(DestroyRef).onDestroy(() => clearInterval(unreadFallback));
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(unreadFallback);
+      clearInterval(heartbeat);
+      clearTimeout(this.backgroundStop);
+      document.removeEventListener('pointerdown', rememberInteraction);
+      document.removeEventListener('keydown', rememberInteraction);
+    });
   }
 
   reconnect() {
@@ -195,7 +220,10 @@ export class Realtime {
           return;
         }
         if (name === 'PresenceChanged' && typeof payload?.userId === 'string') {
-          this.presence.update(previous => ({ ...previous, [payload.userId]: !!payload.isOnline }));
+          this.presenceRevision++;
+          const state = ['active', 'idle', 'offline', 'unavailable'].includes(payload.state)
+            ? payload.state : payload.isOnline ? 'active' : 'offline';
+          this.presence.update(previous => ({ ...previous, [payload.userId]: state }));
         }
         if (this.state() !== 'connected') {
           if (name !== 'PresenceChanged' && name !== 'TypingChanged') this.changedDuringSync = true;
@@ -256,6 +284,8 @@ export class Realtime {
       if (!current()) return;
       this.attempts = 0;
       this.state.set('connected');
+      this.reportPresence();
+      void this.refreshPresence().catch(() => undefined);
       this.event.set({ name: 'Synced', payload: null, received: performance.now() });
       if (this.changedDuringSync) void this.refreshOpenViews().catch(() => undefined);
     } catch (error) {
@@ -300,6 +330,21 @@ export class Realtime {
     await Promise.all([...this.syncListeners]
       .filter(([, owner]) => owner === this.activeKey)
       .map(([listener]) => listener()));
+  }
+
+  private reportPresence() {
+    if (this.session.current()?.mode !== 'main' || this.connection?.state !== HubConnectionState.Connected) return;
+    const visible = document.visibilityState === 'visible';
+    void this.connection.invoke('ReportPresence', visible, Date.now() - this.lastInteraction < 45000).catch(() => undefined);
+  }
+
+  private async refreshPresence() {
+    const active = this.session.current();
+    if (active?.mode !== 'main' || !this.canStart()) return;
+    const revision = this.presenceRevision;
+    const peers = await this.api.get<PresencePeer[]>('/presence');
+    if (revision === this.presenceRevision && sessionKey(this.session.current()) === sessionKey(active) && Array.isArray(peers))
+      this.presence.set(Object.fromEntries(peers.map(peer => [peer.userId, peer.state])));
   }
 
   private isCurrent(connection: HubConnection, generation: number) {

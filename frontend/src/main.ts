@@ -19,7 +19,7 @@ async function start() {
       { provide: RUNTIME_CONFIG, useValue: config },
       provideHttpClient(),
       provideRouter(routes, withInMemoryScrolling({ scrollPositionRestoration: 'enabled' })),
-      provideServiceWorker('ngsw-worker.js', { enabled: !isDevMode(), registrationStrategy: 'registerWhenStable:3000' }),
+      provideServiceWorker('push-sw.js', { enabled: !isDevMode(), registrationStrategy: 'registerWhenStable:3000' }),
     ],
   });
 }

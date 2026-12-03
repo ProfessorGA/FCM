@@ -3,6 +3,8 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using FriendsPlatform.Api.Identity;
+using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -18,7 +20,13 @@ internal static class PushEndpoints
         api.MapPut("/notifications/push/categories", SaveSettings);
         api.MapPost("/notifications/push/subscriptions", Subscribe).RequireRateLimiting("social-write");
         api.MapPost("/notifications/push/unsubscribe", Unsubscribe);
+        api.MapPost("/notifications/push/test", QueueTest).RequireRateLimiting("social-write");
+        api.MapGet("/notifications/push/test/{id:guid}", TestStatus);
+        api.MapPost("/notifications/push/confirm", Confirm).AllowAnonymous().RequireRateLimiting("social-write");
     }
+
+    internal static void MapAdministration(IEndpointRouteBuilder endpoints) =>
+        endpoints.MapGet("/api/v1/admin/notifications/delivery", AdminDelivery).RequireAuthorization(FcmIdentityPolicies.Admin);
 
     private static async Task<IResult> Settings(ClaimsPrincipal user, SocialDbContext db, PushDelivery delivery, CancellationToken ct)
     {
@@ -26,9 +34,67 @@ internal static class PushEndpoints
         return Results.Ok(new
         {
             PublicKey = delivery.PublicKey,
-            Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true, preference?.Messages ?? false)
+            SubscriptionCount = await db.PushSubscriptions.CountAsync(s => s.UserId == user.Identity(), ct),
+            Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true,
+                preference?.Messages ?? false, preference?.Support ?? true)
         });
     }
+
+    private static async Task<IResult> QueueTest(ClaimsPrincipal user, SocialDbContext db, PushDelivery push,
+        SocialDelivery delivery, CancellationToken ct)
+    {
+        if (push.PublicKey is null)
+            return Results.Problem(statusCode: 503, title: "The operator has not configured Web Push.");
+        var own = user.Identity();
+        if (!await db.PushSubscriptions.AnyAsync(s => s.UserId == own, ct))
+            return Results.Problem(statusCode: 409, title: "Enable browser notifications before sending a test.");
+
+        var now = SocialModule.Now;
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await SocialModule.LockWritesAsync(db, ct);
+        if (await db.PushQueue.AnyAsync(p => p.UserId == own && p.Category == "test" && p.CreatedAt > now.AddMinutes(-1), ct))
+            return Results.Problem(statusCode: 429, title: "Wait a minute before sending another test.");
+        var job = new PushJob { UserId = own, Category = "test", CreatedAt = now, NextAttemptAt = now };
+        db.PushQueue.Add(job);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        delivery.Wake();
+        return Results.Accepted(value: new { job.Id, State = "queued" });
+    }
+
+    private static async Task<IResult> TestStatus(ClaimsPrincipal user, SocialDbContext db, Guid id, CancellationToken ct)
+    {
+        var job = await db.PushQueue.AsNoTracking().SingleOrDefaultAsync(
+            p => p.Id == id && p.UserId == user.Identity() && p.Category == "test", ct);
+        return job is null ? Results.NotFound() : Results.Ok(new
+        {
+            job.Id, State = State(job, SocialModule.Now), job.CreatedAt, job.ProviderAcceptedAt, job.ClientConfirmedAt
+        });
+    }
+
+    private static async Task<IResult> Confirm(SocialDbContext db, PushReceipt input, CancellationToken ct)
+    {
+        if (input.Receipt is not { Length: 43 }) return Results.NotFound();
+        var hash = IdentitySecrets.HashToken(input.Receipt);
+        var now = SocialModule.Now;
+        var changed = await db.PushQueue.Where(p => p.Id == input.Id && p.ConfirmationHash == hash &&
+                p.ClientConfirmedAt == null && p.CreatedAt > now.AddHours(-24))
+            .ExecuteUpdateAsync(update => update.SetProperty(p => p.ClientConfirmedAt, now), ct);
+        return changed == 1 ? Results.NoContent() : Results.NotFound();
+    }
+
+    private static async Task<IResult> AdminDelivery(SocialDbContext db, CancellationToken ct)
+    {
+        var now = SocialModule.Now;
+        var recent = db.PushQueue.AsNoTracking().Where(p => p.CreatedAt > now.AddHours(-24));
+        var counts = await recent.GroupBy(p => p.ClientConfirmedAt != null ? "client-confirmed" :
+                p.ProviderAcceptedAt != null ? "provider-accepted" : p.Outcome ?? (p.SentAt != null ? "unclassified" : "queued"))
+            .Select(group => new { State = group.Key, Count = group.Count() }).ToArrayAsync(ct);
+        return Results.Ok(new { Since = now.AddHours(-24), Counts = counts });
+    }
+
+    private static string State(PushJob job, DateTimeOffset now) => job.ClientConfirmedAt != null ? "client-confirmed" :
+        job.ProviderAcceptedAt != null ? "provider-accepted" : job.Outcome ?? (job.CreatedAt <= now.AddHours(-24) ? "failed" : "queued");
 
     private static async Task<IResult> SaveSettings(ClaimsPrincipal user, SocialDbContext db, PushCategories input, CancellationToken ct)
     {
@@ -42,6 +108,7 @@ internal static class PushEndpoints
         preference.Friends = input.Friends;
         preference.Groups = input.Groups;
         preference.Messages = input.Messages;
+        if (input.Support is bool support) preference.Support = support;
         return Results.NoContent();
     }
 
@@ -101,8 +168,9 @@ internal static class PushEndpoints
 
     internal sealed record PushKeys(string? P256dh, string? Auth);
     internal sealed record PushInput(string? Endpoint, PushKeys? Keys);
-    private sealed record PushCategories(bool Friends, bool Groups, bool Messages);
+    private sealed record PushCategories(bool Friends, bool Groups, bool Messages, bool? Support = null);
     private sealed record EndpointInput(string? Endpoint);
+    private sealed record PushReceipt(Guid Id, string? Receipt);
 }
 
 internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFactory clients, OperationalMetrics metrics, ILogger<PushDelivery> log)
@@ -132,7 +200,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             || host.EndsWith(".notify.windows.com", StringComparison.Ordinal);
     }
 
-    internal async Task DispatchAsync(SocialDbContext db, SocialProtection protection, CancellationToken ct)
+    internal async Task DispatchAsync(SocialDbContext db, IdentityDbContext identity, SocialProtection protection, CancellationToken ct)
     {
         var vapid = Settings;
         if (vapid == null)
@@ -147,31 +215,63 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
         using var sender = new WebPushClient(http);
         foreach (var job in pending)
         {
+            var leaseUntil = now.AddMinutes(3);
+            if (await db.PushQueue.Where(p => p.Id == job.Id && p.SentAt == null && p.NextAttemptAt <= now)
+                .ExecuteUpdateAsync(update => update.SetProperty(p => p.NextAttemptAt, leaseUntil), ct) != 1)
+                continue;
+            job.NextAttemptAt = leaseUntil;
             var preference = await db.PushPreferences.FindAsync([job.UserId], ct);
             var allowed = job.Category switch
             {
                 "friends" => preference?.Friends != false,
                 "groups" => preference?.Groups != false,
                 "messages" => preference?.Messages == true,
+                "support" => preference?.Support != false,
+                "test" => true,
                 _ => false
             };
+            if (allowed)
+                allowed = await identity.Accounts.AsNoTracking().AnyAsync(a => a.Id == job.UserId && a.Mode == "main" &&
+                    (a.Status == "approved" || job.Category == "support" &&
+                        (a.Status == "pending" || a.Status == "rejected" || a.Status == "reverification")), ct);
             if (allowed && job.ConversationId is Guid conversationId)
                 allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct)
                     && await ChatEndpoints.UnreadMessages(db, job.UserId, now).AnyAsync(message => message.ConversationId == conversationId, ct);
             if (!allowed)
             {
                 job.SentAt = now;
+                job.Outcome = "skipped";
                 continue;
             }
             var subscriptions = await db.PushSubscriptions.Where(s => s.UserId == job.UserId).Take(8).ToArrayAsync(ct);
-            var destination = job.Category == "messages" && job.ConversationId is Guid chatId
-                ? $"/app/chats/{chatId:D}" : "/app/notifications";
+            if (subscriptions.Length == 0)
+            {
+                job.SentAt = now;
+                job.Outcome = "no-subscription";
+                continue;
+            }
+            var receipt = IdentitySecrets.NewToken();
+            job.ConfirmationHash = IdentitySecrets.HashToken(receipt);
+            await db.SaveChangesAsync(ct);
+            var destination = job.Category switch
+            {
+                "messages" when job.ConversationId is Guid chatId => $"/app/chats/{chatId:D}",
+                "support" => "/account/support",
+                _ => "/app/notifications"
+            };
             var payload = JsonSerializer.Serialize(new
             {
+                fcmReceipt = new { id = job.Id, receipt },
                 notification = new
                 {
                     title = "Friends Platform",
-                    body = job.Category == "messages" ? "You have a new chat message." : "You have a new notification.",
+                    body = job.Category switch
+                    {
+                        "messages" => "You have a new chat message.",
+                        "support" => "You have an update to a support ticket.",
+                        "test" => "Your FCM browser notification test arrived.",
+                        _ => "You have a new notification."
+                    },
                     tag = job.ConversationId is Guid chat ? $"fcm-chat-{chat:N}" : job.Id.ToString("N"),
                     data = new
                     {
@@ -184,6 +284,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             });
 
             var retry = false;
+            var accepted = false;
             foreach (var subscription in subscriptions)
             {
                 try
@@ -194,6 +295,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                     var target = new PushSubscription(input.Endpoint!, input.Keys.P256dh!, input.Keys.Auth!);
                     await sender.SendNotificationAsync(target, payload,
                         new Dictionary<string, object> { ["vapidDetails"] = vapid, ["TTL"] = 600 }, ct);
+                    accepted = true;
                     metrics.RecordDelivery("push-provider", job.CreatedAt, true);
                 }
                 catch (WebPushException ex) when (ex.StatusCode is HttpStatusCode.Gone or HttpStatusCode.NotFound)
@@ -209,13 +311,21 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 }
             }
 
-            if (retry)
+            if (accepted)
+            {
+                job.ProviderAcceptedAt = now;
+                job.SentAt = now;
+            }
+            else if (retry && job.Attempts < 5)
             {
                 job.Attempts++;
                 job.NextAttemptAt = now.AddMinutes(Math.Pow(2, job.Attempts));
             }
             else
+            {
                 job.SentAt = now;
+                job.Outcome = "failed";
+            }
         }
         await db.SaveChangesAsync(ct);
     }

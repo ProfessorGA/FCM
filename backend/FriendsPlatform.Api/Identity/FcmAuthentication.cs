@@ -12,6 +12,7 @@ public static class FcmIdentityPolicies
     public const string Main = "FCM.Main";
     public const string Conversations = "FCM.Conversations";
     public const string Player = "FCM.Player";
+    public const string Account = "FCM.Account";
     public const string Admin = "FCM.Admin";
     public const string Super = "FCM.Super";
 }
@@ -46,7 +47,8 @@ public sealed class FcmAuthenticationHandler(
     ILoggerFactory logger,
     UrlEncoder encoder,
     FcmSessionAccess access,
-    IdentityCookies cookies)
+    IdentityCookies cookies,
+    FcmAccountPolicy accountPolicy)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
     public const string SchemeName = "FCM-Session";
@@ -77,19 +79,20 @@ public sealed class FcmAuthenticationHandler(
         var permissions = current.Account.Mode is "admin" or "super"
             ? await access.PermissionsAsync(current.Account.Id, Context.RequestAborted)
             : [];
+        var mode = accountPolicy.SessionMode(current.Account);
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, current.Account.Id.ToString()),
             new(ClaimTypes.Name, current.Account.DisplayName),
             new("owner_id", current.Account.OwnerId.ToString()),
-            new("mode", current.Account.Mode),
+            new("mode", mode),
             new("session_id", current.Session.Id.ToString()),
             new("base_session_id", baseSession.ToString()),
             new("username", current.Account.Username),
             new("status", current.Account.Status),
             new("session_expires_at", expiry.ToString("O", CultureInfo.InvariantCulture))
         };
-        if (current.Account.Mode == "main" && (!current.Account.RequireTrustedHistory ||
+        if (mode == "main" && (!current.Account.RequireTrustedHistory ||
             await access.HasTrustedDeviceAsync(current.Session.Id, cookies.Read(Context, "device"), Context.RequestAborted)))
             claims.Add(new Claim("chat_access", "true"));
         await access.TouchAsync(current.Session.Id, current.Session.LastSeenAt, Context.RequestAborted);

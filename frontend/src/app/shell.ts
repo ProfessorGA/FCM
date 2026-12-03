@@ -2,13 +2,15 @@ import { Component, computed, effect, HostListener, inject, signal } from '@angu
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import {
-  Activity, Bell, CircleHelp, Compass, DoorOpen, Gamepad2, Globe2, LayoutGrid, ListChecks,
+  Activity, Bell, CircleHelp, Coins, Compass, DoorOpen, Gamepad2, Globe2, LayoutGrid, ListChecks,
   LockKeyhole, LucideAngularModule, Menu, MessageCircle, Monitor, Palette, Search, Settings2,
   Shield, Sparkles, Ticket, Users, X,
 } from 'lucide-angular';
-import { errorMessage, Mode, SessionStore } from './core';
+import { Api, errorMessage, Mode, SessionStore } from './core';
 import { Pwa } from './pwa';
 import { Realtime } from './realtime';
+import { LocationPreference } from './location-preference';
+import { AvatarFrame, WalletCosmetics } from './wallet-cosmetics';
 
 const mainNavigation = [
   { label: 'Overview', path: '/app', icon: LayoutGrid, exact: true },
@@ -20,6 +22,11 @@ const mainNavigation = [
 const mainTools = [
   { label: 'Activity', path: '/app/activity', icon: Activity },
   { label: 'Settings', path: '/app/profile', icon: Settings2 },
+  { label: 'Support tickets', path: '/app/support', icon: ListChecks },
+  { label: 'Peace Zone', path: '/app/peace', icon: Compass },
+  { label: 'Creative Studio', path: '/app/studio', icon: Palette },
+  { label: 'Daily challenges', path: '/app/challenges', icon: Sparkles },
+  { label: 'Cosmetic shop', path: '/app/shop', icon: Coins },
   { label: 'Help & feedback', path: '/app/help', icon: CircleHelp },
 ];
 const demoNavigation = [
@@ -33,12 +40,14 @@ function adminNav(mode: Mode) {
     { label: 'Overview', path, icon: LayoutGrid, exact: true },
     { label: 'Users', path: path + '/users', icon: Users },
     { label: 'Reports & support', path: path + '/support', icon: ListChecks },
+    { label: 'Support tickets', path: path + '/tickets', icon: ListChecks },
     { label: 'Game monitoring', path: path + '/games', icon: Gamepad2 },
     { label: 'System health', path: path + '/health', icon: Activity },
     { label: 'Profile & security', path: path + '/profile', icon: Settings2 },
     ...(mode === 'super' ? [
       { label: 'Admin accounts', path: path + '/admins', icon: Shield },
       { label: 'Privacy requests', path: path + '/privacy-requests', icon: ListChecks },
+      { label: 'Coin management', path: path + '/wallet', icon: Coins },
       { label: 'Group moderation', path: path + '/groups', icon: Globe2 },
       { label: 'Platform settings', path: path + '/settings', icon: Settings2 },
     ] : []),
@@ -50,21 +59,23 @@ function adminNav(mode: Mode) {
 
 @Component({
   selector: 'fcm-shell',
-  imports: [FormsModule, RouterLink, RouterLinkActive, RouterOutlet, LucideAngularModule],
+  imports: [FormsModule, RouterLink, RouterLinkActive, RouterOutlet, LucideAngularModule, LocationPreference, AvatarFrame],
   templateUrl: './shell.html',
 })
 export class Shell {
   private readonly pwa = inject(Pwa);
   private readonly router = inject(Router);
+  private readonly api = inject(Api);
   readonly session = inject(SessionStore);
   readonly realtime = inject(Realtime);
+  readonly cosmetics = inject(WalletCosmetics);
   readonly mode = computed(() => this.session.current()?.mode ?? 'main');
   readonly links = computed(() => {
     const mode = this.mode();
     return mode === 'main' ? mainNavigation : mode === 'demo' ? demoNavigation : adminNav(mode);
   });
   readonly tools = mainTools;
-  readonly icons = { Activity, Bell, Compass, DoorOpen, LockKeyhole, Menu, MessageCircle, Monitor, Palette, Search, Shield, Sparkles, X };
+  readonly icons = { Activity, Bell, Coins, Compass, DoorOpen, LockKeyhole, Menu, MessageCircle, Monitor, Palette, Search, Shield, Sparkles, X };
   readonly nowLabel = computed(() => {
     const state = this.realtime.state();
     return ({
@@ -88,6 +99,7 @@ export class Shell {
       void this.realtime.refreshUnreadNotifications().catch(() => undefined);
       void this.realtime.refreshUnreadChats().catch(() => undefined);
     }
+    this.recordWalletOpen();
     effect(onCleanup => {
       if (this.mode() !== 'main' || !this.realtime.chatNotice()) return;
       const timer = setTimeout(() => this.realtime.chatNotice.set(null), 8000);
@@ -129,6 +141,12 @@ export class Shell {
     this.expanded.set(false);
     this.accountMenu.set(false);
     this.extendOpen.set(false);
+  }
+
+  @HostListener('document:visibilitychange')
+  recordWalletOpen() {
+    if (document.visibilityState === 'visible' && ['main', 'demo'].includes(this.mode()))
+      void this.api.post('/wallet/open').catch(() => undefined);
   }
 
   async extend() {

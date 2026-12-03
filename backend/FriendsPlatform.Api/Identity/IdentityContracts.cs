@@ -19,6 +19,7 @@ public sealed record ContactReviewInput(string Email, string Phone);
 public sealed record EnrollDeviceInput(string Label);
 public sealed record PrivacyInput(bool AnalyticsAccepted);
 public sealed record AdminDecisionInput(string Status, string? Reason, int? SuspendMinutes = null, Guid? ReviewVersion = null);
+public sealed record AdminRevokeInput(string? Reason);
 
 public sealed record SessionView(Guid Id, Guid OwnerId, string Username, string DisplayName, string Mode,
     DateTimeOffset ExpiresAt, DateTimeOffset ServerTime, string Status, string[] Permissions, Guid SessionId);
@@ -112,7 +113,8 @@ internal static class IdentityValidation
 
     public static readonly InlineValidator<AdminDecisionInput> AdminDecision = new()
     {
-        v => v.RuleFor(x => x.Status).Must(s => s is "approved" or "rejected" or "reverification" or "suspended" or "pending"),
+        v => v.RuleFor(x => x.Status).Must(s => s is "approved" or "rejected" or "reverification" or "suspended"
+            or "pending" or "archived" or "restore"),
         v => v.RuleFor(x => x.Reason).MaximumLength(300),
         v => v.RuleFor(x => x.SuspendMinutes).InclusiveBetween(15, 10080)
     };

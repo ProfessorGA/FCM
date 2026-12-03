@@ -12,6 +12,10 @@ import { Analytics } from './analytics';
 import { Passkeys } from './passkeys';
 import { DataRights } from './data-rights';
 import { Realtime } from './realtime';
+import { LocationPreference } from './location-preference';
+import { TrustedMobile } from './trusted-mobile';
+import { PresenceBadge } from './presence-badge';
+import { PushDiagnostics } from './push-diagnostics';
 
 export interface Person { id: string; username: string; displayName: string }
 interface FriendRequest { id: string; user: Person; status: string; createdAt: string }
@@ -51,7 +55,8 @@ const headings: Record<string, [string, string]> = {
 
 @Component({
   selector: 'fcm-workspace',
-  imports: [DatePipe, FormsModule, RouterLink, RouterLinkActive, LucideAngularModule, Passkeys, DataRights],
+  imports: [DatePipe, FormsModule, RouterLink, RouterLinkActive, LucideAngularModule, Passkeys, DataRights, LocationPreference,
+    TrustedMobile, PresenceBadge, PushDiagnostics],
   templateUrl: './workspace.html',
 })
 export class Workspace {

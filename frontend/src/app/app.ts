@@ -31,6 +31,8 @@ export const routes: Routes = [
   { path: 'privacy', component: PublicInfo, data: { kind: 'privacy' } },
   { path: 'help', component: PublicInfo, data: { kind: 'help' } },
   { path: 'admin/login', component: AuthPage, data: { kind: 'admin' } },
+  { path: 'account/status', canActivate: [requireMode('limited')], loadComponent: () => import('./account-status').then(m => m.AccountStatus) },
+  { path: 'account/support', canActivate: [requireMode('limited', 'main')], loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
   {
     path: 'app', canActivate: [requireMode('main')], canActivateChild: [requireMode('main')],
     loadComponent: () => import('./shell').then(m => m.Shell),
@@ -47,6 +49,12 @@ export const routes: Routes = [
       { path: 'join/:code', loadComponent: () => import('./games').then(m => m.Games) },
       { path: 'game-stats', data: { page: 'stats' }, loadComponent: () => import('./games').then(m => m.Games) },
       { path: 'invitations', data: { page: 'invitations' }, loadComponent: () => import('./games').then(m => m.Games) },
+      { path: 'wallet', loadComponent: () => import('./wallet').then(m => m.WalletPage) },
+      { path: 'shop', loadComponent: () => import('./wallet-shop').then(m => m.WalletShopPage) },
+      { path: 'challenges', loadComponent: () => import('./daily-challenges').then(m => m.DailyChallengesPage) },
+      { path: 'support', loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
+      { path: 'peace', loadComponent: () => import('./peace-zone').then(m => m.PeaceZone) },
+      { path: 'studio', loadComponent: () => import('./creative-studio').then(m => m.CreativeStudio) },
       ...['notifications', 'activity', 'privacy', 'devices', 'profile', 'appearance', 'notification-settings', 'blocked', 'help']
         .map(page => ({ path: page, data: { page }, loadComponent: () => import('./workspace').then(m => m.Workspace) })),
     ],
@@ -60,6 +68,7 @@ export const routes: Routes = [
       { path: 'join/:code', loadComponent: () => import('./games').then(m => m.Games) },
       { path: 'game-stats', data: { page: 'stats' }, loadComponent: () => import('./games').then(m => m.Games) },
       { path: 'invitations', data: { page: 'invitations' }, loadComponent: () => import('./games').then(m => m.Games) },
+      { path: 'wallet', loadComponent: () => import('./wallet').then(m => m.WalletPage) },
     ],
   },
   {
@@ -71,6 +80,7 @@ export const routes: Routes = [
     loadComponent: () => import('./shell').then(m => m.Shell),
     children: [
       { path: '', pathMatch: 'full', data: { page: 'overview' }, loadComponent: () => import('./admin').then(m => m.Admin) },
+      { path: 'tickets', data: { staff: true }, loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
       ...['users', 'support', 'health', 'profile', 'elevate', 'games'].map(page => ({
         path: page, data: { page }, loadComponent: () => import('./admin').then(m => m.Admin),
       })),
@@ -82,7 +92,9 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', data: { page: 'overview' }, loadComponent: () => import('./admin').then(m => m.Admin) },
       { path: 'users/:id', data: { page: 'investigation' }, loadComponent: () => import('./admin').then(m => m.Admin) },
+      { path: 'tickets', data: { staff: true }, loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
       { path: 'privacy-requests', loadComponent: () => import('./erasure-review').then(m => m.ErasureReview) },
+      { path: 'wallet', loadComponent: () => import('./wallet-admin').then(m => m.WalletAdminPage) },
       { path: 'groups', loadComponent: () => import('./super-operations').then(m => m.GroupModeration) },
       { path: 'settings', loadComponent: () => import('./super-operations').then(m => m.PlatformSettings) },
       ...['users', 'support', 'health', 'profile', 'audit', 'games', 'admins'].map(page => ({

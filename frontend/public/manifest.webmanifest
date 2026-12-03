@@ -3,7 +3,7 @@
   "name": "FCM",
   "short_name": "FCM",
   "description": "A private place to chat and play with friends.",
-  "start_url": "/",
+  "start_url": "/app",
   "display": "standalone",
   "background_color": "#111019",
   "theme_color": "#111019",

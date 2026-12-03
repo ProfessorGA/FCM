@@ -8,7 +8,7 @@ namespace FriendsPlatform.Api.Identity;
 internal sealed class IdentityActions(
     IdentityDbContext db, FcmPasswords passwords, IdentitySecrets secrets,
     IdentityEmail email, IdentityMailSignal mailSignal, FcmSessionAccess access,
-    IdentityCookies cookies, IdentityMfaActions mfa, TimeProvider clock)
+    IdentityCookies cookies, IdentityMfaActions mfa, TimeProvider clock, FcmAccountPolicy policy, PersistentSessions persistent)
 {
     internal const int ConsentVersion = 1;
     internal const string ChatDisclosure = "FCM stores backend-readable chat. Authorized Super Admins can review private conversations, and FCM audits that access.";
@@ -18,8 +18,14 @@ internal sealed class IdentityActions(
         if (IdentityValidation.Register.Validate(input) is { IsValid: false } errors)
             return Results.ValidationProblem(errors.ToDictionary());
         var contact = new ContactReviewInput(input.Email?.Trim() ?? "", input.Phone?.Trim() ?? "");
-        if (IdentityValidation.ContactReview.Validate(contact) is { IsValid: false } contactErrors)
+        var verification = policy.RequireApproval;
+        if (verification && IdentityValidation.Email.Validate(new EmailInput(contact.Email)) is { IsValid: false } emailErrors)
+            return Results.ValidationProblem(emailErrors.ToDictionary());
+        if ((!verification || contact.Phone.Length > 0) &&
+            IdentityValidation.ContactReview.Validate(contact) is { IsValid: false } contactErrors)
             return Results.ValidationProblem(contactErrors.ToDictionary());
+        if (verification && !email.Available)
+            return EmailUnavailable();
 
         var normalized = Normalize(input.Username);
         if (await db.Accounts.AnyAsync(a => a.NormalizedUsername == normalized, cancellationToken))
@@ -34,12 +40,19 @@ internal sealed class IdentityActions(
         };
         account.OwnerId = account.Id;
         account.FullNameCiphertext = secrets.Protect(input.FullName.Trim(), $"profile-name/{account.Id}");
-        IdentityAccountActions.StoreContactForReview(account, contact, secrets, now);
+        if (contact.Phone.Length > 0)
+            IdentityAccountActions.StoreContactForReview(account, contact, secrets, now);
+        if (verification)
+        {
+            SetPrimaryEmail(account, contact.Email);
+            email.QueueVerification(account, contact.Email, now);
+        }
         db.Accounts.Add(account);
         db.Credentials.Add(new IdentityCredential { AccountId = account.Id, PasswordHash = passwordHash });
-        db.ConsentRecords.Add(new IdentityConsent { AccountId = account.Id, Version = ConsentVersion, RecordedAt = now });
+        db.ConsentRecords.Add(new IdentityConsent { AccountId = account.Id, Version = verification ? 2 : ConsentVersion, RecordedAt = now });
         access.Audit(account.Id, "account.created");
-        access.Audit(account.Id, "account.contact-submitted");
+        if (account.ContactSubmittedAt != null)
+            access.Audit(account.Id, "account.contact-submitted");
 
         try
         {
@@ -47,9 +60,72 @@ internal sealed class IdentityActions(
         }
         catch (DbUpdateException exception) when (UniqueConflict(exception))
         {
-            return UsernameUnavailable();
+            return verification ? RegistrationConflict() : UsernameUnavailable();
         }
-        return Results.Created("/api/v1/users/me", new { account.Status });
+        if (verification)
+            mailSignal.Wake();
+        return Results.Created("/api/v1/users/me", new { account.Status, VerificationRequired = verification,
+            Delivery = verification && email.UsesLocalPickup ? "pickup" : null });
+    }
+
+    private void SetPrimaryEmail(IdentityAccount account, string address)
+    {
+        account.EmailCiphertext = secrets.Protect(address, $"profile-email/{account.Id}");
+        account.EmailLookup = secrets.EmailLookup(address);
+    }
+
+    public async Task<IResult> AccountStatusAsync(HttpContext context, CancellationToken ct)
+    {
+        var id = ReadId(context);
+        var account = await db.Accounts.AsNoTracking().SingleAsync(a => a.Id == id, ct);
+        var decision = await db.SecurityEvents.AsNoTracking().Where(e => e.AccountId == id &&
+                (e.Kind == "account.approved" || e.Kind == "account.rejected" || e.Kind == "account.reverification"))
+            .OrderByDescending(e => e.OccurredAt).Select(e => new { e.Id, e.Kind, e.OccurredAt, e.DetailCiphertext }).FirstOrDefaultAsync(ct);
+        return Results.Ok(new
+        {
+            account.Status, EmailVerified = account.EmailVerifiedAt != null, EmailDeliveryAvailable = email.Available,
+            Decision = decision is null ? null : new { decision.Kind, decision.OccurredAt,
+                Reason = secrets.Unprotect(decision.DetailCiphertext, $"admin-decision/{decision.Id}") }
+        });
+    }
+
+    public async Task<IResult> SetVerificationEmailAsync(EmailInput input, HttpContext context, CancellationToken ct)
+    {
+        var address = input.Email?.Trim() ?? "";
+        if (IdentityValidation.Email.Validate(new EmailInput(address)) is { IsValid: false } errors)
+            return Results.ValidationProblem(errors.ToDictionary());
+        if (!email.Available)
+            return EmailUnavailable();
+
+        var id = ReadId(context);
+        var account = await db.Accounts.SingleAsync(a => a.Id == id, ct);
+        if (!policy.RequireApproval || account.Status is not ("pending" or "reverification") || account.EmailVerifiedAt != null)
+            return Results.Forbid();
+        var now = clock.GetUtcNow();
+        if (await db.VerificationTokens.AnyAsync(t => t.AccountId == id && t.CreatedAt > now.AddMinutes(-1), ct))
+            return Results.Problem(title: "Wait a minute before requesting another verification link.", statusCode: 429);
+        await using var transaction = await db.Database.BeginTransactionAsync(ct);
+        try
+        {
+            await db.VerificationTokens.Where(t => t.AccountId == id && t.ConsumedAt == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(t => t.ConsumedAt, now), ct);
+            SetPrimaryEmail(account, address);
+            account.Version = Guid.NewGuid();
+            email.QueueVerification(account, address, now);
+            access.Audit(id, "email.verification-requested", ReadId(context, "session_id"));
+            await db.SaveChangesAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Results.Conflict();
+        }
+        catch (DbUpdateException error) when (UniqueConflict(error))
+        {
+            return Results.Problem(title: "This email address is unavailable.", statusCode: 409);
+        }
+        mailSignal.Wake();
+        return EmailRequestAccepted();
     }
 
     public async Task<IResult> ResendVerificationAsync(EmailInput input, CancellationToken cancellationToken)
@@ -178,6 +254,8 @@ internal sealed class IdentityActions(
             await db.ResetTokens.Where(t => t.AccountId == token.AccountId && t.ConsumedAt == null)
                 .ExecuteUpdateAsync(setters => setters.SetProperty(t => t.ConsumedAt, now), cancellationToken);
             await RevokeAccountSessionsAsync(token.AccountId, now, cancellationToken);
+            await db.RefreshTokens.Where(t => t.AccountId == token.AccountId && t.RevokedAt == null)
+                .ExecuteUpdateAsync(update => update.SetProperty(t => t.RevokedAt, now), cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return Results.NoContent();
         }
@@ -204,13 +282,14 @@ internal sealed class IdentityActions(
             access.Audit(account.Id, "account.suspension-elapsed");
         if (account.Mode == "demo")
         {
+            var gate = policy.RequireApproval;
             var ownerValid = await db.Accounts.AnyAsync(a => a.Id == account.OwnerId && a.Mode == "main" &&
-                (a.Status == "pending" || a.Status == "approved" || a.Status == "suspended" && a.SuspendedUntil <= now &&
-                 (a.StatusBeforeSuspension == "pending" || a.StatusBeforeSuspension == "approved")), cancellationToken);
+                (a.Status == "approved" || !gate && a.Status == "pending" || a.Status == "suspended" && a.SuspendedUntil <= now &&
+                 (a.StatusBeforeSuspension == "approved" || !gate && a.StatusBeforeSuspension == "pending")), cancellationToken);
             if (!ownerValid || account.Status != "approved")
                 return InactiveAccount();
         }
-        else if (account.Mode == "main" && account.Status is not ("pending" or "approved") ||
+        else if (account.Mode == "main" && !policy.CanSignIn(account) ||
                  account.Mode == "admin" && account.Status != "approved")
         {
             return InactiveAccount();
@@ -243,7 +322,7 @@ internal sealed class IdentityActions(
             return Results.Unauthorized();
         if (account.RestoreExpiredSuspension(now))
             access.Audit(account.Id, "account.suspension-elapsed");
-        if (account.Status is not ("pending" or "approved"))
+        if (!policy.CanSignIn(account))
             return Results.Unauthorized();
 
         var credential = await db.Credentials.FindAsync([account.Id], cancellationToken);
@@ -257,6 +336,7 @@ internal sealed class IdentityActions(
         HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, Guid? passkeyId = null,
         SignInLocation? location = null)
     {
+        await persistent.RemoveOtherAccountCookieAsync(context, account.Id, cancellationToken);
         var previous = await access.ByTokenAsync(cookies.Read(context, "session"), cancellationToken);
         if (previous is not null)
         {
@@ -268,7 +348,7 @@ internal sealed class IdentityActions(
         var device = await CurrentDeviceAsync(account.Id, context, cancellationToken);
         var (session, sessionToken) = CreateSession(account, now, now.AddMinutes(duration), device);
         session.PasskeyId = passkeyId;
-        if (account.Mode == "main")
+        if (policy.SessionMode(account) == "main" && !policy.RequireApproval)
             session.SignInLocationCiphertext = location?.Protect(secrets, session.Id);
         access.Audit(account.Id, device is null ? "session.new-device" : "session.started", session.Id);
         if (passkeyId is not null)
@@ -302,7 +382,16 @@ internal sealed class IdentityActions(
         if (session.RevokedAt is not null || session.ExpiresAt <= now)
             return Results.Unauthorized();
 
-        session.ExpiresAt = session.ExpiresAt.AddMinutes(input.DurationMinutes);
+        var extended = session.ExpiresAt.AddMinutes(input.DurationMinutes);
+        if (session.PersistentFamilyId is Guid family)
+        {
+            var deadline = await db.RefreshTokens.Where(t => t.FamilyId == family && t.ConsumedAt == null && t.RevokedAt == null)
+                .MaxAsync(t => (DateTimeOffset?)t.ExpiresAt, cancellationToken);
+            if (deadline is null || deadline <= now)
+                return Results.Unauthorized();
+            if (extended > deadline) extended = deadline.Value;
+        }
+        session.ExpiresAt = extended;
         session.LastSeenAt = now;
         session.Version = Guid.NewGuid();
         access.Audit(accountId, "session.extended", sessionId);
@@ -317,6 +406,7 @@ internal sealed class IdentityActions(
     public async Task<IResult> LogoutAsync(HttpContext context, CancellationToken cancellationToken)
     {
         var existing = await access.ByTokenAsync(cookies.Read(context, "session"), cancellationToken);
+        await persistent.RevokeCookieAsync(context, cancellationToken);
         if (existing is not null)
         {
             var now = clock.GetUtcNow();
@@ -505,7 +595,8 @@ internal sealed class IdentityActions(
     }
 
     private async Task<SessionView> ViewAsync(IdentityAccount account, IdentitySession session, CancellationToken cancellationToken) =>
-        new(account.Id, account.Mode == "demo" ? account.Id : account.OwnerId, account.Username, account.DisplayName, account.Mode, session.ExpiresAt, clock.GetUtcNow(),
+        new(account.Id, account.Mode == "demo" ? account.Id : account.OwnerId, account.Username, account.DisplayName,
+            policy.SessionMode(account), session.ExpiresAt, clock.GetUtcNow(),
             account.Status, account.Mode is "admin" or "super" ? await access.PermissionsAsync(account.Id, cancellationToken) : [], session.Id);
 
     private async Task<bool> SaveSafelyAsync(CancellationToken cancellationToken)
@@ -542,6 +633,7 @@ internal sealed class IdentityActions(
         title: "Email delivery is unavailable.");
     private static IResult InvalidToken() => Results.Problem(statusCode: 400, title: "This link is invalid or expired.");
     private static IResult UsernameUnavailable() => Results.Problem(statusCode: 409, title: "This username is unavailable.");
+    private static IResult RegistrationConflict() => Results.Problem(statusCode: 409, title: "The username or email address is unavailable.");
     private static IResult InactiveAccount() => Results.Problem(statusCode: 403,
         title: "This account is unavailable. Contact support to resume access.");
 }

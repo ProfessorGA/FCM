@@ -1,0 +1,50 @@
+@if (position().difficulty) {
+  <section class="sudoku" aria-label="Sudoku puzzle">
+    <div class="sudoku-heading">
+      <strong>{{ position().difficulty }}</strong>
+      <span class="muted">Hints used {{ position().hintsUsed }}</span>
+    </div>
+    <div class="sudoku-grid" role="group" aria-label="Sudoku board" (keydown)="keyPressed($event)">
+      @for (cell of position().values; track $index) {
+        @let index = $index;
+        @let chosen = selected();
+        <button type="button" class="sudoku-square" [class.given]="position().givens[index] !== 0"
+          [class.peer]="chosen !== null && peers(index, chosen)" [class.chosen]="chosen === index"
+          [class.conflict]="conflicts().has(index)" [class.box-edge-right]="index % 9 === 2 || index % 9 === 5"
+          [class.box-edge-bottom]="(index >= 18 && index < 27) || (index >= 45 && index < 54)"
+          [attr.aria-pressed]="chosen === index" [attr.aria-label]="label(index)" (click)="selected.set(index)">
+          @if (cell) {
+            <span>{{ cell }}</span>
+          } @else if (position().notes[index]) {
+            <span class="sudoku-notes" aria-hidden="true">
+              @for (digit of digits; track digit) {
+                <span>{{ hasNote(index, digit) ? digit : '' }}</span>
+              }
+            </span>
+          }
+        </button>
+      }
+    </div>
+    @if (canPlay()) {
+      <div class="sudoku-numbers" aria-label="Enter a digit">
+        @for (number of digits; track number) {
+          <button type="button" class="button" (click)="digit(number)" [disabled]="!editable()">{{ number }}</button>
+        }
+      </div>
+      <div class="sudoku-controls">
+        <button type="button" class="button button-quiet" [attr.aria-pressed]="notesMode()" (click)="notesMode.set(!notesMode())">Notes {{ notesMode() ? 'on' : 'off' }}</button>
+        <button type="button" class="button button-quiet" [disabled]="!editable()" (click)="digit(0)">Clear</button>
+        <button type="button" class="button button-quiet" [disabled]="!editable()" (click)="hint()">Reveal hint</button>
+      </div>
+    }
+  </section>
+} @else {
+  <section class="sudoku" aria-labelledby="sudoku-levels">
+    <h3 id="sudoku-levels">Choose a difficulty</h3>
+    <div class="sudoku-controls">
+      @for (level of levels; track level) {
+        <button type="button" class="button button-primary" [disabled]="!canPlay()" (click)="start($index)">{{ level }}</button>
+      }
+    </div>
+  </section>
+}

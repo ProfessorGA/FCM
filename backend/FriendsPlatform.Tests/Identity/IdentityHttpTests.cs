@@ -274,9 +274,9 @@ public sealed partial class IdentityHttpTests
         Assert.Contains("admin.permissions-changed", events);
     }
 
-    private static HttpClient Browser()
+    private static HttpClient Browser(CookieContainer? cookies = null)
     {
-        var client = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
+        var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies ?? new CookieContainer() })
         {
             BaseAddress = new Uri(TestSetting("URL").TrimEnd('/') + "/api/v1/"),
             Timeout = TimeSpan.FromSeconds(12)
@@ -347,10 +347,12 @@ public sealed partial class IdentityHttpTests
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class IdentityHttpFactAttribute : FactAttribute
 {
-    public IdentityHttpFactAttribute()
+    public IdentityHttpFactAttribute(bool v2 = false)
     {
         string[] required = ["URL", "MAIL", "DB", "ADMIN_USERNAME", "ADMIN_PASSWORD", "SUPER_USERNAME", "SUPER_PASSWORD", "SUPER_TOTP"];
         if (required.Any(name => string.IsNullOrEmpty(Environment.GetEnvironmentVariable($"FCM_TEST_IDENTITY_{name}"))))
             Skip = "Run against an isolated FCM test server with database, local pickup mail and both administrator fixtures configured.";
+        else if (v2 != string.Equals(Environment.GetEnvironmentVariable("FCM_TEST_V2_APPROVAL"), "true", StringComparison.OrdinalIgnoreCase))
+            Skip = v2 ? "Run with the V2 email and approval gate enabled." : "Run with the V1 compatibility gate setting.";
     }
 }

@@ -1,0 +1,41 @@
+<section class="typing-game" aria-label="Typing challenge">
+  @if (round().prompt; as passage) {
+    <p class="typing-prompt">{{ passage }}</p>
+    @if (!own() && !complete()) {
+      <form class="typing-entry" (ngSubmit)="submitAttempt.emit(attempt())">
+        <label for="typing-passage-field">Type the passage</label>
+        <textarea id="typing-passage-field" name="attempt" rows="4" maxlength="180"
+          placeholder="Type here" autocomplete="off" autocapitalize="off"
+          spellcheck="false" [ngModel]="attempt()" (ngModelChange)="attempt.set($event)"
+          (paste)="$event.preventDefault()" (drop)="$event.preventDefault()" [readonly]="!canSubmit()"></textarea>
+        <button type="submit" class="button button-primary" [disabled]="!canSubmit() || !attempt().trim()">Submit attempt</button>
+      </form>
+    }
+  } @else if (!complete()) {
+    <p class="typing-prompt round-count" role="status">{{ startsIn() > 0 ? 'Starts in ' + startsIn() + ' s' : 'Waiting for the passage' }}</p>
+  }
+
+  @if (own(); as result) {
+    <p class="typing-mine" role="status">
+      Your result <strong>{{ result.hundredthsWpm / 100 | number:'1.0-2' }} WPM</strong>
+      · {{ result.accuracyBps / 100 | number:'1.0-2' }}% accuracy.
+    </p>
+  }
+  @if (complete()) {
+    <table class="typing-results">
+      <caption>Results ranked by correct characters, speed, then accuracy</caption>
+      <thead><tr><th scope="col">Player</th><th scope="col">Correct</th><th scope="col">WPM</th><th scope="col">Accuracy</th></tr></thead>
+      <tbody>
+        @for (result of ranked(); track result.slot) {
+          <tr><th scope="row">{{ name(result.slot) }}</th><td>{{ result.correctCharacters }}</td>
+            <td>{{ result.hundredthsWpm / 100 | number:'1.0-2' }}</td>
+            <td>{{ result.accuracyBps / 100 | number:'1.0-2' }}%</td></tr>
+        } @empty {
+          <tr><td colspan="4">No attempts were submitted.</td></tr>
+        }
+      </tbody>
+    </table>
+  } @else if (own()) {
+    <p class="muted">Waiting for the round to finish.</p>
+  }
+</section>

@@ -3,7 +3,7 @@ using FriendsPlatform.Infrastructure.Identity;
 
 namespace FriendsPlatform.Api.Identity;
 
-public sealed record SignInLocation(double Latitude, double Longitude, double Accuracy)
+public sealed record SignInLocation(double Latitude, double Longitude, double Accuracy, DateTimeOffset? ObservedAt = null)
 {
     internal static readonly TimeSpan Retention = TimeSpan.FromDays(30);
 

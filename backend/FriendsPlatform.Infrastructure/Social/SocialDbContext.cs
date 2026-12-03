@@ -26,6 +26,8 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
     public DbSet<ActivityEntry> Activity => Set<ActivityEntry>();
     public DbSet<ActivityAggregate> Aggregates => Set<ActivityAggregate>();
     public DbSet<UserReport> Reports => Set<UserReport>();
+    public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
+    public DbSet<SupportMessage> SupportMessages => Set<SupportMessage>();
     public DbSet<PrivacyErasureRequest> PrivacyRequests => Set<PrivacyErasureRequest>();
     public DbSet<PrivacyAuditEntry> PrivacyAudit => Set<PrivacyAuditEntry>();
     public DbSet<PlatformPolicy> PlatformPolicies => Set<PlatformPolicy>();
@@ -40,6 +42,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.HasDefaultSchema("social");
+        SupportModels.Configure(model);
         model.Entity<FriendRequest>(e =>
         {
             e.ToTable("friend_requests");
@@ -123,6 +126,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
         {
             e.ToTable("notification_preferences");
             e.HasKey(x => x.UserId);
+            e.Property(x => x.Support).HasDefaultValue(true);
         });
         model.Entity<PushJob>(e =>
         {
@@ -435,6 +439,7 @@ public sealed class PushPreference
     public bool Friends { get; set; } = true;
     public bool Groups { get; set; } = true;
     public bool Messages { get; set; }
+    public bool Support { get; set; } = true;
 }
 
 public sealed class PushJob
@@ -446,6 +451,10 @@ public sealed class PushJob
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset NextAttemptAt { get; set; }
     public DateTimeOffset? SentAt { get; set; }
+    public DateTimeOffset? ProviderAcceptedAt { get; set; }
+    public DateTimeOffset? ClientConfirmedAt { get; set; }
+    public string? ConfirmationHash { get; set; }
+    public string? Outcome { get; set; }
     public int Attempts { get; set; }
 }
 

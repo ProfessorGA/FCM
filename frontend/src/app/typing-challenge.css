@@ -1,0 +1,37 @@
+.typing-game, .typing-entry {
+  display: grid;
+  gap: .85rem;
+}
+
+.typing-prompt {
+  border-inline-start: 4px solid #8d83f4;
+  border-radius: 0 .6rem .6rem 0;
+  background: var(--surface, var(--panel));
+  padding: 1rem 1.15rem;
+  color: var(--text);
+  font: 650 clamp(1.05rem, 2.55vw, 1.45rem)/1.55 ui-monospace, monospace;
+  letter-spacing: .018em;
+}
+
+.typing-prompt.round-count {
+  text-align: center;
+  font-size: clamp(1.1rem, 4vw, 2.4rem);
+}
+
+.typing-entry textarea {
+  min-height: 6rem;
+  font-family: ui-monospace, monospace;
+}
+
+.typing-entry .button { justify-self: start; }
+.typing-mine strong { color: var(--accent); }
+
+.typing-results {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.typing-results caption { text-align: start; font-weight: 650; }
+.typing-results th, .typing-results td { padding: .7rem .3rem; text-align: start; overflow-wrap: anywhere; }
+.typing-results tr + tr, .typing-results tbody { border-top: 1px solid var(--border); }

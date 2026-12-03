@@ -6,6 +6,7 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Activity, ClipboardList, Gamepad2, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Users } from 'lucide-angular';
 import { Api, errorMessage, query, SessionStore, SignInLocation } from './core';
 import { Realtime } from './realtime';
+import { PushHealth } from './push-diagnostics';
 
 interface AdminOverview {
   users: number; pending: number; conversations: number; messageCount: number; openReports: number; activeToday: number;
@@ -13,6 +14,7 @@ interface AdminOverview {
 interface AdminUser {
   id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string | null; contactSubmittedAt?: string | null;
   createdAt?: string; suspendedUntil?: string | null;
+  requiresVerifiedEmail?: boolean;
 }
 interface ContactReview {
   fullName: string | null; email: string | null; phone: string | null; submittedAt: string | null; reviewVersion: string;
@@ -41,7 +43,9 @@ interface ReviewMessage { id: string; senderName: string; body: string | null; c
 interface ReviewPage { items: ReviewMessage[]; nextCursor: string | null }
 interface InvestigationItem {
   id: string; kind?: string; title?: string; status?: string; createdAt?: string; updatedAt?: string;
-  lastMessageAt?: string; deviceLabel?: string; expiresAt?: string; lastSeenAt?: string; location?: SignInLocation | null;
+  lastMessageAt?: string; deviceLabel?: string; expiresAt?: string; lastSeenAt?: string;
+  location?: (SignInLocation & { observedAt?: string | null }) | null;
+  endedAt?: string; revokedAt?: string; endReason?: string; reason?: string; actorId?: string; nickname?: string; amount?: number;
 }
 interface Investigation {
   user: AdminUser; tab: string; items: InvestigationItem[];
@@ -73,12 +77,20 @@ const headings: Record<string, [string, string]> = {
 
 const investigationTabs = [
   { id: 'overview', name: 'Overview' }, { id: 'sessions', name: 'Logins & sessions' },
-  { id: 'activity', name: 'Activity timeline' }, { id: 'chats', name: 'Chats & groups' },
-  { id: 'games', name: 'Games' }, { id: 'security', name: 'Security' }, { id: 'reports', name: 'Reports' },
+  { id: 'direct', name: 'Chats' }, { id: 'groups', name: 'Groups' }, { id: 'games', name: 'Games' },
+  { id: 'rewards', name: 'Rewards' }, { id: 'devices', name: 'Devices' }, { id: 'reports', name: 'Reports' },
+  { id: 'activity', name: 'Activity timeline' }, { id: 'location', name: 'Location' },
+  { id: 'security', name: 'Security' }, { id: 'audit', name: 'Audit' },
 ];
 const statusOptions = [
   { id: 'rejected', name: 'Reject' },
   { id: 'reverification', name: 'Request reverification' }, { id: 'suspended', name: 'Suspend' },
+  { id: 'pending', name: 'Return to review' },
+  { id: 'archived', name: 'Archive account' }, { id: 'restore', name: 'Restore to pending review' },
+];
+const accountFilters = [
+  { id: '', label: 'All accounts' }, { id: 'active', label: 'Active' }, { id: 'pending', label: 'Pending' },
+  { id: 'suspended', label: 'Suspended' }, { id: 'rejected', label: 'Rejected' }, { id: 'archived', label: 'Archived & erased' },
 ];
 const safeDetailKeys = [
   'id', 'userId', 'sessionId', 'username', 'displayName', 'kind', 'status', 'createdAt', 'occurredAt', 'expiresAt',
@@ -89,7 +101,7 @@ const safeDetailKeys = [
 
 @Component({
   selector: 'fcm-admin',
-  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, LucideAngularModule],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, LucideAngularModule, PushHealth],
   templateUrl: './admin.html',
   styleUrl: './admin.css',
 })
@@ -129,8 +141,11 @@ export class Admin {
   readonly reviewItems = signal<ReviewMessage[] | null>(null);
   readonly reviewCursor = signal<string | null>(null);
   readonly statusUser = signal<AdminUser | null>(null);
+  readonly revokeUser = signal<AdminUser | null>(null);
   readonly contactReview = signal<{ user: AdminUser; details: ContactReview } | null>(null);
   readonly statuses = statusOptions;
+  readonly accountFilters = accountFilters;
+  readonly accountFilter = signal('');
   readonly tabs = investigationTabs;
   readonly elevationCodePattern = /^[0-9]{6}$/;
   readonly adminUserId = signal(this.route.snapshot.paramMap.get('id'));
@@ -142,6 +157,8 @@ export class Admin {
   readonly passwordChange = { currentPassword: '', newPassword: '', confirmPassword: '' };
   statusChoice = '';
   statusReason = '';
+  revokeReason = '';
+  approvalReason = '';
   suspendMinutes = 1440;
   searchName = '';
   reviewReason = '';
@@ -194,18 +211,23 @@ export class Admin {
   }
 
   canApprove(user: AdminUser) {
-    return user.status !== 'approved' && !!(user.contactSubmittedAt || user.emailVerifiedAt) &&
+    const eligible = user.requiresVerifiedEmail ? user.emailVerifiedAt : user.contactSubmittedAt || user.emailVerifiedAt;
+    return user.status !== 'approved' && user.status !== 'archived' && !!eligible &&
       this.can('verification.manage') && this.canChangeStatus(user);
   }
 
   canChangeStatus(user: AdminUser) {
     return user.status !== 'erased' && (this.can('users.suspend') ||
-      user.status !== 'suspended' && this.can('verification.manage'));
+      user.status !== 'suspended' && user.status !== 'archived' && this.can('verification.manage'));
   }
 
   canChooseStatus(user: AdminUser, status: string) {
+    if (user.status === 'archived') return status === 'restore' && this.can('users.suspend');
+    if (status === 'restore') return false;
+    if (status === 'archived') return this.can('users.suspend');
     if (status === 'suspended') return this.can('users.suspend');
     if (!this.can('verification.manage')) return false;
+    if (status === 'pending') return !!user.requiresVerifiedEmail && user.status === 'rejected';
     return status !== 'reverification' || !!user.emailVerifiedAt;
   }
 
@@ -294,12 +316,14 @@ export class Admin {
       this.statusChoice = this.statusReason = '';
       if (this.page === 'investigation') await this.loadInvestigation();
       else await this.loadUsers();
-      this.feedback.set(status === 'approved' ? 'Account approved.' : 'Account status updated.');
+      this.feedback.set(status === 'approved' ? 'Account approved.' : status === 'restore'
+        ? 'Account restored to pending review.' : status === 'archived' ? 'Account archived.' : 'Account status updated.');
     });
   }
 
   chooseStatus(user: AdminUser) {
     this.contactReview.set(null);
+    this.revokeUser.set(null);
     this.statusUser.set(user);
     this.statusChoice = this.statusReason = '';
   }
@@ -314,6 +338,7 @@ export class Admin {
     await this.run(async () => {
       this.statusUser.set(null);
       this.contactReview.set(null);
+      this.approvalReason = '';
       const details = await this.api.get<ContactReview>(`/admin/users/${user.id}/contact-review`);
       this.contactReview.set({ user, details });
     });
@@ -322,9 +347,12 @@ export class Admin {
   async approveContactReview() {
     const review = this.contactReview();
     if (!review?.details.email || !review.details.phone || !review.details.submittedAt) return;
+    const reason = this.approvalReason.trim();
+    if (review.user.requiresVerifiedEmail && !reason) return;
     await this.run(async () => {
       try {
-        await this.api.patch(`/admin/users/${review.user.id}`, { status: 'approved', reviewVersion: review.details.reviewVersion });
+        await this.api.patch(`/admin/users/${review.user.id}`, { status: 'approved', reviewVersion: review.details.reviewVersion,
+          ...(reason ? { reason } : {}) });
       } catch (error) {
         if (!(error instanceof HttpErrorResponse) || error.status !== 409) throw error;
         this.contactReview.set(null);
@@ -338,11 +366,27 @@ export class Admin {
     });
   }
 
-  async revoke(user: AdminUser) {
+  chooseRevoke(user: AdminUser) {
+    this.statusUser.set(null);
+    this.contactReview.set(null);
+    this.revokeReason = '';
+    this.revokeUser.set(user);
+  }
+
+  async revoke() {
+    const user = this.revokeUser();
+    if (!user) return;
     await this.run(async () => {
-      await this.api.post('/admin/users/' + user.id + '/revoke-sessions');
+      await this.api.post('/admin/users/' + user.id + '/revoke-sessions', { reason: this.revokeReason.trim() || null });
+      this.revokeUser.set(null);
+      this.revokeReason = '';
       this.feedback.set('User sessions revoked.');
     });
+  }
+
+  async selectAccountFilter(status: string) {
+    this.accountFilter.set(status);
+    await this.search();
   }
 
   async search(more = false) {
@@ -447,7 +491,7 @@ export class Admin {
   }
 
   private async loadUsers(after?: string | null) {
-    const page = await this.api.get<UserPage>('/admin/users' + query({ after, q: this.searchName.trim() }));
+    const page = await this.api.get<UserPage>('/admin/users' + query({ after, q: this.searchName.trim(), status: this.accountFilter() }));
     this.users.update(previous => after ? [...previous, ...page.items] : page.items);
     this.userCursor.set(page.nextCursor);
   }

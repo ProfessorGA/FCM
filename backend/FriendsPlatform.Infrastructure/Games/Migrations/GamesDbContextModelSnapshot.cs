@@ -137,6 +137,56 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                             Slug = "dice-sprint",
                             SupportsSolo = false,
                             Title = "Dice Sprint"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000009"),
+                            MaxPlayers = 2,
+                            MinPlayers = 2,
+                            Rules = "Checkmate the opposing king. Select a piece to see its legal destinations. Castling, en passant, promotion and position-based draws are supported.",
+                            Slug = "chess",
+                            SupportsSolo = true,
+                            Title = "Chess"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000010"),
+                            MaxPlayers = 2,
+                            MinPlayers = 2,
+                            Rules = "English draughts. Move diagonally and take every available jump in your chosen capture sequence. Reach the far row to crown a king. Win by leaving your opponent without a legal move.",
+                            Slug = "checkers",
+                            SupportsSolo = true,
+                            Title = "Checkers"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000011"),
+                            MaxPlayers = 1,
+                            MinPlayers = 1,
+                            Rules = "Fill the board with one of each digit from 1 to 9 in every row, column, and box. Choose a difficulty, use notes to track possibilities, or reveal a hint. Play at your own pace.",
+                            Slug = "sudoku",
+                            SupportsSolo = true,
+                            Title = "Sudoku"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000012"),
+                            MaxPlayers = 10,
+                            MinPlayers = 2,
+                            Rules = "Everyone sees the same passage when the countdown ends. Type it and submit before time expires. The most correct characters win, with corrected typing speed breaking ties.",
+                            Slug = "typing-challenge",
+                            SupportsSolo = true,
+                            Title = "Typing Challenge"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000013"),
+                            MaxPlayers = 10,
+                            MinPlayers = 2,
+                            Rules = "Wait for the random Go signal, then react once. Early presses are false starts. The fastest valid server-timed response wins.",
+                            Slug = "reaction-challenge",
+                            SupportsSolo = true,
+                            Title = "Reaction Challenge"
                         });
                 });
 
@@ -303,6 +353,22 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                         .IsUnique();
 
                     b.ToTable("game_participants", "games");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Games.GameReactionSignal", b =>
+                {
+                    b.Property<Guid>("RoomId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Slot")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("IssuedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("RoomId", "Slot");
+
+                    b.ToTable("reaction_signals", "games");
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Games.GameResult", b =>
@@ -498,6 +564,15 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                 {
                     b.HasOne("FriendsPlatform.Infrastructure.Games.GameRoom", null)
                         .WithMany("Participants")
+                        .HasForeignKey("RoomId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Games.GameReactionSignal", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Games.GameRoom", null)
+                        .WithMany()
                         .HasForeignKey("RoomId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();

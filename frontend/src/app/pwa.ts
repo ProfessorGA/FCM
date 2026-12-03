@@ -9,7 +9,7 @@ interface InstallEvent extends Event {
 
 export interface PushSettings {
   publicKey: string | null;
-  categories: { friends: boolean; groups: boolean; messages?: boolean };
+  categories: { friends: boolean; groups: boolean; messages?: boolean; support?: boolean };
 }
 
 @Injectable({ providedIn: 'root' })
@@ -40,7 +40,15 @@ export class Pwa {
   }
 
   async subscribe(key: string) {
-    const existing = await this.getSubscription();
+    let existing = await this.getSubscription();
+    if (existing?.options.applicationServerKey) {
+      const current = new Uint8Array(existing.options.applicationServerKey);
+      const expected = Uint8Array.from(atob(key.replaceAll('-', '+').replaceAll('_', '/')), character => character.charCodeAt(0));
+      if (current.length !== expected.length || current.some((value, index) => value !== expected[index])) {
+        await this.unsubscribe();
+        existing = null;
+      }
+    }
     const subscription = existing ?? await this.push.requestSubscription({ serverPublicKey: key });
     try {
       await this.api.post('/notifications/push/subscriptions', subscription.toJSON());

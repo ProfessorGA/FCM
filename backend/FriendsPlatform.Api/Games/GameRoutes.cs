@@ -42,10 +42,15 @@ public static class GameRoutes
 
         routes.MapGet("/{id:guid}", async (Guid id, HttpContext context, GameRoomService rooms, CancellationToken ct) =>
             Results.Ok(await rooms.GetAsync(Player(context.User), id, ct)));
+        routes.MapPost("/{id:guid}/reaction-signal", async (Guid id, HttpContext context, GameRoomService rooms, CancellationToken ct) =>
+        {
+            await rooms.AwaitReactionSignalAsync(Player(context.User), id, ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("social-write");
         routes.MapPost("/{id:guid}/ready", async (Guid id, ReadyForGame request, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>
             await signals.PublishAsync(await rooms.ReadyAsync(Player(context.User), id, request.Ready, ct), ct));
-        routes.MapPost("/{id:guid}/start", async (Guid id, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>
-            await signals.PublishAsync(await rooms.StartAsync(Player(context.User), id, ct), ct));
+        routes.MapPost("/{id:guid}/start", async (Guid id, Guid? quoteVersion, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>
+            await signals.PublishAsync(await rooms.StartAsync(Player(context.User), id, ct, quoteVersion), ct));
         routes.MapPost("/{id:guid}/moves", async (Guid id, SubmitGameMove request, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>
             await signals.PublishAsync(await rooms.MoveAsync(Player(context.User), id, request, ct), ct));
         routes.MapPost("/{id:guid}/leave", async (Guid id, HttpContext context, GameRoomService rooms, GameSignals signals, CancellationToken ct) =>

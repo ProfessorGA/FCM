@@ -54,7 +54,7 @@
           <div class="card divider-list">
             @for (friend of circle.friends; track friend.id) {
               <div class="list-row">
-                <span class="avatar" aria-hidden="true">{{friend.displayName[0]}}</span><div class="grow"><strong>{{friend.displayName}}</strong><p>{{'@' + friend.username}} @if (realtime.state() === 'connected' && realtime.presence()[friend.id]) { · Online }</p></div>
+                <span class="avatar" aria-hidden="true">{{friend.displayName[0]}}</span><div class="grow"><strong>{{friend.displayName}}</strong><p>{{'@' + friend.username}} · <fcm-presence-badge [state]="realtime.presence()[friend.id]" /></p></div>
                 <button class="button" type="button" [disabled]="actionPending()" (click)="openChat(friend)">Message</button>
                 <button class="button button-quiet" type="button" (click)="reportUser = friend">Report</button>
                 <button class="button button-quiet button-danger" type="button" [disabled]="actionPending()" (click)="block(friend, true)">Block</button>
@@ -111,7 +111,13 @@
         }
         <section class="card divider-list" aria-label="Account notifications">
           @for (item of notifications(); track item.id) {
-            <div class="list-row"><span class="feature-icon violet"><lucide-icon [img]="icons.Bell" [size]="19" /></span><div class="grow"><strong>{{readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div>@if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }</div>
+            <div class="list-row"><span class="feature-icon violet"><lucide-icon [img]="icons.Bell" [size]="19" /></span><div class="grow">
+              <strong>{{item.kind === 'account-approved' ? 'Your account was approved' : item.kind === 'account-rejected' ? 'Your account decision was updated' : readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div>
+              @if ((item.kind === 'support-reply' || item.kind === 'support-resolved') && item.referenceId) {
+                <a class="button" routerLink="/app/support" [queryParams]="{ ticket: item.referenceId }">Open ticket</a>
+              }
+              @if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }
+            </div>
           } @empty { @if (!realtime.unreadChats().total) { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> } }
         </section>
       </div>
@@ -183,6 +189,7 @@
       </div>
     }
     @case ('privacy') {
+      <fcm-location-preference [settings]="true" />
       @if (privacy(); as current) {
         <div class="grid-two">
           <section class="card stack"><h2>Analytics consent</h2><p class="muted">Essential security and service logs are used to operate FCM. Optional analytics cover visits and feature use within FCM.</p>
@@ -207,6 +214,7 @@
       }
     }
     @case ('notification-settings') {
+      <fcm-push-diagnostics [supported]="pwa.supported" [configured]="!!pushSettings()?.publicKey" [subscribed]="pushSubscribed()" />
       @if (preferences(); as current) {
         <section class="card stack">
           <h2>Browser notifications</h2>
@@ -224,6 +232,9 @@
               @if (push.categories.messages !== undefined) {
                 <label class="check-label"><input type="checkbox" name="messagePush" [(ngModel)]="push.categories.messages"><span>New messages</span></label>
               }
+              @if (push.categories.support !== undefined) {
+                <label class="check-label"><input type="checkbox" name="supportPush" [(ngModel)]="push.categories.support"><span>Support ticket updates</span></label>
+              }
             }
             <label class="check-label"><input type="checkbox" name="previews" [(ngModel)]="current.notificationPreviews"><span>Allow sender or content in previews where available</span></label>
             <button class="button button-primary" type="submit" [disabled]="actionPending()">Save notification preferences</button>
@@ -232,6 +243,7 @@
       }
     }
     @case ('devices') {
+      <fcm-trusted-mobile />
       <div class="grid-two">
         <section class="card stack"><h2>Active sessions</h2>
           @for (active of sessions(); track active.id) {

@@ -1,0 +1,86 @@
+<header class="page-head"><h1>Wallet</h1><p>Manage your FCM coins.</p></header>
+@if (error(); as problem) { <p class="notice error" role="alert">{{problem}}</p> }
+@if (feedback(); as notice) { <p class="notice positive" role="status">{{notice}}</p> }
+@if (wallet(); as summary) {
+  <div class="wallet-grid">
+    <section class="card stack-tight" aria-labelledby="wallet-balance">
+      <h2 id="wallet-balance">Coin balance</h2>
+      <p class="coin-total">{{summary.balance | number}}</p>
+      @if (summary.unlimited) { <p class="muted">Unlimited access is active. Transfers use your finite balance.</p> }
+    </section>
+    @if (!demo()) {
+      <section class="card stack-tight" aria-labelledby="daily-reward">
+        <h2 id="daily-reward">Daily reward</h2>
+        @if (summary.claimedToday) {
+          <p>Claimed {{summary.rewardAmount}} coins today.</p>
+          <p class="muted">Available again {{summary.nextDayAt | date:'medium'}}.</p>
+        } @else {
+          <p>{{summary.rewardAmount}} coins · Level {{summary.rewardLevel}} of 7</p>
+          <div><button type="button" class="button button-primary" [disabled]="busy()" (click)="claim()">Claim coins</button></div>
+        }
+      </section>
+      <section class="card stack" aria-labelledby="coin-friends">
+        <h2 id="coin-friends">Send or request coins</h2>
+        @if (friends().length) {
+          <form class="form-stack" (ngSubmit)="submit()" #coinForm="ngForm">
+            <label>Action
+              <select name="action" [(ngModel)]="action" (ngModelChange)="confirm = false">
+                <option value="send">Send coins</option><option value="request">Request coins</option>
+              </select>
+            </label>
+            <label>Friend
+              <select name="friend" [(ngModel)]="friendId" (ngModelChange)="confirm = false" required>
+                <option value="" disabled>Choose a friend</option>
+                @for (friend of friends(); track friend.id) { <option [value]="friend.id">{{friend.displayName}} (&#64;{{friend.username}})</option> }
+              </select>
+            </label>
+            <label>Coins<input name="amount" type="number" min="1" max="1000000" step="1" [(ngModel)]="amount" (ngModelChange)="confirm = false" required></label>
+            @if (action === 'send') {
+              <p class="muted">Transfers cost 1 coin and require 100 coins remaining in your balance.</p>
+              @if (confirm) { <p role="status">Confirm sending {{amount | number}} coins plus the fee.</p> }
+            } @else { <p class="muted">Requests are free and expire after 7 days.</p> }
+            <div><button class="button button-primary" [disabled]="busy() || coinForm.invalid" type="submit">{{action === 'request' ? 'Send request' : confirm ? 'Confirm transfer' : 'Review transfer'}}</button></div>
+          </form>
+        } @else { <p class="muted">Add a friend to send or request coins.</p> }
+      </section>
+      <section class="card stack" aria-labelledby="coin-requests">
+        <h2 id="coin-requests">Coin requests</h2>
+        <div class="divider-list">
+          @for (request of requests(); track request.id) {
+            <div class="list-row coin-row">
+              <div><strong>{{request.friendName || 'Former member'}}</strong>
+                <p>{{request.incoming ? 'Received' : 'Sent'}} · {{request.amount | number}} coins · {{labels[request.status]}}</p>
+                @if (request.status === 'pending') { <p class="muted">Expires {{request.expiresAt | date:'medium'}}.</p> }
+                @if (request.incoming && request.status === 'pending') { <p class="muted">Acceptance includes the 1-coin transfer fee.</p> }
+              </div>
+              @if (request.status === 'pending') {
+                <div class="row">
+                  @if (request.incoming) {
+                    <button type="button" class="button button-primary" [disabled]="busy()" (click)="respond(request, 'accept')">Accept and send</button>
+                    <button type="button" class="button" [disabled]="busy()" (click)="respond(request, 'reject')">Decline</button>
+                  } @else {
+                    <button type="button" class="button" [disabled]="busy()" (click)="respond(request, 'cancel')">Cancel request</button>
+                  }
+                </div>
+              }
+            </div>
+          } @empty { <p class="muted">No coin requests yet.</p> }
+        </div>
+        @if (requestCursor()) { <div><button class="button" type="button" [disabled]="busy()" (click)="moreRequests()">Older requests</button></div> }
+      </section>
+      <section class="card stack wallet-history" aria-labelledby="wallet-history">
+        <h2 id="wallet-history">Transaction history</h2>
+        <div class="divider-list">
+          @for (entry of ledger(); track entry.id) {
+            <div class="list-row coin-row">
+              <div><strong>{{labels[entry.kind] || entry.kind}}</strong><p>{{entry.createdAt | date:'medium'}}</p></div>
+              <div>{{entry.delta > 0 ? '+' : ''}}{{entry.delta | number}} coins <span class="muted">· {{entry.afterBalance | number}} total</span></div>
+            </div>
+          } @empty { <p class="muted">No transactions yet.</p> }
+        </div>
+        @if (ledgerCursor()) { <div><button class="button" type="button" [disabled]="busy()" (click)="moreEntries()">Older transactions</button></div> }
+      </section>
+    }
+  </div>
+} @else if (busy()) { <p class="muted" role="status">Loading your wallet…</p> }
+@else { <button class="button" type="button" (click)="refresh()">Try again</button> }

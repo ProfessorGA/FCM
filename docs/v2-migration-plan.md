@@ -1,0 +1,18 @@
+# V2 migration and recovery
+
+1. Confirm `git status --short --branch`, remote `ProfessorGA/FCM` and the intended next commit. No production environment is used for automated fixture tests.
+2. Before deployment take an encrypted backup using the existing [deployment runbook](deployment.md). Recover it into a separate PostgreSQL database and verify counts and schema history for accounts, sessions, conversations, messages, rooms and settings. Use synthetic tests or a restricted approved backup environment.
+3. Apply additive Identity, Social, Games and any new module migrations to the disposable upgrade database. Re-run migration application and check one-time backfills and existing references. Existing approved accounts retain their status. Verify the email adapter before adopting the approval gate.
+4. Run Release tests, both V1 compatibility and default V2 approval fixtures, frontend checks, browser checks and secret scanning. Review the [traceability matrix](feature-traceability.md#v2-feature-traceability) for requirements with missing evidence.
+5. The operator deploys the API and frontend to their existing destinations. Verify database readiness and manual handling of a verification email before sharing the release. Validate static cache refresh, then exercise approved, restricted, Demo and Admin navigation from separate browsers.
+6. On failure, keep the last known working frontend and API matched. Prefer forward fixes or a verified prior application release against the additive schema. Use `Identity__RequireApproval=false` only for an intentional V1 compatibility rollback. A restore to an earlier database point has potential post-backup data loss and requires explicit operator approval.
+
+## Limited accounts
+
+Set `Identity__RequireApproval=true` for V2 (the application default). Configure `Identity__PublicUrl` for the actual HTTPS frontend and the existing `Identity__Email__Mode`, `Identity__Email__From` and `Identity__Email__ApiKey` when using the HTTPS delivery adapter. Keep real values in the provider environment. Development may use pickup mode. When delivery is unavailable the signup flow reports the failure instead of granting unverified access.
+
+Approved V1 accounts keep access even when no old verification timestamp exists. A pending legacy account can sign in to its limited status page and request email verification. If a legacy member also has a Demo credential, it remains linked and becomes usable once the Main account is approved.
+
+The default `Wallet__ChargeFeatures=true` enables the V2 text and match-entry debits. Set it to `false` only for a deliberate compatibility run with legacy clients or an emergency transition rollback. The wallet schema still migrates and preserves balances and its immutable ledger. `Wallet__RewardTimeZone` defaults to `Asia/Kolkata`.
+
+The Identity, Social, Games and Wallet contexts each maintain their own migration history. For a repeat check, run `dotnet FriendsPlatform.Api.dll --migrate` twice against the same isolated database and compare wallet joining credits and migration IDs. Expired location cleanup runs through the existing `--maintenance` command. The [V2 limitations](v2-limitations.md) record manual gates.

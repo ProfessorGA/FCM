@@ -1,0 +1,39 @@
+<header class="page-head"><h1>Daily challenge</h1><p>Try a free quiz, riddle or puzzle.</p></header>
+@if (error(); as problem) { <p class="notice error" role="alert">{{problem}}</p> }
+@if (challenge(); as today) {
+  <div class="wallet-grid">
+    <section class="card stack" aria-labelledby="challenge-question">
+      <p class="muted">{{today.category}}</p>
+      <h2 id="challenge-question">{{today.question}}</h2>
+      @if (today.solved) {
+        <p class="notice positive" role="status">Challenge completed. You earned {{today.rewardCoins}} coins and {{today.rewardXp}} XP.</p>
+      } @else if (today.attemptsLeft === 0) {
+        <p class="notice" role="status">You’ve used today’s attempts.</p>
+      } @else {
+        @if (receipt()?.correct === false) { <p role="status">That answer was incorrect. You can try another.</p> }
+        <p class="muted">{{today.attemptsLeft}} {{today.attemptsLeft === 1 ? 'attempt' : 'attempts'}} left</p>
+        <form class="stack-tight" (ngSubmit)="answer()">
+          <fieldset class="challenge-answers">
+            <legend>Choose an answer</legend>
+            @for (option of today.choices; track $index) {
+              <label class="row">
+                <input type="radio" name="response" [(ngModel)]="choice" [value]="$index"
+                  [disabled]="busy() || today.triedChoices.includes($index)">{{option}}
+                @if (today.triedChoices.includes($index)) { <span class="muted">Tried</span> }
+              </label>
+            }
+          </fieldset>
+          <div><button type="submit" class="button button-primary" [disabled]="busy() || choice === null">Check answer</button></div>
+        </form>
+      }
+      <p class="muted">Next challenge {{today.nextDayAt | date:'medium'}}.</p>
+    </section>
+    <section class="card stack-tight" aria-labelledby="challenge-progress">
+      <h2 id="challenge-progress">Your progress</h2>
+      <p class="coin-total">{{today.experience | number}} XP</p>
+      <p>One correct answer earns {{today.rewardCoins}} coins and {{today.rewardXp}} XP.</p>
+      <div><a class="button" routerLink="/app/wallet">View wallet</a></div>
+    </section>
+  </div>
+} @else if (busy()) { <p role="status" class="muted">Loading challenge…</p> }
+@else { <button type="button" class="button" (click)="refresh()">Try again</button> }

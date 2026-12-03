@@ -10,20 +10,26 @@ public sealed record FcmSessionRecord
 
 public sealed record FcmRealtimeSession(Guid Id, Guid CredentialId, string Mode, bool RequireTrustedHistory, string? DeviceTokenHash);
 
-public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock)
+public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock, FcmAccountPolicy policy)
 {
     private IQueryable<FcmSessionRecord> Active()
     {
         var now = clock.GetUtcNow();
+        var gate = policy.RequireApproval;
         return from session in db.Sessions.AsNoTracking()
                join account in db.Accounts.AsNoTracking() on session.AccountId equals account.Id
                join owner in db.Accounts.AsNoTracking() on account.OwnerId equals owner.Id
                where session.RevokedAt == null && session.ExpiresAt > now &&
+               (session.PersistentFamilyId == null || db.RefreshTokens.Any(t => t.FamilyId == session.PersistentFamilyId &&
+                   t.DeviceId == session.DeviceId && t.ConsumedAt == null && t.RevokedAt == null && t.ExpiresAt > now &&
+                   db.TrustedDevices.Any(d => d.Id == t.DeviceId && d.RevokedAt == null))) &&
                ((account.Mode == "main" &&
-                    (account.Status == "pending" || account.Status == "approved"))
+                    (account.Status == "pending" || account.Status == "approved" ||
+                     gate && (account.Status == "rejected" || account.Status == "reverification")))
                 || (account.Mode == "demo" && account.Status == "approved" && owner.Mode == "main" &&
-                    (owner.Status == "pending" || owner.Status == "approved" || owner.Status == "suspended" &&
-                     owner.SuspendedUntil <= now && (owner.StatusBeforeSuspension == "pending" || owner.StatusBeforeSuspension == "approved")))
+                    (owner.Status == "approved" || !gate && owner.Status == "pending" || owner.Status == "suspended" &&
+                     owner.SuspendedUntil <= now && (owner.StatusBeforeSuspension == "approved" ||
+                         !gate && owner.StatusBeforeSuspension == "pending")))
                 || ((account.Mode == "admin" || account.Mode == "super") && account.Status == "approved"))
                select new FcmSessionRecord { Session = session, Account = account };
     }
@@ -49,11 +55,13 @@ public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock)
     public Task<FcmRealtimeSession[]> ActiveRealtimeSessionsAsync(Guid[] sessionIds, CancellationToken ct = default)
     {
         var active = Active();
+        var gate = policy.RequireApproval;
         return active.Where(current => sessionIds.Contains(current.Session.Id)
                 && (current.Session.ParentId == null || active.Any(parent => parent.Session.Id == current.Session.ParentId
                     && parent.Account.Mode == "admin")))
             .Select(current => new FcmRealtimeSession(current.Session.Id, current.Account.Id,
-                current.Account.Mode, current.Account.RequireTrustedHistory,
+                gate && current.Account.Mode == "main" && current.Account.Status != "approved" ? "limited" : current.Account.Mode,
+                current.Account.RequireTrustedHistory,
                 db.TrustedDevices.Where(device => device.Id == current.Session.DeviceId
                         && device.AccountId == current.Account.Id && device.RevokedAt == null)
                     .Select(device => device.TokenHash).FirstOrDefault()))
@@ -61,7 +69,8 @@ public sealed class FcmSessionAccess(IdentityDbContext db, TimeProvider clock)
     }
 
     public Task<bool> CanReadConversationsAsync(Guid sessionId, CancellationToken cancellationToken = default) =>
-        Active().Where(s => s.Session.Id == sessionId && s.Account.Mode == "main").AnyAsync(s =>
+        Active().Where(s => s.Session.Id == sessionId && s.Account.Mode == "main" &&
+            (!policy.RequireApproval || s.Account.Status == "approved")).AnyAsync(s =>
             !s.Account.RequireTrustedHistory || db.TrustedDevices.Any(device => device.Id == s.Session.DeviceId &&
                 device.AccountId == s.Account.Id && device.RevokedAt == null), cancellationToken);
 

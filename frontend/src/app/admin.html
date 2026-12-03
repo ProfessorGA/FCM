@@ -47,13 +47,19 @@
     @case ('users') {
       <section class="card stack">
         <form class="row" (ngSubmit)="search()"><div class="grow"><label class="sr-only" for="admin-search">Search accounts by username</label><input id="admin-search" name="username" placeholder="Search usernames" [(ngModel)]="searchName" maxlength="30"></div><button class="button" type="submit" [disabled]="busy()">Search</button></form>
+        <nav class="tabs" aria-label="Account status filters">
+          @for (filter of accountFilters; track filter.id) {
+            <button type="button" [class.active]="accountFilter() === filter.id" [attr.aria-pressed]="accountFilter() === filter.id"
+              [disabled]="busy()" (click)="selectAccountFilter(filter.id)">{{filter.label}}</button>
+          }
+        </nav>
         <div class="divider-list">
           @for (user of users(); track user.id) {
             <div class="list-row"><span class="avatar" aria-hidden="true">{{user.displayName[0]}}</span><div class="grow"><strong>{{user.displayName}}</strong><p>{{'@' + user.username}} @if (user.status === 'pending' && !user.emailVerifiedAt && !user.contactSubmittedAt) { · Awaiting contact details }</p></div><span class="pill">{{user.status}}</span>
               @if (session.current()?.mode === 'super') { <a class="button" [routerLink]="['/super-admin/users',user.id]">Investigate</a> }
               @if (canApprove(user)) { <button class="button button-primary" type="button" [disabled]="busy()" (click)="openApproval(user)">Approve</button> }
               @if (canChangeStatus(user)) { <button class="button" type="button" [disabled]="busy()" (click)="chooseStatus(user)">Change status</button> }
-              @if (can('sessions.revoke')) { <button class="button button-danger" type="button" [disabled]="busy()" (click)="revoke(user)">Revoke sessions</button> }
+              @if (can('sessions.revoke') && user.status !== 'erased') { <button class="button button-danger" type="button" [disabled]="busy()" (click)="chooseRevoke(user)">Revoke sessions</button> }
             </div>
           } @empty { <p class="muted">No matching accounts.</p> }
         </div>
@@ -113,6 +119,7 @@
       }
     }
     @case ('health') {
+      <fcm-push-health />
       @if (health(); as status) {
         <div class="grid-three">
           <section class="card stack-tight"><h2>Database</h2><p class="muted">{{status.database}}</p></section>
@@ -252,35 +259,44 @@
               </section>
             </div>
           } @else {
-            @if (result.tab === 'sessions') {
-              <p class="muted">Locations appear when a user chooses to share them at sign-in. The browser reports the coordinates and their accuracy.</p>
+            @if (result.tab === 'location') {
+              <p class="muted">Only locations shared with the user’s consent are shown. The device reports the coordinates and accuracy.</p>
             }
             <div class="divider-list">
               @for (item of result.items; track item.id) {
                 <article class="investigation-entry">
-                  @if (result.tab === 'sessions') {
+                  @if (result.tab === 'sessions' || result.tab === 'location') {
                     <div><strong>{{item.deviceLabel || 'Browser session'}}</strong>
                       <p class="muted">Signed in {{item.createdAt | date:'medium'}}</p>
-                      @if (item.lastSeenAt) { <p class="muted">Last active {{item.lastSeenAt | date:'medium'}}</p> }
+                      @if (result.tab === 'sessions') {
+                        @if (item.lastSeenAt) { <p class="muted">Last seen {{item.lastSeenAt | date:'medium'}}</p> }
+                        @if (item.expiresAt) { <p class="muted">Expiry {{item.expiresAt | date:'medium'}}</p> }
+                        @if (item.endedAt) { <p class="muted">Ended {{item.endedAt | date:'medium'}} · {{item.endReason || 'Unknown'}}</p> }
+                      }
                     </div>
-                    <div>
-                      @if (item.location; as location) {
+                    @if (result.tab === 'location' && item.location; as location) {
+                      <div>
                         <strong>{{location.latitude | number:'1.4-5'}}, {{location.longitude | number:'1.4-5'}}</strong>
                         <p class="muted">Shared location · Accuracy {{location.accuracy | number:'1.0-1'}} m</p>
-                      } @else { <span class="muted">No shared location</span> }
-                    </div>
+                        @if (location.observedAt) { <p class="muted">Shared {{location.observedAt | date:'medium'}}</p> }
+                      </div>
+                    }
                   } @else {
                     <div>
                       <strong>{{item.title || readable(item.kind || 'Event')}}</strong>
-                      @if (result.tab === 'chats') {
+                      @if (result.tab === 'direct' || result.tab === 'groups') {
                         <p class="muted">{{item.kind === 'direct' ? 'Personal chat' : 'Group chat'}}
                           @if (item.lastMessageAt) { · Last message {{item.lastMessageAt | date:'medium'}} }
                         </p>
                       } @else {
                         <p class="muted">{{(item.createdAt || item.updatedAt) | date:'medium'}}</p>
+                        @if (item.nickname) { <p class="muted">Played as {{item.nickname}}</p> }
+                        @if (item.revokedAt) { <p class="muted">Revoked {{item.revokedAt | date:'medium'}}</p> }
+                        @if (item.amount !== undefined) { <p class="muted">{{item.amount | number}} coins</p> }
+                        @if (item.reason) { <p class="muted">{{item.reason}}</p> }
                       }
                     </div>
-                    @if (result.tab === 'chats' && can('chat.review')) {
+                    @if ((result.tab === 'direct' || result.tab === 'groups') && can('chat.review')) {
                       <button class="button" type="button" (click)="reviewConversationId = item.id; reviewItems.set(null); reviewCursor.set(null)">Review chat</button>
                     }
                   }
@@ -338,13 +354,16 @@
         <div><strong>Email address</strong><p class="wrap-code">{{review.details.email}}</p></div>
         <div><strong>Phone number</strong><p>{{review.details.phone}}</p></div>
         <p class="muted">Submitted {{review.details.submittedAt | date:'medium'}}</p>
+        @if (review.user.requiresVerifiedEmail) {
+          <label>Reason for approval<textarea [(ngModel)]="approvalReason" maxlength="300" rows="2" required></textarea></label>
+        }
       </div>
     } @else {
       <p class="muted">The user has yet to submit both contact details.</p>
     }
     <div class="row">
       @if (review.details.submittedAt && review.details.email && review.details.phone) {
-        <button type="button" class="button button-primary" [disabled]="busy()" (click)="approveContactReview()">Approve account</button>
+        <button type="button" class="button button-primary" [disabled]="busy() || (review.user.requiresVerifiedEmail && !approvalReason.trim())" (click)="approveContactReview()">Approve account</button>
       }
       <button type="button" class="button" [disabled]="busy()" (click)="contactReview.set(null)">Close</button>
     </div>
@@ -358,8 +377,23 @@
         <label>Action<select name="status" [(ngModel)]="statusChoice" required><option value="">Choose action</option>@for (option of statuses; track option.id) { @if (canChooseStatus(user, option.id)) { <option [value]="option.id">{{option.name}}</option> } }</select></label>
       }
       @if (statusChoice === 'suspended') { <label>Suspension in minutes<input type="number" name="suspendMinutes" [(ngModel)]="suspendMinutes" min="15" max="10080" required></label> }
-      <label>Reason<textarea name="reason" [(ngModel)]="statusReason" maxlength="300" rows="2"></textarea></label>
+      @if (statusChoice === 'archived') { <p class="muted">Archiving ends the user’s sessions and keeps the account record for review.</p> }
+      @if (statusChoice === 'restore') { <p class="muted">The account will return to pending review.</p> }
+      <label>Reason<textarea name="reason" [(ngModel)]="statusReason" maxlength="300" rows="2"
+        [required]="user.requiresVerifiedEmail === true || statusChoice === 'archived' || statusChoice === 'restore'"></textarea></label>
       <div class="row"><button type="submit" class="button button-primary" [disabled]="statusForm.invalid || busy()">{{statusChoice === 'approved' ? 'Approve account' : 'Save status'}}</button><button type="button" class="button" (click)="statusUser.set(null)">Cancel</button></div>
+    </form>
+  </section>
+}
+@if (revokeUser(); as user) {
+  <section class="card form-stack overlay-card" aria-labelledby="revoke-label">
+    <h2 id="revoke-label">Revoke sessions for {{user.displayName}}</h2>
+    <form class="form-stack" #revokeForm="ngForm" (ngSubmit)="revoke()">
+      <label>Reason<textarea name="reason" [(ngModel)]="revokeReason" maxlength="300" rows="2" [required]="user.requiresVerifiedEmail === true"></textarea></label>
+      <div class="row">
+        <button type="submit" class="button button-danger" [disabled]="revokeForm.invalid || busy()">Confirm revocation</button>
+        <button type="button" class="button" (click)="revokeUser.set(null)">Cancel</button>
+      </div>
     </form>
   </section>
 }

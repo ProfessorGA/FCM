@@ -1,0 +1,181 @@
+<div [class.support-standalone]="standalone" [attr.id]="standalone ? 'main-content' : null">
+@if (standalone) {
+  <a class="button support-back" [routerLink]="session.current()?.mode === 'limited' ? '/account/status' : '/app'">
+    {{session.current()?.mode === 'limited' ? 'Account status' : 'Back to FCM'}}
+  </a>
+}
+<header class="page-head support-head">
+  <div>
+    <h1>{{ staff ? 'Support queue' : 'Support tickets' }}</h1>
+    @if (staff) { <p>Review ticket status, priorities, and response times.</p> }
+    @else { <p>Ask for help, appeal an account decision, or send a suggestion. Support is free.</p> }
+  </div>
+  <div class="row">
+    <button type="button" class="button" [disabled]="busy()" (click)="refresh()">Refresh tickets</button>
+    @if (!staff) {
+      <button type="button" class="button button-primary" [disabled]="busy()" [attr.aria-expanded]="composing()"
+        (click)="composing.set(!composing())">New ticket</button>
+    }
+  </div>
+</header>
+
+@if (problem()) { <p class="notice error" role="alert">{{problem()}}</p> }
+@if (confirmation()) { <p class="notice positive" role="status">{{confirmation()}}</p> }
+
+@if (staff && metrics(); as data) {
+  <section class="card stack-tight" aria-label="Support performance">
+    <div><h2>Last 30 days</h2><p class="muted">Tickets opened since {{data.since | date:'mediumDate'}}.</p></div>
+    <dl class="support-metrics">
+      @for (status of statuses; track status.value) {
+        <div><dt>{{status.label}}</dt><dd>{{statusCount(data, status.value)}}</dd></div>
+      }
+      <div><dt>Average first response</dt><dd>{{data.meanResponseMinutes === null ? 'No responses' : ((data.meanResponseMinutes | number:'1.0-1') + ' min')}}</dd></div>
+      <div><dt>Average rating</dt><dd>{{data.meanRating === null ? 'No ratings' : ((data.meanRating | number:'1.0-1') + ' of 5')}}</dd></div>
+    </dl>
+  </section>
+}
+
+@if (!staff && composing()) {
+  <section class="card stack support-create" aria-labelledby="new-support-ticket">
+    <h2 id="new-support-ticket">New support ticket</h2>
+    <form class="form-stack" #ticketForm="ngForm" (ngSubmit)="create()">
+      <label>Subject<input type="text" name="subject" required minlength="3" maxlength="100" [(ngModel)]="draft.subject"></label>
+      <div class="support-fields">
+        <label>Category
+          <select name="category" [(ngModel)]="draft.category" required>
+            @for (option of categories; track option.value) { <option [value]="option.value">{{option.label}}</option> }
+          </select>
+        </label>
+        <label>Priority
+          <select name="priority" [(ngModel)]="draft.priority" required>
+            @for (option of priorities; track option.value) { <option [value]="option.value">{{option.label}}</option> }
+          </select>
+        </label>
+      </div>
+      <label>Message<textarea name="body" required maxlength="4000" rows="5" [(ngModel)]="draft.body"></textarea></label>
+      <div class="row">
+        <button type="submit" class="button button-primary" [disabled]="ticketForm.invalid || busy()">Open ticket</button>
+        <button type="button" class="button" [disabled]="busy()" (click)="composing.set(false)">Cancel</button>
+      </div>
+    </form>
+  </section>
+}
+
+<div class="support-layout" [class.support-layout-thread]="selected()">
+  <section class="card stack" aria-labelledby="support-ticket-list">
+    <h2 id="support-ticket-list">{{staff ? 'Tickets' : 'Your tickets'}}</h2>
+    @if (staff) {
+      @if (!canRead()) {
+        <p class="muted">Elevate access to read ticket messages or reply.</p>
+        <a class="button" routerLink="/admin/elevate">Elevate access</a>
+      }
+      <form class="support-fields" (ngSubmit)="refresh()">
+        <label>Status
+          <select name="filterStatus" [(ngModel)]="filters.status">
+            <option value="">All statuses</option>
+            @for (option of statuses; track option.value) { <option [value]="option.value">{{option.label}}</option> }
+          </select>
+        </label>
+        <label>Category
+          <select name="filterCategory" [(ngModel)]="filters.category">
+            <option value="">All categories</option>
+            @for (option of categories; track option.value) { <option [value]="option.value">{{option.label}}</option> }
+          </select>
+        </label>
+        <label>Priority
+          <select name="filterPriority" [(ngModel)]="filters.priority">
+            <option value="">All priorities</option>
+            @for (option of priorities; track option.value) { <option [value]="option.value">{{option.label}}</option> }
+          </select>
+        </label>
+        <button type="submit" class="button" [disabled]="busy()">Apply filters</button>
+      </form>
+    }
+    <div class="divider-list" [attr.aria-busy]="busy()">
+      @for (ticket of list(); track ticket.id) {
+        <article class="support-ticket">
+          <div class="support-ticket-copy">
+            <strong>{{ticket.subject || 'Ticket ' + ticket.id.slice(0, 8)}}</strong>
+            <p class="muted">{{categoryLabel(ticket.category)}} · {{priorityLabel(ticket.priority)}}</p>
+            <p class="muted">{{ticket.updatedAt | date:'medium'}}</p>
+          </div>
+          <div class="row support-status">
+            @if (ticket.unread) { <span class="pill" aria-label="Unread support update">New update</span> }
+            <span class="pill">{{statusLabel(ticket.status)}}</span>
+          </div>
+          @if (canRead()) {
+            <button type="button" class="button" [disabled]="busy()" (click)="open(ticket.id)"
+              [attr.aria-label]="'View ' + (ticket.subject || 'ticket ' + ticket.id.slice(0, 8))">View ticket</button>
+          }
+        </article>
+      } @empty {
+        @if (busy()) { <p role="status">Loading tickets…</p> }
+        @else if (!problem()) { <p class="muted">{{staff ? 'No matching tickets.' : 'You haven’t opened any tickets yet.'}}</p> }
+      }
+    </div>
+    @if (cursor()) { <button type="button" class="button" [disabled]="busy()" (click)="refresh(true)">More tickets</button> }
+  </section>
+
+  @if (selected(); as thread) {
+    <section class="card stack support-thread" aria-labelledby="support-thread-title">
+      <div class="row row-spaced">
+        <div><h2 id="support-thread-title">{{thread.ticket.subject}}</h2>
+          <p class="muted support-id">Ticket {{thread.ticket.id}}</p>
+        </div>
+        <button type="button" class="button" [disabled]="busy()" (click)="closeThread()">Close thread</button>
+      </div>
+      <div class="row">
+        <span class="pill">{{statusLabel(thread.ticket.status)}}</span>
+        <span class="pill">{{priorityLabel(thread.ticket.priority)}} priority</span>
+        @if (staff && thread.ownerId) {
+          <a class="button" [routerLink]="['/super-admin/users', thread.ownerId]">Review requester</a>
+        }
+      </div>
+      @if (thread.nextCursor) { <button type="button" class="button" [disabled]="busy()" (click)="older()">Earlier replies</button> }
+      <ol class="support-messages" [attr.aria-busy]="busy()" aria-label="Ticket messages">
+        @for (message of thread.messages; track message.id) {
+          <li [class.support-staff-message]="message.fromStaff">
+            <div class="row row-spaced">
+              <strong>{{message.fromStaff ? 'FCM Support' : staff ? 'Requester' : 'You'}}</strong>
+              <time class="muted" [attr.datetime]="message.createdAt">{{message.createdAt | date:'medium'}}</time>
+            </div>
+            <p>{{message.body}}</p>
+          </li>
+        }
+      </ol>
+      @if (thread.ticket.status !== 'resolved') {
+        <form class="form-stack" #replyForm="ngForm" (ngSubmit)="sendReply()">
+          <label>Reply<textarea name="reply" required maxlength="4000" rows="3" [(ngModel)]="reply"></textarea></label>
+          <div><button type="submit" class="button button-primary" [disabled]="replyForm.invalid || busy()">Send reply</button></div>
+        </form>
+        @if (staff) {
+          <form class="form-stack" #resolutionForm="ngForm" (ngSubmit)="resolve()">
+            <label>Resolution reason<input type="text" name="reason" required minlength="5" maxlength="400" [(ngModel)]="reason"></label>
+            <div><button type="submit" class="button" [disabled]="resolutionForm.invalid || busy()">Resolve ticket</button></div>
+          </form>
+        }
+      } @else {
+        @if (thread.feedback; as feedback) {
+          <div class="notice"><strong>Support rating {{feedback.rating}} of 5</strong>
+            @if (feedback.comment) { <p class="support-feedback">{{feedback.comment}}</p> }
+          </div>
+        }
+        @if (!staff) {
+          <div><button type="button" class="button" [disabled]="busy()" (click)="reopen()">Reopen ticket</button></div>
+          <form class="form-stack" #feedbackForm="ngForm" (ngSubmit)="rate()">
+            <h3>Rate your support experience</h3>
+            <label>Rating
+              <select name="rating" [(ngModel)]="rating" required>
+                <option [ngValue]="0" disabled>Choose a rating</option>
+                @for (score of [1, 2, 3, 4, 5]; track score) { <option [ngValue]="score">{{score}} of 5</option> }
+              </select>
+            </label>
+            <label>Comment (optional)<textarea name="comment" [(ngModel)]="feedbackComment" rows="2" maxlength="1000"></textarea></label>
+            <div><button type="submit" class="button button-primary" [disabled]="feedbackForm.invalid || !rating || busy()">Save feedback</button></div>
+          </form>
+        }
+      }
+    </section>
+  }
+</div>
+</div>

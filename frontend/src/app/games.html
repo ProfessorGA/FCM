@@ -33,25 +33,29 @@
           <button type="button" class="button button-quiet" (click)="selection.set(null)">Cancel</button>
         </div>
         <div class="game-limits">
-          <label class="field">Turn timer
-            <select name="turnSeconds" [(ngModel)]="turnSeconds">
-              <option [ngValue]="30">30 seconds</option><option [ngValue]="45">45 seconds</option>
-              <option [ngValue]="60">1 minute</option><option [ngValue]="120">2 minutes</option>
-              <option [ngValue]="180">3 minutes</option>
-            </select>
-          </label>
+          @if (game.id !== 'sudoku' && game.id !== 'reaction-challenge') {
+            <label class="field">{{ game.id === 'typing-challenge' ? 'Round timer' : 'Turn timer' }}
+              <select name="turnSeconds" [(ngModel)]="turnSeconds">
+                <option [ngValue]="30">30 seconds</option><option [ngValue]="45">45 seconds</option>
+                <option [ngValue]="60">1 minute</option><option [ngValue]="120">2 minutes</option>
+                <option [ngValue]="180">3 minutes</option>
+              </select>
+            </label>
+          }
           <label class="field">Lobby closes after
             <select name="lobbyMinutes" [(ngModel)]="lobbyMinutes">
               <option [ngValue]="5">5 minutes</option><option [ngValue]="15">15 minutes</option>
               <option [ngValue]="30">30 minutes</option><option [ngValue]="60">1 hour</option>
             </select>
           </label>
-          <label class="field">Reconnection grace
-            <select name="graceSeconds" [(ngModel)]="graceSeconds">
-              <option [ngValue]="30">30 seconds</option><option [ngValue]="90">90 seconds</option>
-              <option [ngValue]="180">3 minutes</option><option [ngValue]="300">5 minutes</option>
-            </select>
-          </label>
+          @if (game.id !== 'sudoku' && game.id !== 'reaction-challenge') {
+            <label class="field">Reconnection grace
+              <select name="graceSeconds" [(ngModel)]="graceSeconds">
+                <option [ngValue]="30">30 seconds</option><option [ngValue]="90">90 seconds</option>
+                <option [ngValue]="180">3 minutes</option><option [ngValue]="300">5 minutes</option>
+              </select>
+            </label>
+          }
         </div>
         <div><button type="submit" class="button button-primary" [disabled]="busy()">{{ createSolo ? 'Create solo game' : 'Create room' }}</button></div>
       </form>
@@ -63,13 +67,19 @@
           <span class="game-emblem" aria-hidden="true">{{ glyph(game.id) }}</span>
           <div class="game-tile-copy">
             <h2>{{ game.title }}</h2>
-            <p class="muted">{{ game.minPlayers === game.maxPlayers ? game.maxPlayers : game.minPlayers + '–' + game.maxPlayers }} players{{ game.supportsSolo ? ' · Solo available' : '' }}</p>
+            <p class="muted">
+              @if (game.maxPlayers === 1) { Solo }
+              @else { {{ game.minPlayers === game.maxPlayers ? game.maxPlayers : game.minPlayers + '–' + game.maxPlayers }} players{{ game.supportsSolo ? ' · Solo available' : '' }} }
+            </p>
             <p>{{ game.rules }}</p>
           </div>
           <div class="row">
-            <button class="button button-primary" type="button" (click)="select(game, false)" [disabled]="busy()">Host room</button>
+            @if (game.maxPlayers > 1) {
+              <button class="button button-primary" type="button" (click)="select(game, false)" [disabled]="busy()">Host room</button>
+            }
             @if (game.supportsSolo) {
-              <button class="button button-quiet" type="button" (click)="select(game, true)" [disabled]="busy()">Play solo</button>
+              <button class="button" [class.button-primary]="game.maxPlayers === 1" [class.button-quiet]="game.maxPlayers > 1"
+                type="button" (click)="select(game, true)" [disabled]="busy()">Play solo</button>
             }
           </div>
         </article>
@@ -194,6 +204,8 @@
               <span class="game-emblem" aria-hidden="true">{{ glyph(active.gameId) }}</span>
               <h2>{{ active.solo ? 'Ready to start?' : 'Gather your players' }}</h2>
               <p class="muted">{{ active.solo ? 'Mark yourself ready, then start the game.' : 'Share the room link and mark ready when everyone has joined.' }}</p>
+              @if (gamePrice(); as fee) { <p class="muted">{{fee.coins}} coins per player when the match starts.</p> }
+              @else { <button type="button" class="text-button" (click)="refreshGamePrice()">Check entry fee</button> }
               <div class="row">
                 @for (player of active.players; track player.slot) {
                   @if (player.slot === active.mySlot) {
@@ -203,14 +215,14 @@
                   }
                 }
                 @if (active.hostSlot === active.mySlot) {
-                  <button type="button" class="button" (click)="start()" [disabled]="busy() || !canStart()">Start game</button>
+                  <button type="button" class="button" (click)="start()" [disabled]="busy() || !canStart() || !gamePrice()">Start game</button>
                 }
               </div>
             </div>
           }
           @if (active.status === 'playing') {
             <div class="turn-bar row row-spaced">
-              <strong role="status">{{ active.turnSlot === active.mySlot ? 'Your turn' : playerName(active, active.turnSlot) + ' is playing' }}</strong>
+            <strong role="status">{{ active.state?.typing ? 'Typing round' : active.state?.reaction ? 'Reaction round' : active.turnSlot === active.mySlot ? 'Your turn' : playerName(active, active.turnSlot) + ' is playing' }}</strong>
               @if (secondsLeft() !== null) {
                 <span class="pill timer" [class.low]="(secondsLeft() ?? 0) < 10" aria-label="Seconds remaining">{{ secondsLeft() }} s</span>
               }
@@ -230,6 +242,25 @@
           }
 
           @if (active.state; as state) {
+            @if (state.strategy; as board) {
+              <fcm-strategy-board [position]="board" [chess]="active.gameId === 'chess'"
+                [seat]="active.mySlot" [canPlay]="myTurn()"
+                (commitMove)="play($event.action, $event.index, $event.text)" />
+            }
+            @if (state.sudoku; as puzzle) {
+              <fcm-sudoku-board [position]="puzzle" [canPlay]="myTurn()"
+                (commitMove)="play($event.action, $event.index, $event.text)" />
+            }
+            @if (state.typing; as typing) {
+              <fcm-typing-challenge [round]="typing" [canSubmit]="myTurn()" [startsIn]="challengeStartsIn()"
+                [mySlot]="active.mySlot" [players]="active.players" [complete]="active.status === 'complete'"
+                (submitAttempt)="play('typing-done', undefined, $event)" />
+            }
+            @if (state.reaction; as reaction) {
+              <fcm-reaction-challenge [round]="reaction" [ready]="signalRoom() === active.id" [canSubmit]="myTurn()"
+                [mySlot]="active.mySlot" [players]="active.players" [complete]="active.status === 'complete'"
+                (react)="play('react')" />
+            }
             @switch (active.gameId) {
               @case ('dice-sprint') {
                 <section class="stack-tight" aria-label="Dice Sprint">
@@ -407,6 +438,13 @@
                   </div>
                   @if (player.forfeited) { <span class="pill">Forfeited</span> }
                   @else if (active.status === 'lobby') { <span class="pill" [class.ready]="player.ready">{{ player.ready ? 'Ready' : 'Waiting' }}</span> }
+                  @else if (active.state?.typing) {
+                    @let score = typingSpeed(active, player.slot);
+                    <span class="pill">{{ score !== undefined ? (score / 100 | number:'1.0-2') + ' WPM' : active.status === 'playing' ? 'Typing' : 'No attempt' }}</span>
+                  }
+                  @else if (active.state?.reaction) {
+                    <span class="pill">{{ active.status === 'playing' ? 'In round' : 'Round ended' }}</span>
+                  }
                   @else if (active.state && !active.state.positions) { <span class="pill">{{ active.state.scores[player.slot] }} pts</span> }
                   @else if (active.state?.positions; as positions) { <span class="pill">Square {{ positions[player.slot] }}</span> }
                 </div>

@@ -47,9 +47,11 @@ internal static class SocialMaintenance
         db.MaintenanceRuns.Add(new MaintenanceRun { CreatedAt = now, RemovedActivity = old.Length, ClearedMessages = expired.Length });
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
-        await services.GetRequiredService<IdentityDbContext>().Sessions
+        var identity = services.GetRequiredService<IdentityDbContext>();
+        await identity.Sessions
             .Where(s => s.SignInLocationCiphertext != null && s.CreatedAt <= now - SignInLocation.Retention)
             .ExecuteUpdateAsync(update => update.SetProperty(s => s.SignInLocationCiphertext, (string?)null), ct);
+        await identity.RefreshTokens.Where(t => t.ExpiresAt <= now.AddDays(-7)).ExecuteDeleteAsync(ct);
         await services.GetRequiredService<SocialDelivery>().DispatchAsync(ct);
         Console.WriteLine($"Social maintenance cleared {expired.Length} expired bodies and aggregated {old.Length} activities.");
     }

@@ -472,8 +472,12 @@ async function verifyRevokedConnections(pair) {
 
 async function verifyExpiry(account) {
   const user = fixtureSession(account, 3);
+  const observedAt = performance.now();
+  const session = await http(user, 'GET', '/auth/session', 'lifecycle_before_expiry');
+  const deadline = observedAt + Date.parse(session.expiresAt) - Date.parse(session.serverTime);
   await makeSocket(user, false).start();
   await waitFor(() => user.closed, 10000, 'Server closes a previously authenticated WebSocket at expiration');
+  await delay(Math.max(0, deadline - performance.now()) + 150);
   await http(user, 'GET', '/auth/session', 'lifecycle_expired_session', undefined, 401);
   const refused = { id: user.id, session: user.session, sessionId: user.sessionId };
   extraClients.push(refused);

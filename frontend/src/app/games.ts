@@ -7,6 +7,10 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api, errorMessage, query, SessionStore } from './core';
 import { Realtime } from './realtime';
 import { Pwa } from './pwa';
+import { StrategyBoard, StrategyPosition } from './strategy-board';
+import { SudokuBoard, SudokuPosition } from './sudoku-board';
+import { TypingChallenge, TypingRound } from './typing-challenge';
+import { ReactionChallenge, ReactionRound } from './reaction-challenge';
 
 interface Definition {
   id: string;
@@ -43,6 +47,10 @@ interface GameState {
   legalTokens?: number[];
   turnAction?: 'roll' | 'move';
   lastRoll?: { slot: number; dice: number[]; points: number } | null;
+  strategy?: StrategyPosition | null;
+  sudoku?: SudokuPosition | null;
+  typing?: TypingRound | null;
+  reaction?: ReactionRound | null;
 }
 interface Room {
   id: string;
@@ -80,7 +88,8 @@ interface ShareChat { id: string; title: string; kind: 'direct' | 'group' }
 
 const symbols: Record<string, string> = {
   'tic-tac-toe': '✕', 'connect-four': '◉', 'memory-match': '◇', 'friends-quiz': '?',
-  'word-puzzle': 'Aa', 'snakes-and-ladders': '⌁', ludo: '⚄', 'dice-sprint': '⚅',
+  'word-puzzle': 'Aa', 'snakes-and-ladders': '⌁', ludo: '⚄', 'dice-sprint': '⚅', chess: '♞', checkers: '◉',
+  sudoku: '⊞', 'typing-challenge': '⌨', 'reaction-challenge': 'ϟ',
 };
 
 @Component({
@@ -99,7 +108,7 @@ export class RoomRedirect {
 
 @Component({
   selector: 'fcm-games',
-  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, StrategyBoard, SudokuBoard, TypingChallenge, ReactionChallenge],
   templateUrl: './games.html',
   styleUrl: './games.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -116,6 +125,8 @@ export class Games {
   private deadlineRefresh = '';
   private offset = 0;
   private lastFetch = 0;
+  private reactionWait = '';
+  readonly signalRoom = signal('');
   private readonly now = signal(Date.now());
   readonly mode = computed(() => this.session.current()?.mode === 'demo' ? 'demo' : 'app');
   readonly catalogPath = computed(() => this.mode() === 'demo' ? '/demo' : '/app/games');
@@ -123,6 +134,7 @@ export class Games {
   readonly games = signal<Definition[]>([]);
   readonly rooms = signal<Room[]>([]);
   readonly room = signal<Room | null>(null);
+  readonly gamePrice = signal<{ coins: number; version: string } | null>(null);
   readonly stats = signal<Stats | null>(null);
   readonly invites = signal<Invitation[]>([]);
   readonly selection = signal<Definition | null>(null);
@@ -166,9 +178,19 @@ export class Games {
     const deadline = this.room()?.deadline;
     return deadline ? Math.max(0, Math.ceil((Date.parse(deadline) - this.now() - this.offset) / 1000)) : null;
   });
+  readonly challengeStartsIn = computed(() => {
+    const start = this.room()?.state?.typing?.startsAt;
+    return start ? Math.max(0, Math.ceil((Date.parse(start) - this.now() - this.offset) / 1000)) : 0;
+  });
   readonly myTurn = computed(() => {
     const room = this.room();
-    return !!room && room.status === 'playing' && room.turnSlot === room.mySlot
+    if (!room || room.status !== 'playing') return false;
+    const typing = room.state?.typing;
+    const reaction = room.state?.reaction;
+    const canMove = typing ? !!typing.prompt && !typing.results.some(result => result.slot === room.mySlot)
+      : reaction ? !reaction.results.some(result => result.slot === room.mySlot)
+      : room.turnSlot === room.mySlot;
+    return canMove
       && !room.players.find(player => player.slot === room.mySlot)?.forfeited && !this.busy() && !this.retry();
   });
   readonly canStart = computed(() => {
@@ -184,6 +206,7 @@ export class Games {
       const code = params.get('code');
       const page = this.route.snapshot.data['page'] as 'stats' | 'invitations' | undefined;
       this.routeVersion++;
+      this.signalRoom.set('');
       this.room.set(null);
       this.retry.set(null);
       this.error.set('');
@@ -194,6 +217,7 @@ export class Games {
       if (code) this.code = code;
       this.page.set(id ? 'room' : code ? 'join' : page ?? 'catalog');
       void this.refresh(true);
+      if (id) void this.refreshGamePrice();
     });
 
     const unsubscribe = this.realtime.syncWith(() => this.load());
@@ -225,6 +249,10 @@ export class Games {
 
   playerName(room: Room, slot: number | null) {
     return room.players.find(player => player.slot === slot)?.nickname ?? 'Player';
+  }
+
+  typingSpeed(room: Room, slot: number) {
+    return room.state?.typing?.results.find(result => result.slot === slot)?.hundredthsWpm;
   }
 
   select(game: Definition, solo: boolean) {
@@ -329,7 +357,23 @@ export class Games {
 
   async ready(ready: boolean) { await this.change('ready', { ready }); }
 
-  async start() { await this.change('start'); }
+  async start() {
+    const price = this.gamePrice();
+    if (!price) {
+      await this.refreshGamePrice();
+      return;
+    }
+    await this.change('start' + query({ quoteVersion: price.version }));
+    if (this.room()?.status === 'lobby') void this.refreshGamePrice();
+  }
+
+  async refreshGamePrice() {
+    try {
+      this.gamePrice.set(await this.api.get<{ coins: number; version: string }>('/wallet/game-price'));
+    } catch {
+      this.gamePrice.set(null);
+    }
+  }
 
   async leave() {
     await this.run(async () => {
@@ -533,11 +577,32 @@ export class Games {
     this.room.set(room);
   }
 
+  private async waitForReaction(room: Room) {
+    this.reactionWait = room.id;
+    const routeVersion = this.routeVersion;
+    try {
+      await this.api.post('/rooms/' + room.id + '/reaction-signal', {});
+      if (this.routeVersion === routeVersion && this.room()?.id === room.id)
+        this.signalRoom.set(room.id);
+    } catch {
+      // A disconnection can retry on the next visible tick while the round is open.
+    } finally {
+      if (this.reactionWait === room.id) this.reactionWait = '';
+    }
+  }
+
   private tick() {
     const now = Date.now();
     this.now.set(now);
     const room = this.room();
     if (!room?.deadline || this.busy() || !navigator.onLine || document.visibilityState === 'hidden') return;
+    if (room.state?.reaction && this.myTurn() && this.secondsLeft() && this.signalRoom() !== room.id && this.reactionWait !== room.id)
+      void this.waitForReaction(room);
+    const typing = room.state?.typing;
+    if (typing && !typing.prompt && this.challengeStartsIn() === 0 && now - this.lastFetch >= 750) {
+      void this.refresh();
+      return;
+    }
     const key = room.id + room.deadline;
     const crossed = now + this.offset > Date.parse(room.deadline) + 750;
     if ((crossed && this.deadlineRefresh !== key) || (this.connection() === 'degraded' && now - this.lastFetch >= 12000)) {

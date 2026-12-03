@@ -8,7 +8,7 @@ import { routes } from './app';
 import { Api, SessionStore } from './core';
 import { AuthPage } from './public';
 
-async function openAuth(path: string, delivery: { delivery: 'pickup' } | null = null) {
+async function openAuth(path: string, delivery: { delivery?: 'pickup'; verificationRequired?: boolean } | null = null) {
   const post = vi.fn().mockResolvedValue(delivery);
   TestBed.configureTestingModule({
     providers: [
@@ -23,13 +23,14 @@ async function openAuth(path: string, delivery: { delivery: 'pickup' } | null = 
 }
 
 describe('public authentication', () => {
-  it('requires contact details at registration and explains that sign-in is available during review', async () => {
-    const { harness, page, root, post } = await openAuth('/register');
+  it('requires email at registration and explains verification before approval', async () => {
+    const { harness, page, root, post } = await openAuth('/register', { verificationRequired: true });
     const dialog = root.querySelector('dialog')!;
     const showModal = vi.fn(() => { dialog.open = true; });
     Object.defineProperty(dialog, 'showModal', { value: showModal });
     expect(root.querySelector('input[name="email"][type="email"][required]')).not.toBeNull();
-    expect(root.querySelector('input[name="phone"][type="tel"][required]')).not.toBeNull();
+    expect(root.querySelector('input[name="phone"][type="tel"]:not([required])')).not.toBeNull();
+    expect(root.textContent).toContain('Authorized Super Admins can review them');
     expect(root.querySelector('a[href="/resend-verification"]')).toBeNull();
     page.fullName = '  Test Member  ';
     page.username = '  test-member  ';
@@ -44,9 +45,8 @@ describe('public authentication', () => {
       password: 'only-for-this-test', consentAccepted: true,
     });
     expect(showModal).toHaveBeenCalledOnce();
-    expect(dialog.textContent).toContain('Admin approval pending');
-    expect(dialog.textContent).toContain('You can sign in and use FCM now.');
-    expect(dialog.textContent).toContain('An Admin will review the phone number and email address you submitted.');
+    expect(dialog.textContent).toContain('Verify your email');
+    expect(dialog.textContent).toContain('An Admin will review your account after verification.');
     expect(dialog.querySelector('a[href="/login"]')?.textContent).toContain('Continue to sign in');
   });
 

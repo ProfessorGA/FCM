@@ -122,6 +122,13 @@ public sealed class GameModerationAction
     public DateTimeOffset CreatedAt { get; set; }
 }
 
+public sealed class GameReactionSignal
+{
+    public Guid RoomId { get; set; }
+    public int Slot { get; set; }
+    public DateTimeOffset IssuedAt { get; set; }
+}
+
 public sealed class GamesDbContext(DbContextOptions<GamesDbContext> options) : DbContext(options)
 {
     public DbSet<GameDefinitionRow> Definitions => Set<GameDefinitionRow>();
@@ -133,6 +140,7 @@ public sealed class GamesDbContext(DbContextOptions<GamesDbContext> options) : D
     public DbSet<GameInvitation> Invitations => Set<GameInvitation>();
     public DbSet<GameResumeTicket> ResumeTickets => Set<GameResumeTicket>();
     public DbSet<GameModerationAction> ModerationActions => Set<GameModerationAction>();
+    public DbSet<GameReactionSignal> ReactionSignals => Set<GameReactionSignal>();
 
     public static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options.UseNpgsql(connectionString, postgres => postgres.MigrationsHistoryTable("__GamesMigrations"));
@@ -198,6 +206,12 @@ public sealed class GamesDbContext(DbContextOptions<GamesDbContext> options) : D
             entity.ToTable("game_results");
             entity.Property(row => row.Reason).HasMaxLength(20);
             entity.HasOne<GameRoom>().WithOne(row => row.Result).HasForeignKey<GameResult>(row => row.RoomId);
+        });
+        builder.Entity<GameReactionSignal>(entity =>
+        {
+            entity.ToTable("reaction_signals");
+            entity.HasKey(row => new { row.RoomId, row.Slot });
+            entity.HasOne<GameRoom>().WithMany().HasForeignKey(row => row.RoomId);
         });
         builder.Entity<GameInvitation>(entity =>
         {

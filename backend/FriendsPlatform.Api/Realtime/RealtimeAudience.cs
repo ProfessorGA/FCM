@@ -156,7 +156,7 @@ public sealed class RealtimeAudience(
     }
 
     private static bool MatchesAccount(Socket socket, IReadOnlyDictionary<Guid, FcmRealtimeSession> authorized) =>
-        authorized.TryGetValue(socket.SessionId, out var grant) && grant.CredentialId == socket.CredentialId;
+        authorized.TryGetValue(socket.SessionId, out var grant) && grant.CredentialId == socket.CredentialId && grant.Mode != "limited";
 
     private static bool CanReadChat(Socket socket, FcmRealtimeSession grant) =>
         grant.Mode == "main" && (!grant.RequireTrustedHistory
@@ -189,7 +189,8 @@ public sealed class RealtimeAudience(
 internal static class RealtimeRegistration
 {
     internal static IServiceCollection AddFcmRealtime(this IServiceCollection services) =>
-        services.AddSingleton<RealtimeAudience>().AddSingleton<PresenceTracker>();
+        services.AddSingleton<RealtimeAudience>().AddSingleton<PresenceTracker>()
+            .AddScoped<PresencePeers>().AddHostedService<PresenceExpiry>();
 
     internal static RouteHandlerBuilder RevalidateRealtimeSessions(this RouteHandlerBuilder route) =>
         route.AddEndpointFilter(async (context, next) =>

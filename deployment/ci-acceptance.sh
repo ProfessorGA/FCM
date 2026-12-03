@@ -23,6 +23,8 @@ export Identity__PublicUrl=http://localhost:4200
 export Identity__DataKey="$(openssl rand -base64 32)"
 export Social__DataKey="$(openssl rand -base64 32)"
 export Identity__Email__Mode=Pickup Identity__Email__PickupPath="$temp_dir/mail"
+export Identity__RequireApproval=false
+export Wallet__ChargeFeatures=false
 export Identity__Bootstrap__AdminUsername=fixtureadmin
 export Identity__Bootstrap__SuperUsername=fixturesuper
 export Identity__Bootstrap__AdminPassword="$(openssl rand -hex 24)"
@@ -65,3 +67,9 @@ dotnet test FriendsPlatform.slnx -c Release --no-build
 stop_api
 start_api
 python3 deployment/smoke-social.py --api "$FCM_TEST_IDENTITY_URL"
+
+# Reuse the upgraded fixture data under the V2 identity policy.
+stop_api
+export Identity__RequireApproval=true Wallet__ChargeFeatures=true FCM_TEST_V2_APPROVAL=true
+start_api
+dotnet test FriendsPlatform.slnx -c Release --no-build --filter 'FullyQualifiedName~VerifiedApprovalChangesTheSameSession|FullyQualifiedName~RotatesTrustedMobileTokens|FullyQualifiedName~LimitedAccountsCanOpenAndFollow|FullyQualifiedName~BrowserPushReceipts'

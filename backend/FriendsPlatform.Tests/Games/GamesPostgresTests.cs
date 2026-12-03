@@ -8,6 +8,150 @@ namespace FriendsPlatform.Tests.Games;
 public sealed class GamesPostgresTests
 {
     [GamesDatabaseFact]
+    public async Task ReactionSignalIsAuthorizedAndItsFirstDeliveryStampSurvivesRetries()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var first = MakePlayer("First");
+            var second = MakePlayer("Second");
+            var clock = new MutableClock(DateTimeOffset.UtcNow);
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, clock);
+            var lobby = await rooms.CreateAsync(first, new(GameCatalog.ReactionChallenge), default);
+            await rooms.JoinAsync(second, lobby.Code, default);
+            await rooms.ReadyAsync(first, lobby.Id, true, default);
+            await rooms.ReadyAsync(second, lobby.Id, true, default);
+            var game = await rooms.StartAsync(first, lobby.Id, default);
+            await Assert.ThrowsAsync<GameRequestException>(() => rooms.AwaitReactionSignalAsync(MakePlayer("Visitor"), game.Id, default));
+            game = await rooms.MoveAsync(first, game.Id, new(Guid.NewGuid(), game.Version, "react"), default);
+            Assert.True(game.State!.Reaction!.Results.Single().FalseStart);
+
+            clock.AdvanceSeconds(7);
+            await rooms.AwaitReactionSignalAsync(second, game.Id, default);
+            var stamp = (await db.ReactionSignals.AsNoTracking().SingleAsync()).IssuedAt;
+            clock.AdvanceSeconds(1);
+            await rooms.AwaitReactionSignalAsync(second, game.Id, default);
+            Assert.Equal(stamp, (await db.ReactionSignals.AsNoTracking().SingleAsync()).IssuedAt);
+            await using var reopened = new GamesDbContext(options);
+            var finish = await new GameRoomService(reopened, clock).MoveAsync(second, game.Id,
+                new(Guid.NewGuid(), game.Version, "react"), default);
+            Assert.Equal("complete", finish.Status);
+            Assert.Equal([1], finish.WinnerSlots);
+            Assert.NotNull(finish.State!.Reaction!.Results.Single(result => result.Slot == 1).ElapsedMs);
+        });
+    }
+
+    [GamesDatabaseFact]
+    public async Task TypingRoomCommitsIndependentSubmissionsAndKeepsRawAttemptsOutsideTheMoveHistory()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var first = MakePlayer("First");
+            var second = MakePlayer("Second");
+            var clock = new MutableClock(DateTimeOffset.UtcNow);
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, clock);
+            var lobby = await rooms.CreateAsync(first, new(GameCatalog.TypingChallenge), default);
+            await rooms.JoinAsync(second, lobby.Code, default);
+            await rooms.ReadyAsync(first, lobby.Id, true, default);
+            await rooms.ReadyAsync(second, lobby.Id, true, default);
+            var game = await rooms.StartAsync(first, lobby.Id, default);
+            Assert.Null(game.State!.Typing!.Prompt);
+            clock.AdvanceSeconds(10);
+            string passage = (await rooms.GetAsync(first, lobby.Id, default)).State!.Typing!.Prompt!;
+            var firstMove = new SubmitGameMove(Guid.NewGuid(), game.Version, "typing-done", Text: passage);
+            var secondMove = new SubmitGameMove(Guid.NewGuid(), game.Version, "typing-done", Text: passage[..^1]);
+            async Task<GameRoomView> Submit(GameIdentity player, SubmitGameMove move)
+            {
+                await using var connection = new GamesDbContext(options);
+                return await new GameRoomService(connection, clock).MoveAsync(player, game.Id, move, default);
+            }
+            await Task.WhenAll(Submit(first, firstMove), Submit(second, secondMove));
+            var retried = await Submit(first, firstMove);
+            Assert.Equal("complete", retried.Status);
+            Assert.Equal([0], retried.WinnerSlots);
+            Assert.Equal(2, retried.State!.Typing!.Results.Length);
+            Assert.All(await db.Moves.Where(row => row.RoomId == game.Id).ToArrayAsync(), row => Assert.Equal(32, row.Text!.Length));
+        });
+    }
+
+    [GamesDatabaseFact]
+    public async Task SudokuPersistsNotesAndProgressWithoutATurnDeadline()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var owner = MakePlayer("Solver");
+            var clock = new MutableClock(DateTimeOffset.UtcNow);
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, clock);
+            await Assert.ThrowsAsync<GameRequestException>(() => rooms.CreateAsync(owner, new(GameCatalog.Sudoku), default));
+            var puzzle = await rooms.CreateAsync(owner, new(GameCatalog.Sudoku, Solo: true), default);
+            await rooms.ReadyAsync(owner, puzzle.Id, true, default);
+            puzzle = await rooms.StartAsync(owner, puzzle.Id, default);
+            Assert.Single(puzzle.Players);
+            Assert.Null(puzzle.Deadline);
+            puzzle = await rooms.MoveAsync(owner, puzzle.Id, new(Guid.NewGuid(), puzzle.Version, "set-level", 1), default);
+            int cell = Array.IndexOf(puzzle.State!.Sudoku!.Givens, 0);
+            puzzle = await rooms.MoveAsync(owner, puzzle.Id, new(Guid.NewGuid(), puzzle.Version, "note", cell * 10 + 2), default);
+            Assert.Null(puzzle.Deadline);
+            clock.AdvanceSeconds(240);
+            await using var reopened = new GamesDbContext(options);
+            puzzle = await new GameRoomService(reopened, clock).GetAsync(owner, puzzle.Id, default);
+            Assert.Equal("playing", puzzle.Status);
+            Assert.Equal(4, puzzle.State!.Sudoku!.Notes[cell]);
+        });
+    }
+
+    [GamesDatabaseFact]
+    public async Task StrategyRoomsPersistBoardStateAndChessKeepsItsTurnDuringGrace()
+    {
+        await WithDatabaseAsync(async options =>
+        {
+            var white = MakePlayer("White");
+            var black = MakePlayer("Black");
+            var clock = new MutableClock(DateTimeOffset.UtcNow);
+            await using var db = new GamesDbContext(options);
+            var rooms = new GameRoomService(db, clock);
+            var chess = await rooms.CreateAsync(white, new(GameCatalog.Chess, TurnSeconds: 15, GraceSeconds: 30), default);
+            await rooms.JoinAsync(black, chess.Code, default);
+            await rooms.ReadyAsync(white, chess.Id, true, default);
+            await rooms.ReadyAsync(black, chess.Id, true, default);
+            chess = await rooms.StartAsync(white, chess.Id, default);
+            Assert.Equal(20, chess.State!.Strategy!.Moves.Length);
+            var move = chess.State.Strategy.Moves.Single(m => m.From == 52 && m.To == 36);
+            var request = new SubmitGameMove(Guid.NewGuid(), chess.Version, "board-move", move.Index);
+            chess = await rooms.MoveAsync(white, chess.Id, request, default);
+            Assert.Equal(1, chess.TurnSlot);
+
+            await using var reopened = new GamesDbContext(options);
+            var recovered = new GameRoomService(reopened, clock);
+            var persisted = await recovered.MoveAsync(white, chess.Id, request, default);
+            Assert.Equal(chess.Version, persisted.Version);
+            Assert.Equal(1, persisted.State!.Strategy!.Squares[36]);
+            Assert.Single(await reopened.Moves.Where(row => row.RoomId == chess.Id).ToArrayAsync());
+            clock.AdvanceSeconds(16);
+            var grace = await recovered.GetAsync(black, chess.Id, default);
+            Assert.Equal("playing", grace.Status);
+            Assert.Equal(1, grace.TurnSlot);
+            Assert.Equal(persisted.Deadline!.Value.AddSeconds(30), grace.Deadline);
+            clock.AdvanceSeconds(30);
+            var expired = await recovered.GetAsync(white, chess.Id, default);
+            Assert.Equal("timeout", expired.ResultReason);
+            Assert.Equal([0], expired.WinnerSlots);
+
+            var checkers = await recovered.CreateAsync(white, new(GameCatalog.Checkers, Solo: true), default);
+            await recovered.ReadyAsync(white, checkers.Id, true, default);
+            checkers = await recovered.StartAsync(white, checkers.Id, default);
+            Assert.Single(checkers.Players, player => player.Bot);
+            var opening = checkers.State!.Strategy!.Moves[0];
+            checkers = await recovered.MoveAsync(white, checkers.Id,
+                new(Guid.NewGuid(), checkers.Version, "board-move", opening.Index), default);
+            Assert.Equal(0, checkers.TurnSlot);
+            Assert.Equal(2, await reopened.Moves.CountAsync(row => row.RoomId == checkers.Id));
+        });
+    }
+
+    [GamesDatabaseFact]
     public async Task DiceSprintPersistsAnEightPlayerMatchAndRejectsANinthJoin()
     {
         await WithDatabaseAsync(async options =>

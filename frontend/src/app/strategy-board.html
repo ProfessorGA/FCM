@@ -1,0 +1,37 @@
+<div class="strategy" [class.chess]="chess()" [class.checkers]="!chess()">
+  <div class="strategy-key">
+    <span>{{ chess() ? (seat() === 0 ? 'You play White' : 'You play Black') : (seat() === 0 ? 'You play Red' : 'You play Ivory') }}</span>
+    @if (!position().result && position().isCheck) { <strong class="strategy-alert">Check</strong> }
+    @if (position().forcedSquare != null && canPlay()) { <strong class="strategy-alert">Continue jumping</strong> }
+  </div>
+  <div class="strategy-grid" role="group" [attr.aria-label]="chess() ? 'Chess board' : 'Checkers board'">
+    @for (square of order(); track square) {
+      @let piece = position().squares[square];
+      <button type="button" class="strategy-square"
+        [class.dark]="dark(square)" [class.selected]="selected() === square" [class.legal]="targets().has(square)"
+        [attr.aria-label]="label(square, piece)"
+        [attr.aria-pressed]="sources().has(square) ? selected() === square : null"
+        [disabled]="!sources().has(square) && !targets().has(square)"
+        (click)="choose(square)">
+        @if ($index % 8 === 0) { <span class="strategy-rank" aria-hidden="true">{{ rank(square) }}</span> }
+        @if ($index >= 56) { <span class="strategy-file" aria-hidden="true">{{ file(square) }}</span> }
+        @if (piece) { <span class="strategy-piece" [class.second-side]="piece < 0" aria-hidden="true">{{ glyph(piece) }}</span> }
+      </button>
+    }
+  </div>
+  @if (promotions().length) {
+    <div class="promotion-controls" aria-label="Pawn promotion">
+      <strong>Promote to</strong>
+      @for (move of promotions(); track move.promotion) {
+        <button type="button" class="button" (click)="submit(move)">{{ move.promotion }}</button>
+      }
+      <button type="button" class="button button-quiet" (click)="cancelPromotion()">Cancel</button>
+    </div>
+  }
+  @if (canPlay() && position().canClaimDraw) {
+    <button type="button" class="button button-quiet" (click)="claimDraw()">Claim a draw</button>
+  }
+  @if (position().result) {
+    <p class="strategy-result" role="status">{{ position().result }}</p>
+  }
+</div>

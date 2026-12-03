@@ -4,9 +4,10 @@ import { Component, computed, DestroyRef, ElementRef, inject, signal, viewChild 
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ArrowUpRight, Bell, CircleCheck, Gamepad2, KeyRound, LockKeyhole, LucideAngularModule, MessageCircle, ShieldCheck, Sparkles, Users } from 'lucide-angular';
-import { ADMIN_PASSWORD_CHANGED, Api, errorMessage, homeFor, Session, SessionStore, SignInLocation } from './core';
+import { ADMIN_PASSWORD_CHANGED, Api, errorMessage, homeFor, Session, SessionStore } from './core';
 import { Analytics } from './analytics';
 import { getPasskey, passkeyError, passkeysSupported } from './webauthn';
+import { isInstalledApp } from './installed-app';
 
 @Component({
   selector: 'fcm-public-header',
@@ -30,6 +31,15 @@ export class PublicHeader {}
 })
 export class Landing {
   readonly icons = { ArrowUpRight, Bell, Gamepad2, LockKeyhole, MessageCircle, ShieldCheck, Sparkles, Users };
+
+  constructor() {
+    if (!isInstalledApp()) return;
+    const session = inject(SessionStore);
+    const router = inject(Router);
+    void session.ensure().then(active => {
+      if (active && router.url === '/') void router.navigateByUrl(homeFor(active.mode), { replaceUrl: true });
+    }).catch(() => undefined);
+  }
 }
 
 type AuthKind = 'login' | 'register' | 'verify' | 'resend' | 'forgot' | 'reset' | 'admin';
@@ -94,8 +104,12 @@ export class AuthPage {
   readonly canUsePasskey = this.kind === 'login' && passkeysSupported();
   readonly deviceTransfer = this.kind === 'login'
     ? /^connect-device=([A-Za-z0-9_-]{43})$/.exec(this.route.snapshot.fragment ?? '')?.[1] : undefined;
-  readonly registrationTitle = 'Admin approval pending';
-  readonly registrationNextSteps = 'You can sign in and use FCM now. An Admin will review the phone number and email address you submitted.';
+  readonly verificationRequired = signal(false);
+  readonly registrationNextSteps = computed(() => this.verificationRequired()
+    ? this.emailPickup()
+      ? 'Open the verification link in your development mail folder. An Admin will review your account after verification.'
+      : 'Open the verification link sent to your email. An Admin will review your account after verification.'
+    : 'You can sign in while an Admin reviews the contact details you submitted.');
   private readonly passkeyRequest = new AbortController();
   username = '';
   password = '';
@@ -103,7 +117,6 @@ export class AuthPage {
   email = '';
   phone = '';
   consentAccepted = false;
-  shareLocation = false;
   duration = '60';
   customMinutes = 90;
   factorCode = '';
@@ -134,9 +147,7 @@ export class AuthPage {
       }>('/auth/passkeys/sign-in/options', { durationMinutes });
       const credential = await getPasskey(publicKey, signal);
       if (signal.aborted) return;
-      const location = await this.readSignInLocation();
-      if (signal.aborted) return;
-      const active = await this.session.loginWithPasskey(challengeId, credential, location);
+      const active = await this.session.loginWithPasskey(challengeId, credential);
       if (!signal.aborted) await this.enter(active);
     } catch (error) {
       if (!signal.aborted) this.problem.set(passkeyError(error));
@@ -156,26 +167,26 @@ export class AuthPage {
         case 'login':
         case 'admin': {
           const duration = this.durationMinutes();
-          const location = await this.readSignInLocation();
-          if (this.passkeyRequest.signal.aborted) return;
           const active = await this.session.login(this.username.trim(), this.password, duration, this.kind === 'admin',
-            this.factorCode.trim() || undefined, location);
+            this.factorCode.trim() || undefined);
           await this.enter(active);
           break;
         }
         case 'register': {
-          await this.api.post('/auth/register', {
+          const result = await this.api.post<{ verificationRequired?: boolean; delivery?: string }>('/auth/register', {
             fullName: this.fullName.trim(), username: this.username.trim(),
             email: this.email.trim(), phone: this.phone.trim(),
             password: this.password, consentAccepted: this.consentAccepted,
           });
-          this.success.set(this.registrationTitle);
+          this.verificationRequired.set(result?.verificationRequired === true);
+          this.emailPickup.set(result?.delivery === 'pickup');
+          this.success.set(this.verificationRequired() ? 'Verify your email' : 'Admin approval pending');
           this.registerConfirmation()?.nativeElement.showModal?.();
           break;
         }
         case 'verify':
           await this.api.post('/auth/verify', { token: this.token });
-          this.success.set('Your email is verified. You can sign in now.');
+          this.success.set('Your email is verified. Sign in to check your approval status.');
           break;
         case 'resend': {
           const delivery = await this.api.post<EmailDelivery>('/auth/resend-verification', { email: this.email.trim() });
@@ -205,15 +216,6 @@ export class AuthPage {
       this.factorCode = '';
       this.busy.set(false);
     }
-  }
-
-  private async readSignInLocation(): Promise<SignInLocation | undefined> {
-    if (this.kind !== 'login' || !this.shareLocation || !navigator.geolocation) return undefined;
-    return new Promise(resolve => navigator.geolocation.getCurrentPosition(
-      ({ coords: { latitude, longitude, accuracy } }) => resolve({ latitude, longitude, accuracy }),
-      () => resolve(undefined),
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 },
-    ));
   }
 
   private emailAccepted(delivery: EmailDelivery, action: 'verification' | 'reset') {
@@ -261,7 +263,7 @@ export class AuthPage {
           <section><h2>Account review</h2><p>Authorized administrators can view the email address and phone number you submit for manual account review.</p></section>
           <section><h2>Chats and rooms</h2><p>FCM processes chat messages on the server to deliver, store and search messages. Authorized Super Admins can review private chat content for safety and support. Access is audited. People in the conversation may keep their own copies.</p></section>
           <section><h2>Activity and analytics</h2><p>Essential logs keep sign-in and the service working. Optional analytics are limited to activity within FCM and require your consent. Guest detail is retained for 7 days and registered detail for 30 days. Aggregates may be kept longer.</p></section>
-          <section><h2>Optional sign-in location</h2><p>If you choose to share your location at sign-in and allow it in your browser, FCM stores the coordinates and reported accuracy with that session. Super Admins can see them in audited investigations for 30 days.</p></section>
+          <section><h2>Optional sign-in location</h2><p>FCM only records location after you grant consent and your browser allows it. FCM stores the coordinates, reported accuracy and collection time with the sign-in for up to 30 days of review. You can turn off future collection from the Privacy Center.</p></section>
           @if (!session.current()) {
             <section class="stack">
               <h2>Optional guest analytics</h2>
@@ -279,7 +281,7 @@ export class AuthPage {
         }
         @case ('help') {
           <p class="kicker">Support</p><h1>Help with FCM</h1>
-          <section><h2>Access your account</h2><p>Enter your phone number and email when you register for Admin review. Sign in with your username and password and use FCM while approval is pending.</p><a routerLink="/forgot-password">Reset your password with a verified email</a></section>
+          <section><h2>Access your account</h2><p>Verify your email after registering, then sign in to check your approval status. You can contact support while you wait.</p><a routerLink="/forgot-password">Reset your password with a verified email</a></section>
           <section><h2>Join a game</h2><p>Open Games after signing in and enter the room code your friend shared. The same link works with either eligible credential.</p></section>
           <section><h2>When the server wakes up</h2><p>Sign-in and chat can take longer after the service has been idle. Keep the page open while it connects and retry any failed messages using their existing draft in the conversation.</p></section>
           <a class="button" routerLink="/app/help">Open support</a>

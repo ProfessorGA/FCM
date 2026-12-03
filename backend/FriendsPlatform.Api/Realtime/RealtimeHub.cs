@@ -10,8 +10,21 @@ namespace FriendsPlatform.Api.Realtime;
 
 public sealed class RealtimeHub(
     SocialDbContext db, GamesDbContext games, FcmSessionAccess sessions, IdentityDbContext identity,
-    PresenceTracker presence, RealtimeAudience realtime) : Hub
+    PresenceTracker presence, PresencePeers peers, RealtimeAudience realtime) : Hub
 {
+    public async Task ReportPresence(bool visible, bool recentlyActive)
+    {
+        if (Context.User?.FindFirstValue("mode") != "main")
+            return;
+        var timestamp = Environment.TickCount64;
+        if (Context.Items.TryGetValue("presence-stamp", out var previous) && previous is long last && timestamp - last < 1000)
+            return;
+        Context.Items["presence-stamp"] = timestamp;
+        var user = Context.User.Identity();
+        if (presence.Observe(user, Context.ConnectionId, visible && recentlyActive) != null)
+            await peers.PublishAsync(user, Context.ConnectionAborted);
+    }
+
     public async Task JoinRoom(Guid roomId)
     {
         if (!await GamesAccess.CanSubscribeAsync(games, Context.User!, roomId, Context.ConnectionAborted))
@@ -88,8 +101,8 @@ public sealed class RealtimeHub(
         if (Context.User?.FindFirstValue("mode") == "main")
         {
             var user = Context.User.Identity();
-            if (presence.Enter(user, Context.ConnectionId))
-                await SendPresence(user, true);
+            if (presence.Observe(user, Context.ConnectionId, false) != null)
+                await peers.PublishAsync(user, Context.ConnectionAborted);
         }
         await base.OnConnectedAsync();
     }
@@ -100,51 +113,12 @@ public sealed class RealtimeHub(
         if (Context.User?.FindFirstValue("mode") == "main")
         {
             var user = Context.User.Identity();
-            if (presence.Exit(user, Context.ConnectionId))
-                await SendPresence(user, false);
+            if (presence.Disconnect(user, Context.ConnectionId) != null)
+                await peers.PublishAsync(user, CancellationToken.None);
         }
         await base.OnDisconnectedAsync(exception);
     }
 
-    private async Task SendPresence(Guid user, bool online)
-    {
-        // Presence informs other connections, so it can finish when this connection closes.
-        var recipients = await db.Friendships.AsNoTracking().Where(f => f.LeftId == user || f.RightId == user)
-            .Select(f => f.LeftId == user ? f.RightId : f.LeftId).Take(100).ToArrayAsync();
-        await realtime.SendAsync(recipients, "PresenceChanged",
-            new { Version = 1, UserId = user, IsOnline = online }, CancellationToken.None);
-    }
-}
-
-public sealed class PresenceTracker
-{
-    private readonly Lock gate = new();
-    private readonly Dictionary<Guid, HashSet<string>> connections = [];
-
-    public bool Enter(Guid user, string connection)
-    {
-        lock (gate)
-        {
-            if (!connections.TryGetValue(user, out var active))
-            {
-                connections[user] = [connection];
-                return true;
-            }
-            active.Add(connection);
-            return false;
-        }
-    }
-
-    public bool Exit(Guid user, string connection)
-    {
-        lock (gate)
-        {
-            if (!connections.TryGetValue(user, out var active) || !active.Remove(connection) || active.Count != 0)
-                return false;
-            connections.Remove(user);
-            return true;
-        }
-    }
 }
 
 internal sealed class RealtimeSessionFilter(FcmSessionAccess sessions, RealtimeAudience realtime) : IHubFilter
@@ -154,7 +128,8 @@ internal sealed class RealtimeSessionFilter(FcmSessionAccess sessions, RealtimeA
     {
         var caller = invocation.Context;
         if (!Guid.TryParse(caller.User?.FindFirstValue("session_id"), out var session)
-            || !await sessions.IsActiveAsync(session, caller.ConnectionAborted))
+            || !(await sessions.ActiveRealtimeSessionsAsync([session], caller.ConnectionAborted))
+                .Any(grant => grant.Mode == caller.User?.FindFirstValue("mode")))
         {
             await realtime.RevokeAsync(caller.ConnectionId);
             caller.Abort();

@@ -133,6 +133,14 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.Property<bool>("RequireTrustedHistory")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("ShareSignInLocation")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true);
+
+                    b.Property<DateTimeOffset?>("SignInLocationConsentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -459,6 +467,48 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.ToTable("recovery_codes", (string)null);
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.IdentityRefreshToken", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ConsumedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("DeviceId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("FamilyId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId");
+
+                    b.HasIndex("FamilyId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("DeviceId", "ExpiresAt");
+
+                    b.ToTable("identity_refresh_tokens", (string)null);
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.IdentityRole", b =>
                 {
                     b.Property<string>("Name")
@@ -562,6 +612,9 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.Property<Guid?>("PasskeyId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("PersistentFamilyId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -583,6 +636,8 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.HasIndex("ParentId");
 
                     b.HasIndex("PasskeyId");
+
+                    b.HasIndex("PersistentFamilyId");
 
                     b.HasIndex("TokenHash")
                         .IsUnique();
@@ -778,6 +833,21 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.HasOne("FriendsPlatform.Infrastructure.Identity.IdentityAccount", null)
                         .WithMany()
                         .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.IdentityRefreshToken", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Identity.IdentityAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("FriendsPlatform.Infrastructure.Identity.TrustedDevice", null)
+                        .WithMany()
+                        .HasForeignKey("DeviceId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

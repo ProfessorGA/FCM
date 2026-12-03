@@ -20,6 +20,7 @@ public static class FcmIdentityEndpoints
             postgres => postgres.MigrationsHistoryTable("__IdentityMigrations")));
 
         services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<FcmAccountPolicy>();
         services.AddSingleton<IdentitySecrets>();
         services.AddSingleton<FcmPasswords>();
         services.AddSingleton<FcmEmailOptions>();
@@ -28,6 +29,7 @@ public static class FcmIdentityEndpoints
         services.AddScoped<FcmSessionAccess>();
         services.AddScoped<IdentityEmail>();
         services.AddScoped<IdentityActions>();
+        services.AddScoped<PersistentSessions>();
         services.AddPasskeys();
         services.AddScoped<IdentityMfaActions>();
         services.AddScoped<IdentityAccountActions>();
@@ -44,6 +46,7 @@ public static class FcmIdentityEndpoints
             .AddScheme<AuthenticationSchemeOptions, FcmAuthenticationHandler>(FcmAuthenticationHandler.SchemeName, _ => { });
         services.AddAuthorizationBuilder()
             .AddPolicy(FcmIdentityPolicies.Main, policy => policy.RequireAuthenticatedUser().RequireClaim("mode", "main"))
+            .AddPolicy(FcmIdentityPolicies.Account, policy => policy.RequireAuthenticatedUser().RequireClaim("mode", "main", "limited"))
             .AddPolicy(FcmIdentityPolicies.Conversations, policy => policy.RequireAuthenticatedUser().RequireClaim("mode", "main").RequireClaim("chat_access", "true"))
             .AddPolicy(FcmIdentityPolicies.Player, policy => policy.RequireAuthenticatedUser().RequireClaim("mode", "main", "demo"))
             .AddPolicy(FcmIdentityPolicies.Admin, policy => policy.RequireAuthenticatedUser().RequireClaim("mode", "admin", "super"))
@@ -81,6 +84,11 @@ public static class FcmIdentityEndpoints
             identity.RegisterAsync(input, ct)).AllowAnonymous().RequireRateLimiting(Restricted);
         auth.MapPost("/verify", (TokenInput input, IdentityActions identity, CancellationToken ct) =>
             identity.VerifyAsync(input, ct)).AllowAnonymous().RequireRateLimiting(AuthRate);
+        auth.MapGet("/account-status", (HttpContext context, IdentityActions identity, CancellationToken ct) =>
+            identity.AccountStatusAsync(context, ct)).RequireAuthorization(FcmIdentityPolicies.Account);
+        auth.MapPost("/verification-email", (EmailInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
+            identity.SetVerificationEmailAsync(input, context, ct)).RequireAuthorization(FcmIdentityPolicies.Account)
+            .RequireRateLimiting(Restricted);
         auth.MapPost("/resend-verification", (EmailInput input, IdentityActions identity, CancellationToken ct) =>
             identity.ResendVerificationAsync(input, ct)).AllowAnonymous().RequireRateLimiting(Restricted);
         auth.MapPost("/login", (LoginInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
@@ -90,6 +98,13 @@ public static class FcmIdentityEndpoints
         auth.MapPost("/reset", (ResetInput input, IdentityActions identity, CancellationToken ct) =>
             identity.ResetAsync(input, ct)).RevalidateRealtimeSessions().AllowAnonymous().RequireRateLimiting(Restricted);
         auth.MapGet("/session", IdentityActions.Session).RequireAuthorization();
+        auth.MapGet("/trusted-mobile", (HttpContext context, PersistentSessions mobile, CancellationToken ct) =>
+            mobile.StatusAsync(context, ct)).RequireAuthorization(FcmIdentityPolicies.Main);
+        auth.MapPost("/trusted-mobile/enroll", (HttpContext context, PersistentSessions mobile, CancellationToken ct) =>
+            mobile.EnrollAsync(context, ct)).RequireAuthorization(FcmIdentityPolicies.Main).RequireRateLimiting(Restricted)
+            .RevalidateRealtimeSessions();
+        auth.MapPost("/trusted-mobile/refresh", (HttpContext context, PersistentSessions mobile, CancellationToken ct) =>
+            mobile.RefreshAsync(context, ct)).AllowAnonymous().RequireRateLimiting(AuthRate).RevalidateRealtimeSessions();
         auth.MapPost("/logout", (HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.LogoutAsync(context, ct)).RevalidateRealtimeSessions().AllowAnonymous();
         auth.MapPost("/extend", (DurationInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
@@ -108,13 +123,15 @@ public static class FcmIdentityEndpoints
             actions.DisableAsync(input, context, ct)).RevalidateRealtimeSessions().RequireRateLimiting(Restricted);
 
         var users = api.MapGroup("/users/me").RequireAuthorization(FcmIdentityPolicies.Main).WithTags("Account");
+        LocationPreferenceEndpoints.Map(users);
         users.MapGet("", (HttpContext context, IdentityAccountActions accounts, CancellationToken ct) => accounts.ProfileAsync(context, ct));
         users.MapPatch("", (ProfileInput input, HttpContext context, IdentityAccountActions accounts, CancellationToken ct) =>
             accounts.UpdateProfileAsync(input, context, ct));
         users.MapPut("/contact-review", (ContactReviewInput input, HttpContext context, IdentityAccountActions accounts, CancellationToken ct) =>
             accounts.SubmitContactReviewAsync(input, context, ct)).RequireRateLimiting(Restricted);
 
-        var sessions = api.MapGroup("/sessions").RequireAuthorization().WithTags("Sessions");
+        var sessions = api.MapGroup("/sessions").RequireAuthorization(policy => policy.RequireClaim("mode", "main", "demo", "admin", "super"))
+            .WithTags("Sessions");
         sessions.MapGet("", (HttpContext context, IdentityAccountActions accounts, CancellationToken ct) => accounts.SessionsAsync(context, ct));
         sessions.MapDelete("/{id:guid}", (Guid id, HttpContext context, IdentityAccountActions accounts, CancellationToken ct) =>
             accounts.RevokeSessionAsync(id, context, ct)).RevalidateRealtimeSessions();
@@ -147,15 +164,16 @@ public static class FcmIdentityEndpoints
         admin.MapPost("/elevate", (ElevationInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.ElevateAsync(input, context, ct)).RequireAuthorization(policy => policy.RequireClaim("mode", "admin"))
             .RequireRateLimiting(AuthRate);
-        admin.MapGet("/users", (Guid? after, string? q, HttpContext context, IdentityAdminActions actions, CancellationToken ct) => actions.ListAsync(after, q, context, ct))
+        admin.MapGet("/users", (Guid? after, string? q, string? status, HttpContext context, IdentityAdminActions actions, CancellationToken ct) =>
+            actions.ListAsync(after, q, status, context, ct))
             .RequireAuthorization(FcmIdentityPolicies.Admin);
         admin.MapGet("/users/{id:guid}/contact-review", (Guid id, HttpContext context, IdentityAdminActions actions, CancellationToken ct) =>
             actions.ContactReviewAsync(id, context, ct)).RequireAuthorization(FcmIdentityPolicies.Admin);
         admin.MapPatch("/users/{id:guid}", (Guid id, AdminDecisionInput input, HttpContext context,
             IdentityAdminActions actions, CancellationToken ct) => actions.UpdateAsync(id, input, context, ct)).RevalidateRealtimeSessions()
             .RequireAuthorization(FcmIdentityPolicies.Admin);
-        admin.MapPost("/users/{id:guid}/revoke-sessions", (Guid id, HttpContext context,
-            IdentityAdminActions actions, CancellationToken ct) => actions.RevokeAsync(id, context, ct)).RevalidateRealtimeSessions()
+        admin.MapPost("/users/{id:guid}/revoke-sessions", (Guid id, AdminRevokeInput? input, HttpContext context,
+            IdentityAdminActions actions, CancellationToken ct) => actions.RevokeAsync(id, input, context, ct)).RevalidateRealtimeSessions()
             .RequireAuthorization(FcmIdentityPolicies.Admin);
         api.MapPost("/super-admin/exit", (HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.ExitElevationAsync(context, ct)).RevalidateRealtimeSessions().RequireAuthorization(FcmIdentityPolicies.Super).WithTags("Super Admin");

@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using FriendsPlatform.Application.Games;
 using FriendsPlatform.Domain.Games;
+using FriendsPlatform.Infrastructure.Wallet;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -28,7 +29,7 @@ public sealed class GameRequestException(int statusCode, string message, Excepti
     public int StatusCode { get; } = statusCode;
 }
 
-public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider)
+public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider, WalletPayments? payments = null)
 {
     private const string Lobby = "lobby";
     private const string Playing = "playing";
@@ -36,6 +37,7 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
     private const string Expired = "expired";
     private const string RoomAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly Random MatchRandom = new SecureGameRandom();
 
     private DateTimeOffset Now => timeProvider.GetUtcNow();
 
@@ -48,6 +50,7 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
     {
         var game = GameCatalog.Find(request.GameId) ?? throw Invalid("Choose an available game.");
         if (request.Solo && !game.SupportsSolo) throw Invalid("This game needs another player.");
+        if (!request.Solo && game.MaxPlayers == 1) throw Invalid("This game is for solo play.");
         if (request.TurnSeconds is < 15 or > 180 || request.LobbyMinutes is < 2 or > 60 || request.GraceSeconds is < 30 or > 300)
             throw Invalid("Select a 15–180 second turn timer, 2–60 minute lobby and 30–300 second reconnection grace period.");
 
@@ -146,7 +149,7 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         return View(room, player.Slot);
     }
 
-    public async Task<GameRoomView> StartAsync(GameIdentity user, Guid id, CancellationToken ct)
+    public async Task<GameRoomView> StartAsync(GameIdentity user, Guid id, CancellationToken ct, Guid? quoteVersion = null)
     {
         var room = await FindAsync(id, ct);
         var player = Player(room, user);
@@ -158,21 +161,74 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
             || room.Participants.Any(candidate => !candidate.Ready))
             throw Conflict("The minimum number of players must join and everyone must be ready.");
 
+        await using var transaction = payments is null ? null : await db.Database.BeginTransactionAsync(ct);
+        if (payments is not null)
+        {
+            var owners = room.Participants.Where(p => !p.Bot && !p.Forfeited).Select(p => p.OwnerId).ToArray();
+            if (owners.Any(owner => owner is null))
+                throw Conflict("Every player needs an active account to start.");
+            var players = owners.Select(owner => owner!.Value).ToArray();
+            try { await payments.ChargeGameAsync(db, room.Id, players, quoteVersion, ct); }
+            catch (WalletProblem failure) { throw new GameRequestException(failure.Status, failure.Message, failure); }
+        }
         room.Status = Playing;
-        room.Deadline = Now.AddSeconds(room.TurnSeconds);
+        var now = Now;
+        var state = GameRules.Create(room.GameId, active.Max() + 1, active, MatchRandom, now, room.TurnSeconds);
+        room.Deadline = room.GameId == GameCatalog.Sudoku ? null
+            : state.Typing?.EndsAt ?? state.Reaction?.EndsAt ?? now.AddSeconds(room.TurnSeconds);
         Touch(room);
-        var state = GameRules.Create(room.GameId, active.Max() + 1, active, Random.Shared);
         AdvanceBots(room, state, active);
         SetSnapshot(room, state);
         await SaveAsync(ct);
+        if (transaction is not null)
+            await transaction.CommitAsync(ct);
         return View(room, player.Slot, state);
     }
 
-    public async Task<GameRoomView> MoveAsync(GameIdentity user, Guid id, SubmitGameMove request, CancellationToken ct)
+    public async Task AwaitReactionSignalAsync(GameIdentity user, Guid id, CancellationToken ct)
     {
+        var room = await FindAsync(id, ct);
+        var player = Player(room, user);
+        var round = ReadState(room)?.Reaction;
+        if (round is null || room.Status != Playing || player.Forfeited || round.Results[player.Slot] is not null)
+            throw Conflict("This reaction round is unavailable.");
+        var wait = round.SignalAt - Now;
+        if (wait > TimeSpan.FromSeconds(6))
+            throw Conflict("The signal is not available yet.");
+        if (wait > TimeSpan.Zero)
+        {
+            await Task.Delay(wait, timeProvider, ct);
+            db.ChangeTracker.Clear();
+            room = await FindAsync(id, ct);
+            player = Player(room, user);
+            round = ReadState(room)?.Reaction;
+        }
+        var issued = Now;
+        if (round is null || room.Status != Playing || player.Forfeited || round.Results[player.Slot] is not null
+            || issued < round.SignalAt || issued >= round.EndsAt)
+            throw Conflict("This reaction round is unavailable.");
+
+        // The first signal release is stable across transport retries and cross-mode room resumption.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO games.reaction_signals ("RoomId", "Slot", "IssuedAt")
+            VALUES ({room.Id}, {player.Slot}, {issued})
+            ON CONFLICT ("RoomId", "Slot") DO NOTHING
+            """, ct);
+    }
+
+    public Task<GameRoomView> MoveAsync(GameIdentity user, Guid id, SubmitGameMove request, CancellationToken ct)
+    {
+        int textLimit = request.Action == "typing-done" ? GameRules.MaxTypingLength : 32;
         if (request.MoveId == Guid.Empty || request.Version < 1 || request.Action is null
-            || request.Action.Length > 12 || request.Text?.Length > 32 || (request.Text is not null && request.Action != "guess"))
+            || request.Action.Length > 12 || request.Text?.Length > textLimit ||
+            (request.Text is not null && request.Action is not ("guess" or "board-move" or "claim-draw" or "typing-done")))
             throw Invalid("Supply a move ID, room version and valid move.");
+        return ApplyMoveAsync(user, id, request, Now, 0, ct);
+    }
+
+    private async Task<GameRoomView> ApplyMoveAsync(GameIdentity user, Guid id, SubmitGameMove request,
+        DateTimeOffset receivedAt, int attempt, CancellationToken ct)
+    {
         var room = await FindAsync(id, ct);
         var player = Player(room, user);
         if (await IsRetryAsync(id, user, request, ct))
@@ -180,20 +236,27 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
             db.ChangeTracker.Clear();
             return await GetAsync(user, id, ct);
         }
-        if (AdvanceDeadline(room)) await SaveAsync(ct);
+        bool parallel = GameRules.IsParallel(room.GameId);
+        if (AdvanceDeadline(room, parallel ? receivedAt : null)) await SaveAsync(ct);
         if (room.Status != Playing || player.Forfeited) throw Conflict("This player can no longer make moves.");
-        if (room.Version != request.Version) throw Conflict("The room changed. Refresh the board and try again.");
+        if (!parallel && room.Version != request.Version || request.Version > room.Version)
+            throw Conflict("The room changed. Refresh the board and try again.");
         var state = ReadState(room)!;
         var active = ActiveSlots(room);
-        string? error = GameRules.Apply(room.GameId, state, player.Slot, new(request.Action, request.Index, request.Text), active, Random.Shared);
+        DateTimeOffset? signalIssuedAt = state.Reaction is null ? null :
+            await db.ReactionSignals.AsNoTracking().Where(signal => signal.RoomId == id && signal.Slot == player.Slot)
+                .Select(signal => (DateTimeOffset?)signal.IssuedAt).SingleOrDefaultAsync(ct);
+        string? error = GameRules.Apply(room.GameId, state, player.Slot, new(request.Action, request.Index, request.Text),
+            active, MatchRandom, receivedAt, signalIssuedAt);
         if (error is not null) throw Invalid(error);
 
         db.Moves.Add(new()
         {
             Id = Guid.NewGuid(), RoomId = id, OperationId = request.MoveId, ActorCredentialId = user.CredentialId,
             Slot = player.Slot, Version = room.Version + 1, Action = request.Action, Index = request.Index,
-            Text = request.Text, CreatedAt = Now
+            Text = MoveText(request), CreatedAt = receivedAt
         });
+        bool wasInGrace = player.LastMissedAt is not null;
         player.MissedTurns = 0;
         player.LastMissedAt = null;
         AdvanceBots(room, state, active);
@@ -202,7 +265,10 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         {
             CompleteRoom(room, state, "finished");
         }
-        else if (state.TurnSlot != player.Slot || room.GameId != GameCatalog.Ludo || request.Action != "roll" || state.TurnAction != "move")
+        else if (!parallel && room.GameId != GameCatalog.Sudoku &&
+            (state.TurnSlot != player.Slot || wasInGrace ||
+             (room.GameId != GameCatalog.Checkers &&
+              (room.GameId != GameCatalog.Ludo || request.Action != "roll" || state.TurnAction != "move"))))
         {
             room.Deadline = Now.AddSeconds(room.TurnSeconds);
         }
@@ -216,6 +282,8 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         {
             db.ChangeTracker.Clear();
             if (await IsRetryAsync(id, user, request, ct)) return await GetAsync(user, id, ct);
+            if (parallel && attempt < 12 && errorSaving is DbUpdateConcurrencyException)
+                return await ApplyMoveAsync(user, id, request, receivedAt, attempt + 1, ct);
             throw Conflict("The room changed. Refresh the board and try again.");
         }
         return View(room, player.Slot, state);
@@ -502,7 +570,7 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
     {
         var previous = await db.Moves.AsNoTracking().SingleOrDefaultAsync(row => row.RoomId == roomId && row.OperationId == request.MoveId, ct);
         if (previous is null) return false;
-        if (previous.ActorCredentialId != credential || previous.Action != request.Action || previous.Index != request.Index || previous.Text != request.Text)
+        if (previous.ActorCredentialId != credential || previous.Action != request.Action || previous.Index != request.Index || previous.Text != MoveText(request))
             throw Conflict("This move ID has already been used.");
         return true;
     }
@@ -526,7 +594,8 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
             CreatedAt = now, UpdatedAt = now, Deadline = now.AddMinutes(request.LobbyMinutes)
         };
         room.Participants.Add(NewPlayer(room.Id, user, 0));
-        if (request.Solo && gameId is not (GameCatalog.WordPuzzle or GameCatalog.MemoryMatch or GameCatalog.FriendsQuiz))
+        if (request.Solo && !GameRules.IsParallel(gameId) &&
+            gameId is not (GameCatalog.WordPuzzle or GameCatalog.MemoryMatch or GameCatalog.FriendsQuiz or GameCatalog.Sudoku))
             room.Participants.Add(new GameParticipant
             {
                 Id = Guid.NewGuid(), RoomId = room.Id, Slot = 1, Nickname = "Computer", Ready = true
@@ -552,9 +621,9 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         if (room.Status != Lobby) throw Conflict("This room is no longer an open lobby.");
     }
 
-    private bool AdvanceDeadline(GameRoom room)
+    private bool AdvanceDeadline(GameRoom room, DateTimeOffset? observedAt = null)
     {
-        var now = Now;
+        var now = observedAt ?? Now;
         if (room.Deadline is not DateTimeOffset deadline || deadline > now) return false;
         if (room.Status == Lobby)
         {
@@ -565,7 +634,32 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         if (room.Status != Playing) return false;
 
         var state = ReadState(room)!;
+        if (GameRules.IsParallel(room.GameId))
+        {
+            GameRules.FinishParallel(room.GameId, state, ActiveSlots(room));
+            CompleteRoom(room, state, "finished");
+            Touch(room);
+            SetSnapshot(room, state);
+            return true;
+        }
         var player = room.Participants.Single(candidate => candidate.Slot == state.TurnSlot);
+        if (room.GameId is GameCatalog.Chess or GameCatalog.Checkers)
+        {
+            // These board games cannot pass a turn. A disconnected player retains the
+            // board and move until the grace deadline, including a forced capture chain.
+            var graceDeadline = (player.LastMissedAt ?? deadline).AddSeconds(room.GraceSeconds);
+            player.LastMissedAt ??= deadline;
+            if (graceDeadline <= now)
+            {
+                player.Forfeited = true;
+                ResolveForfeit(room, state, player, "timeout");
+            }
+            else
+                room.Deadline = graceDeadline;
+            Touch(room);
+            SetSnapshot(room, state);
+            return true;
+        }
         player.MissedTurns++;
         player.LastMissedAt ??= deadline;
         if (deadline.AddSeconds(room.GraceSeconds + room.TurnSeconds * room.Participants.Count) < now
@@ -590,6 +684,15 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
     private void ResolveForfeit(GameRoom room, GameState state, GameParticipant departed, string reason)
     {
         var active = ActiveSlots(room);
+        if (GameRules.IsParallel(room.GameId))
+        {
+            if (GameRules.IsParallelRoundDone(room.GameId, state, active))
+            {
+                GameRules.FinishParallel(room.GameId, state, active);
+                CompleteRoom(room, state, reason);
+            }
+            return;
+        }
         if (active.Length <= 1 || room.Participants.All(player => player.Bot || player.Forfeited))
         {
             GameRules.Finish(state, active);
@@ -609,16 +712,25 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         int safetyLimit = 128;
         while (!state.Complete && room.Participants.Single(player => player.Slot == state.TurnSlot).Bot)
         {
-            var move = GameRules.BotMove(room.GameId, state, state.TurnSlot, Random.Shared);
+            var move = GameRules.BotMove(room.GameId, state, state.TurnSlot, MatchRandom);
             db.Moves.Add(new()
             {
                 Id = Guid.NewGuid(), RoomId = room.Id, OperationId = Guid.NewGuid(), Slot = state.TurnSlot,
                 Version = room.Version + 1, Action = move.Action, Index = move.Index, Text = move.Text, CreatedAt = Now
             });
-            if (GameRules.Apply(room.GameId, state, state.TurnSlot, move, active, Random.Shared) is { } error)
+            if (GameRules.Apply(room.GameId, state, state.TurnSlot, move, active, MatchRandom) is { } error)
                 throw new InvalidOperationException($"Computer played an invalid action. {error}");
             if (--safetyLimit == 0) throw new InvalidOperationException("A computer turn exceeded its action limit.");
         }
+    }
+
+    // Rules receive Random so tests can supply deterministic dice and shuffles.
+    private sealed class SecureGameRandom : Random
+    {
+        public override int Next() => Next(int.MaxValue);
+        public override int Next(int maxValue) => Next(0, maxValue);
+        public override int Next(int minValue, int maxValue) =>
+            minValue == maxValue ? minValue : RandomNumberGenerator.GetInt32(minValue, maxValue);
     }
 
     private void CompleteRoom(GameRoom room, GameState state, string reason)
@@ -680,8 +792,8 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         state ??= ReadState(room);
         return new(room.Id, room.Code, room.GameId, room.Version, room.Status, room.Solo,
             room.Participants.OrderBy(row => row.Slot).Select(row => new GamePlayerView(row.Slot, row.Nickname, row.Ready, row.Forfeited, row.Bot)).ToArray(),
-            mySlot, room.HostSlot, room.Status == Playing ? state?.TurnSlot : null, room.Deadline, room.TurnSeconds,
-            room.GraceSeconds, state is null ? null : GameRules.View(room.GameId, state), state?.WinnerSlots ?? [],
+            mySlot, room.HostSlot, room.Status == Playing && !GameRules.IsParallel(room.GameId) ? state?.TurnSlot : null,
+            room.Deadline, room.TurnSeconds, room.GraceSeconds, state is null ? null : GameRules.View(room.GameId, state, Now), state?.WinnerSlots ?? [],
             room.Result?.Reason, room.UpdatedAt, Now, room.RematchRoomId);
     }
 
@@ -689,6 +801,8 @@ public sealed class GameRoomService(GamesDbContext db, TimeProvider timeProvider
         new(row.Id, row.RoomId, gameId, row.FromNickname, row.CreatedAt, row.ExpiresAt);
 
     private static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    private static string? MoveText(SubmitGameMove move) =>
+        move.Action == "typing-done" && move.Text is not null ? Digest(move.Text)[..32] : move.Text;
     private static GameRequestException Conflict(string message) => new(409, message);
     private static GameRequestException Invalid(string message) => new(400, message);
     private static GameRequestException Forbidden(string message) => new(403, message);

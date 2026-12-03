@@ -4,6 +4,7 @@ using FriendsPlatform.Domain.Games;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
+using FriendsPlatform.Infrastructure.Wallet;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -155,7 +156,8 @@ internal static class SocialAdminEndpoints
     }
 
     private static async Task<IResult> Investigate(ClaimsPrincipal actor, FcmSessionAccess access, IdentitySecrets secrets,
-        IdentityDbContext identity, SocialDbContext db, GamesDbContext games, TimeProvider clock,
+        IdentityDbContext identity, SocialDbContext db, GamesDbContext games, WalletDbContext wallet,
+        TimeProvider clock, FcmAccountPolicy policy,
         Guid id, string? tab, CancellationToken ct)
     {
         var target = await identity.Accounts.AsNoTracking().SingleOrDefaultAsync(a => a.Id == id && a.Mode == "main", ct);
@@ -164,7 +166,8 @@ internal static class SocialAdminEndpoints
         var now = clock.GetUtcNow();
         target.RestoreExpiredSuspension(now);
         var user = new { target.Id, target.Username, target.DisplayName, target.Status,
-            target.CreatedAt, target.ContactSubmittedAt, target.EmailVerifiedAt, target.SuspendedUntil };
+            target.CreatedAt, target.ContactSubmittedAt, target.EmailVerifiedAt, target.SuspendedUntil,
+            RequiresVerifiedEmail = policy.RequireApproval };
         var selected = tab ?? "overview";
         object items;
         object? profile = null;
@@ -178,21 +181,45 @@ internal static class SocialAdminEndpoints
                 items = Array.Empty<object>();
                 break;
             case "sessions":
-                var sessions = await identity.Sessions.AsNoTracking().Where(s => s.AccountId == id)
+            case "location":
+                var sessionQuery = identity.Sessions.AsNoTracking().Where(s => s.AccountId == id);
+                if (selected == "location")
+                    sessionQuery = sessionQuery.Where(s => s.SignInLocationCiphertext != null && s.CreatedAt > now - SignInLocation.Retention);
+                var sessions = await sessionQuery
                     .OrderByDescending(s => s.CreatedAt).Take(50)
                     .Select(s => new { s.Id, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
                         s.SignInLocationCiphertext }).ToArrayAsync(ct);
-                items = sessions.Select(s => new { s.Id, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
-                    Status = s.RevokedAt != null ? "ended" : s.ExpiresAt <= now ? "expired" : "active",
+                var sessionIds = sessions.Select(s => s.Id).ToArray();
+                var logoutSessions = (await identity.SecurityEvents.AsNoTracking()
+                    .Where(e => e.Kind == "session.logged-out" && e.SessionId != null && sessionIds.Contains(e.SessionId.Value))
+                    .Select(e => e.SessionId!.Value).Distinct().ToArrayAsync(ct)).ToHashSet();
+                var sessionViews = sessions.Select(s => new { s.Id, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
+                    EndedAt = s.RevokedAt is { } revoked && revoked < s.ExpiresAt ? revoked : s.ExpiresAt <= now ? s.ExpiresAt : (DateTimeOffset?)null,
+                    EndReason = s.RevokedAt is { } ended && ended < s.ExpiresAt ? (logoutSessions.Contains(s.Id) ? "Signed out" : "Unknown")
+                        : s.ExpiresAt <= now ? "Expired" : null,
+                    Status = s.RevokedAt is { } stop && stop < s.ExpiresAt ? "ended" : s.ExpiresAt <= now ? "expired" : "active",
                     Location = target.Status == "erased" ? null : SignInLocation.Read(secrets, s.Id, s.SignInLocationCiphertext, s.CreatedAt, now) });
+                items = selected == "location" ? sessionViews.Where(x => x.Location is not null) : sessionViews;
                 break;
             case "chats":
-                items = await (from member in db.Members.AsNoTracking()
-                    join room in db.Conversations on member.ConversationId equals room.Id
-                    where member.UserId == id
-                    orderby room.LastMessageAt descending
-                    select new { room.Id, Title = room.Kind == "direct" ? "Direct conversation" : room.Title, room.Kind, room.LastMessageAt })
-                    .Take(50).ToArrayAsync(ct);
+            case "direct":
+            case "groups":
+                items = await ConversationRecords(identity, db, id, selected, ct);
+                break;
+            case "devices":
+                items = await identity.TrustedDevices.AsNoTracking().Where(device => device.AccountId == id)
+                    .OrderByDescending(device => device.CreatedAt).ThenByDescending(device => device.Id).Take(50)
+                    .Select(device => new
+                    {
+                        device.Id, Title = device.Label, device.CreatedAt, device.RevokedAt,
+                        Status = device.RevokedAt == null ? "trusted" : "revoked"
+                    }).ToArrayAsync(ct);
+                break;
+            case "rewards":
+                items = await wallet.Entries.AsNoTracking().Where(entry => entry.AccountId == id &&
+                        (entry.Kind == "joining-bonus" || entry.Kind == "daily-reward"))
+                    .OrderByDescending(entry => entry.CreatedAt).ThenByDescending(entry => entry.Id).Take(50)
+                    .Select(entry => new { entry.Id, entry.Kind, entry.CreatedAt, Amount = entry.Delta }).ToArrayAsync(ct);
                 break;
             case "activity":
                 items = await db.Activity.AsNoTracking().Where(a => a.UserId == id).OrderByDescending(a => a.CreatedAt).Take(50)
@@ -201,6 +228,16 @@ internal static class SocialAdminEndpoints
             case "security":
                 items = await identity.SecurityEvents.AsNoTracking().Where(s => s.AccountId == id).OrderByDescending(s => s.OccurredAt).Take(50)
                     .Select(s => new { s.Id, s.Kind, CreatedAt = s.OccurredAt }).ToArrayAsync(ct);
+                break;
+            case "audit":
+                var events = await identity.SecurityEvents.AsNoTracking().Where(e => e.AccountId == id &&
+                        (e.Kind.StartsWith("investigation.") || e.Kind.StartsWith("account.") || e.Kind == "sessions.revoked-by-admin"))
+                    .OrderByDescending(e => e.OccurredAt).ThenByDescending(e => e.Id).Take(50)
+                    .Select(e => new { e.Id, e.ActorId, e.Kind, e.DetailCiphertext, CreatedAt = e.OccurredAt }).ToArrayAsync(ct);
+                items = events.Select(e => new { e.Id, e.ActorId, e.Kind, e.CreatedAt,
+                    Reason = e.Kind is "account.approved" or "account.rejected" or "account.reverification" or "account.pending"
+                        or "account.suspended" or "account.archived" or "account.restored" or "sessions.revoked-by-admin"
+                        ? secrets.Unprotect(e.DetailCiphertext, $"admin-decision/{e.Id}") : null });
                 break;
             case "reports":
                 items = await db.Reports.AsNoTracking().Where(r => r.ReporterId == id || r.SubjectId == id)
@@ -212,8 +249,8 @@ internal static class SocialAdminEndpoints
                     join room in games.Rooms on player.RoomId equals room.Id
                     where player.OwnerId == target.OwnerId
                     orderby room.UpdatedAt descending
-                    select new { room.Id, room.GameId, room.Status, room.UpdatedAt }).Take(50).ToArrayAsync(ct);
-                items = rooms.Select(r => new { r.Id, r.Status, r.UpdatedAt, Title = GameCatalog.Find(r.GameId)?.Title ?? r.GameId });
+                    select new { room.Id, room.GameId, room.Status, room.UpdatedAt, player.Nickname }).Take(50).ToArrayAsync(ct);
+                items = rooms.Select(r => new { r.Id, r.Status, r.UpdatedAt, r.Nickname, Title = GameCatalog.Find(r.GameId)?.Title ?? r.GameId });
                 break;
             default:
                 return SocialModule.Invalid("Choose an investigation tab.");
@@ -222,6 +259,33 @@ internal static class SocialAdminEndpoints
             Guid.Parse(actor.FindFirstValue("session_id")!), actor.Identity());
         await identity.SaveChangesAsync(ct);
         return Results.Ok(new { User = user, Tab = selected, Profile = profile, Items = items });
+    }
+
+    private static async Task<object> ConversationRecords(IdentityDbContext identity, SocialDbContext db,
+        Guid userId, string tab, CancellationToken ct)
+    {
+        var roomKind = tab == "groups" ? "group" : "direct";
+        var rooms = await (from member in db.Members.AsNoTracking()
+            join room in db.Conversations.AsNoTracking() on member.ConversationId equals room.Id
+            where member.UserId == userId && (tab == "chats" || room.Kind == roomKind)
+            orderby room.LastMessageAt descending, room.Id descending
+            select new { room.Id, room.Title, room.Kind, room.LastMessageAt, room.ArchivedAt,
+                room.DirectLeftId, room.DirectRightId, member.LeftAt }).Take(50).ToArrayAsync(ct);
+        var participants = rooms.Where(r => r.Kind == "direct")
+            .SelectMany(r => new[] { r.DirectLeftId, r.DirectRightId }).OfType<Guid>().Distinct().ToArray();
+        var names = await identity.Accounts.AsNoTracking().Where(a => participants.Contains(a.Id))
+            .Select(a => new { a.Id, Name = a.Status == "erased" ? "Erased account" : a.DisplayName })
+            .ToDictionaryAsync(a => a.Id, a => a.Name, ct);
+
+        string Name(Guid? id) => id is Guid value && names.TryGetValue(value, out var name) && !string.IsNullOrWhiteSpace(name)
+            ? name : "Unknown participant";
+
+        return rooms.Select(room => new
+        {
+            room.Id, room.Kind, room.LastMessageAt,
+            Title = room.Kind == "direct" ? $"{Name(room.DirectLeftId)} & {Name(room.DirectRightId)}" : room.Title,
+            Status = room.ArchivedAt != null ? "archived" : room.LeftAt != null ? "left" : "member"
+        });
     }
 
     private sealed record ReviewInput(string? Reason, string? Before);

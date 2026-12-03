@@ -1,12 +1,16 @@
+using FriendsPlatform.Api.Social;
 using FriendsPlatform.Infrastructure.Identity;
+using FriendsPlatform.Infrastructure.Social;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FriendsPlatform.Api.Identity;
 
 internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail email,
-    IdentityMailSignal mailSignal, IdentitySecrets secrets, FcmSessionAccess access, TimeProvider clock)
+    IdentityMailSignal mailSignal, IdentitySecrets secrets, FcmSessionAccess access, TimeProvider clock, FcmAccountPolicy policy,
+    SocialDelivery delivery)
 {
-    public async Task<IResult> ListAsync(Guid? after, string? q, HttpContext context, CancellationToken ct)
+    public async Task<IResult> ListAsync(Guid? after, string? q, string? status, HttpContext context, CancellationToken ct)
     {
         if (!Permitted(context, "verification.manage"))
             return Results.Forbid();
@@ -15,6 +19,8 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         var query = db.Accounts.AsNoTracking().Where(a => a.Mode == "main");
         if (q is { Length: > 30 })
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["q"] = ["Use a username prefix with at most 30 characters."] });
+        if (status is not (null or "active" or "pending" or "suspended" or "rejected" or "archived"))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["Choose a valid account status."] });
         if (!string.IsNullOrWhiteSpace(q))
         {
             var prefix = IdentityActions.Normalize(q.Trim());
@@ -22,12 +28,23 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         }
         if (after is Guid cursor)
             query = query.Where(a => a.Id.CompareTo(cursor) > 0);
-        var items = await query.OrderBy(a => a.Id).Take(51).Select(a => new
+        var gate = policy.RequireApproval;
+        var rows = query.Select(a => new
         {
             a.Id, a.Username, a.DisplayName, a.EmailVerifiedAt, a.ContactSubmittedAt, a.CreatedAt,
+            RequiresVerifiedEmail = gate,
             status = a.Status == "suspended" && a.SuspendedUntil <= now ? a.StatusBeforeSuspension ?? "rejected" : a.Status,
             suspendedUntil = a.SuspendedUntil > now ? a.SuspendedUntil : null
-        }).ToArrayAsync(ct);
+        });
+        rows = status switch
+        {
+            "active" => rows.Where(row => row.status == "approved"),
+            "pending" => rows.Where(row => row.status == "pending" || row.status == "reverification"),
+            "archived" => rows.Where(row => row.status == "archived" || row.status == "erased"),
+            null => rows,
+            _ => rows.Where(row => row.status == status)
+        };
+        var items = await rows.OrderBy(a => a.Id).Take(51).ToArrayAsync(ct);
         return Results.Ok(new { items = items.Take(50), nextCursor = items.Length > 50 ? items[49].Id : (Guid?)null });
     }
 
@@ -41,6 +58,8 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
             return Results.NotFound();
 
         var contact = ReadContact(account, secrets);
+        if (policy.RequireApproval)
+            contact = contact with { Email = secrets.Unprotect(account.EmailCiphertext, $"profile-email/{id}") ?? contact.Email };
         access.Audit(id, "account.contact-reviewed", IdentityActions.ReadId(context, "session_id"), IdentityActions.ReadId(context));
         await db.SaveChangesAsync(ct);
         return Results.Ok(contact);
@@ -59,17 +78,25 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
     {
         if (IdentityValidation.AdminDecision.Validate(input) is { IsValid: false } errors)
             return Results.ValidationProblem(errors.ToDictionary());
-        if (!Permitted(context, input.Status == "suspended" ? "users.suspend" : "verification.manage"))
+        var archiveAction = input.Status is "archived" or "restore";
+        if ((policy.RequireApproval || archiveAction) && string.IsNullOrWhiteSpace(input.Reason))
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["Enter a reason for the status change."] });
+        if (!Permitted(context, input.Status == "suspended" || archiveAction ? "users.suspend" : "verification.manage"))
             return Results.Forbid();
         var account = await db.Accounts.SingleOrDefaultAsync(a => a.Id == id && a.Mode == "main", ct);
         if (account is null || account.Status == "erased")
             return Results.NotFound();
+        if ((account.Status == "archived") != (input.Status == "restore"))
+            return Results.Problem(statusCode: 409, title: account.Status == "archived"
+                ? "Restore the account before changing its status." : "Only an archived account can be restored.");
         var now = clock.GetUtcNow();
         account.RestoreExpiredSuspension(now);
         if (account.Status == "suspended" && !Permitted(context, "users.suspend"))
             return Results.Forbid();
         if (input.Status == "approved")
         {
+            if (policy.RequireApproval && account.EmailVerifiedAt is null && account.Status != "approved")
+                return Results.Problem(statusCode: 409, title: "The user must verify their email before approval.");
             if (account.ContactSubmittedAt is not null && input.ReviewVersion != account.Version)
                 return Results.Problem(statusCode: 409, title: "Open the current contact details before approving this account.");
             if (account.ContactSubmittedAt is null && account.EmailVerifiedAt is null)
@@ -82,9 +109,12 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
             if (!email.Available)
                 return IdentityActions.EmailUnavailable();
         }
+        if (policy.RequireApproval && account.Status == input.Status)
+            return Results.Conflict(new { title = "The account already has this status." });
 
         var actor = IdentityActions.ReadId(context);
         var adminSession = IdentityActions.ReadId(context, "session_id");
+        var notify = account.Status != input.Status && input.Status is "approved" or "rejected";
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         try
         {
@@ -107,14 +137,28 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
                 account.StatusBeforeSuspension = null;
                 account.SuspendedUntil = null;
             }
-            account.Status = input.Status;
+            account.Status = input.Status == "restore" ? "pending" : input.Status;
             account.Version = Guid.NewGuid();
-            var security = access.Audit(account.Id, $"account.{input.Status}", adminSession, actor);
+            var security = access.Audit(account.Id, input.Status == "restore" ? "account.restored" : $"account.{input.Status}", adminSession, actor);
             if (!string.IsNullOrWhiteSpace(input.Reason))
                 security.DetailCiphertext = secrets.Protect(input.Reason.Trim(), $"admin-decision/{security.Id}");
             await db.SaveChangesAsync(ct);
-            if (input.Status is "suspended" or "reverification" or "rejected")
+            if (input.Status is "suspended" or "reverification" or "rejected" or "archived" ||
+                policy.RequireApproval && input.Status == "pending")
                 await RevokeUserFamilySessionsAsync(account.Id, now, ct);
+            if (notify)
+            {
+                var socialOptions = new DbContextOptionsBuilder<SocialDbContext>()
+                    .UseNpgsql(db.Database.GetDbConnection()).Options;
+                await using var social = new SocialDbContext(socialOptions);
+                await social.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
+                social.Notifications.Add(new InboxNotification
+                {
+                    UserId = account.Id, Kind = "account-" + account.Status, ReferenceId = account.Id, CreatedAt = now
+                });
+                social.Enqueue(account.Id, "NotificationCreated", now);
+                await social.SaveChangesAsync(ct);
+            }
             await transaction.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
@@ -124,28 +168,38 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
 
         if (input.Status == "reverification")
             mailSignal.Wake();
+        if (notify)
+            delivery.Wake();
         return Results.Ok(new { account.Id, account.Status, account.EmailVerifiedAt, account.SuspendedUntil });
     }
 
-    public async Task<IResult> RevokeAsync(Guid id, HttpContext context, CancellationToken ct)
+    public async Task<IResult> RevokeAsync(Guid id, AdminRevokeInput? input, HttpContext context, CancellationToken ct)
     {
         if (!Permitted(context, "sessions.revoke"))
             return Results.Forbid();
+        var reason = input?.Reason?.Trim();
+        if (policy.RequireApproval && string.IsNullOrEmpty(reason) || reason is { Length: > 300 })
+            return Results.ValidationProblem(new Dictionary<string, string[]> { ["reason"] = ["Enter a reason of 1–300 characters."] });
         if (!await db.Accounts.AnyAsync(a => a.Id == id && a.Mode == "main" && a.Status != "erased", ct))
             return Results.NotFound();
 
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await RevokeUserFamilySessionsAsync(id, clock.GetUtcNow(), ct);
-        access.Audit(id, "sessions.revoked-by-admin", IdentityActions.ReadId(context, "session_id"), IdentityActions.ReadId(context));
+        var audit = access.Audit(id, "sessions.revoked-by-admin", IdentityActions.ReadId(context, "session_id"), IdentityActions.ReadId(context));
+        if (!string.IsNullOrEmpty(reason)) audit.DetailCiphertext = secrets.Protect(reason, $"admin-decision/{audit.Id}");
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return Results.NoContent();
     }
 
-    private Task<int> RevokeUserFamilySessionsAsync(Guid ownerId, DateTimeOffset now, CancellationToken ct) =>
-        db.Sessions.Where(s => s.RevokedAt == null && db.Accounts.Any(a => a.OwnerId == ownerId && a.Id == s.AccountId))
+    private async Task RevokeUserFamilySessionsAsync(Guid ownerId, DateTimeOffset now, CancellationToken ct)
+    {
+        await db.Sessions.Where(s => s.RevokedAt == null && db.Accounts.Any(a => a.OwnerId == ownerId && a.Id == s.AccountId))
             .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.RevokedAt, now)
                 .SetProperty(s => s.Version, Guid.NewGuid()), ct);
+        await db.RefreshTokens.Where(t => t.AccountId == ownerId && t.RevokedAt == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(t => t.RevokedAt, now), ct);
+    }
 
     private static bool Permitted(HttpContext context, string permission) => context.User.HasClaim("permission", permission);
 }

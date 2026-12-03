@@ -1,0 +1,100 @@
+<header class="page-head"><h1>Coin management</h1><p>Review balances, ledger activity and current prices.</p></header>
+@if (error(); as message) { <p class="notice error" role="alert">{{message}}</p> }
+@if (feedback(); as notice) { <p class="notice positive" role="status">{{notice}}</p> }
+
+<div class="wallet-grid">
+  @if (summary(); as totals) {
+    <section class="card stack-tight" aria-labelledby="wallet-reconciliation">
+      <h2 id="wallet-reconciliation">Reconciliation</h2>
+      @if (totals.reconciled) { <p>All wallet balances match their ledgers.</p> }
+      @else { <p class="notice error">{{totals.mismatchedWallets}} wallets need review.</p> }
+      <dl class="wallet-totals">
+        <dt>Total balance</dt><dd>{{totals.balance | number}}</dd>
+        <dt>Ledger net</dt><dd>{{totals.ledgerNet | number}}</dd>
+        <dt>Issued</dt><dd>{{totals.issued | number}}</dd>
+        <dt>Debits (excluding transfers and fees)</dt><dd>{{totals.spent | number}}</dd>
+        <dt>Burned in transfer fees</dt><dd>{{totals.burned | number}}</dd>
+        <dt>Transferred</dt><dd>{{totals.transferred | number}}</dd>
+        <dt>Open requests</dt><dd>{{totals.pendingRequests | number}}</dd>
+      </dl>
+    </section>
+  }
+
+  <section class="card stack-tight" aria-labelledby="wallet-accounts">
+    <h2 id="wallet-accounts">Member wallets</h2>
+    <form class="form-stack" (ngSubmit)="search()">
+      <label>Username <input name="search" [(ngModel)]="username" maxlength="30" required></label>
+      <div><button type="submit" class="button" [disabled]="busy() || !username.trim()">Find members</button></div>
+    </form>
+    @for (user of users(); track user.id) {
+      <button type="button" class="button" [disabled]="busy()" (click)="choose(user)">{{user.displayName}} · &#64;{{user.username}}</button>
+    }
+    @if (detail(); as value) {
+      <h3>{{value.account.displayName}}</h3>
+      <p>{{value.wallet.balance | number}} coins · {{value.wallet.unlimited ? 'Unlimited enabled' : 'Standard access'}}</p>
+      @if (value.account.status === 'approved') {
+        <form class="form-stack" (ngSubmit)="adjust()" #adjustments="ngForm">
+          <label>Adjustment
+            <select name="adjustment" [(ngModel)]="adjustment">
+              <option value="grant">Grant coins or compensate</option><option value="deduct">Deduct coins</option>
+              <option value="enable">Enable unlimited access</option><option value="revoke">Revoke unlimited access</option>
+            </select>
+          </label>
+          @if (adjustment === 'grant' || adjustment === 'deduct') {
+            <label>Coins <input type="number" name="amount" [(ngModel)]="amount" min="1" max="1000000" step="1" required></label>
+          }
+          <label>Reason <textarea name="reason" [(ngModel)]="reason" rows="2" maxlength="300" required></textarea></label>
+          <div><button type="submit" class="button button-primary" [disabled]="busy() || adjustments.invalid || !reason.trim()">Save adjustment</button></div>
+        </form>
+      }
+    }
+  </section>
+
+  @if (pricing(); as prices) {
+    <section class="card stack wallet-history" aria-labelledby="wallet-pricing">
+      <h2 id="wallet-pricing">Pricing</h2>
+      <dl class="wallet-totals">
+        @for (price of prices.current; track price.feature) { <dt>{{price.feature}} per unit</dt><dd>{{price.coins | number}} coins</dd> }
+      </dl>
+      <form class="form-stack" (ngSubmit)="schedule()" #scheduleForm="ngForm">
+        <label>Feature <select name="feature" [(ngModel)]="feature">
+          @for (price of prices.current; track price.feature) { <option [value]="price.feature">{{price.feature}}</option> }
+        </select></label>
+        <label>Coins per unit <input type="number" name="coins" [(ngModel)]="priceCoins" min="0" max="1000000" step="1" required></label>
+        <label>Start time (local time, optional) <input type="datetime-local" name="effective" [(ngModel)]="effective"></label>
+        <label>Reason <textarea name="priceReason" [(ngModel)]="priceReason" rows="2" maxlength="300" required></textarea></label>
+        <div><button type="submit" class="button button-primary" [disabled]="busy() || scheduleForm.invalid || !priceReason.trim()">Save price version</button></div>
+      </form>
+      @if (prices.history.length) {
+        <div class="divider-list">
+          @for (price of prices.history; track price.id) {
+            <div class="list-row coin-row">
+              <div><strong>{{price.feature}} · {{price.coins | number}} coins</strong><p>{{price.reason}}</p></div>
+              <div><p>Effective {{price.effectiveAt | date:'medium'}}</p><p class="muted">Actor {{price.actorId}}</p></div>
+            </div>
+          }
+        </div>
+      }
+    </section>
+  }
+
+  @if (detail(); as value) {
+    <section class="card stack wallet-history" aria-labelledby="wallet-admin-ledger">
+      <h2 id="wallet-admin-ledger">{{value.account.displayName}}’s ledger</h2>
+      <div class="divider-list">
+        @for (entry of value.items; track entry.id) {
+          <div class="list-row coin-row">
+            <div><strong>{{entry.kind}}</strong><p>{{entry.createdAt | date:'medium'}}</p>
+              @if (entry.reason) { <p>{{entry.reason}}</p> }
+              @if (entry.actorId) { <p class="muted">Actor {{entry.actorId}}</p> }
+            </div>
+            <div><p>{{entry.beforeBalance | number}} → {{entry.afterBalance | number}} coins</p>
+              @if (entry.afterUnlimited !== null) { <p>Unlimited {{entry.beforeUnlimited ? 'on' : 'off'}} → {{entry.afterUnlimited ? 'on' : 'off'}}</p> }
+            </div>
+          </div>
+        } @empty { <p class="muted">No transactions recorded.</p> }
+      </div>
+      @if (value.nextCursor) { <div><button type="button" class="button" [disabled]="busy()" (click)="more()">Older entries</button></div> }
+    </section>
+  }
+</div>

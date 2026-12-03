@@ -1,0 +1,124 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.strategy {
+  margin-inline: auto;
+  max-width: 34rem;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.strategy-key, .promotion-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.strategy-alert, .strategy-result {
+  color: var(--accent);
+}
+
+.strategy-grid {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  border: 4px solid #2c323a;
+  border-radius: 0.55rem;
+  overflow: hidden;
+  background: #2c323a;
+  box-shadow: 0 9px 28px #080c1566;
+}
+
+.strategy-square {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  color: #182422;
+  background: #f1e3c7;
+  font-size: clamp(1.2rem, 5vw, 2.65rem);
+  line-height: 1;
+}
+
+.chess .strategy-square.dark {
+  color: #f7f2dd;
+  background: #426158;
+}
+
+.checkers .strategy-square.dark {
+  color: #fff0d3;
+  background: #675044;
+}
+
+.strategy-square:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.strategy-square.selected, .strategy-square:focus-visible {
+  outline: 3px solid #ffce56;
+  outline-offset: -3px;
+  z-index: 1;
+}
+
+.strategy-square.legal::after {
+  content: '';
+  position: absolute;
+  inset: 36%;
+  border-radius: 50%;
+  background: #ffce56;
+  box-shadow: 0 0 0 1px #473514;
+}
+
+.strategy-square.legal:has(.strategy-piece)::after {
+  inset: 10%;
+  border: 2px dashed #ffce56;
+  background: transparent;
+}
+
+.strategy-piece {
+  position: relative;
+  z-index: 1;
+  font-family: 'Segoe UI Symbol', 'DejaVu Sans', sans-serif;
+  color: #fffaf0;
+  text-shadow: 0 0 2px #111, 0 1px 2px #111, 1px 0 1px #111;
+}
+
+.chess .strategy-piece.second-side {
+  color: #161c23;
+  text-shadow: 0 0 2px #fffaf0, 0 1px 1px #fffaf0;
+}
+
+.checkers .strategy-piece {
+  display: grid;
+  place-items: center;
+  width: 70%;
+  aspect-ratio: 1;
+  border: 2px solid #ffa7a3;
+  border-radius: 50%;
+  background: radial-gradient(at 35% 25%, #d35c62, #7e2634);
+  font: 700 clamp(.72rem, 2vw, 1.1rem) / 1 system-ui, sans-serif;
+}
+
+.checkers .strategy-piece.second-side {
+  border-color: #fff1d3;
+  background: radial-gradient(at 35% 25%, #fff4db, #be9a6b);
+  color: #482e21;
+  text-shadow: none;
+}
+
+.strategy-rank, .strategy-file {
+  position: absolute;
+  font: 600 clamp(.45rem, 1.8vw, .71rem) / 1 system-ui, sans-serif;
+}
+
+.strategy-rank { inset: 0.18rem auto auto 0.18rem; }
+.strategy-file { inset: auto 0.18rem 0.15rem auto; }
+.promotion-controls .button { text-transform: capitalize; }

@@ -13,6 +13,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
     public DbSet<VerificationToken> VerificationTokens => Set<VerificationToken>();
     public DbSet<ResetToken> ResetTokens => Set<ResetToken>();
     public DbSet<IdentitySession> Sessions => Set<IdentitySession>();
+    public DbSet<IdentityRefreshToken> RefreshTokens => Set<IdentityRefreshToken>();
     public DbSet<TrustedDevice> TrustedDevices => Set<TrustedDevice>();
     public DbSet<DeviceTransfer> DeviceTransfers => Set<DeviceTransfer>();
     public DbSet<IdentityConsent> ConsentRecords => Set<IdentityConsent>();
@@ -41,6 +42,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         accounts.Property(a => a.Status).HasMaxLength(20);
         accounts.Property(a => a.StatusBeforeSuspension).HasMaxLength(20);
         accounts.Property(a => a.EmailLookup).HasMaxLength(64);
+        accounts.Property(a => a.ShareSignInLocation).HasDefaultValue(true);
 
         var credentials = model.Entity<IdentityCredential>();
         credentials.ToTable("credentials");
@@ -99,6 +101,14 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
         sessions.HasIndex(s => new { s.AccountId, s.ExpiresAt });
         sessions.HasOne<IdentityAccount>().WithMany().HasForeignKey(s => s.AccountId);
         sessions.HasOne<IdentitySession>().WithMany().HasForeignKey(s => s.ParentId).OnDelete(DeleteBehavior.Restrict);
+        sessions.HasIndex(s => s.PersistentFamilyId);
+        var refresh = model.Entity<IdentityRefreshToken>();
+        refresh.ToTable("identity_refresh_tokens");
+        refresh.HasIndex(t => t.TokenHash).IsUnique();
+        refresh.HasIndex(t => t.FamilyId);
+        refresh.HasIndex(t => new { t.DeviceId, t.ExpiresAt });
+        refresh.HasOne<IdentityAccount>().WithMany().HasForeignKey(t => t.AccountId).OnDelete(DeleteBehavior.Cascade);
+        refresh.HasOne<TrustedDevice>().WithMany().HasForeignKey(t => t.DeviceId).OnDelete(DeleteBehavior.Cascade);
         sessions.HasOne<TrustedDevice>().WithMany().HasForeignKey(s => s.DeviceId).OnDelete(DeleteBehavior.SetNull);
         sessions.HasOne<IdentityPasskey>().WithMany().HasForeignKey(s => s.PasskeyId).OnDelete(DeleteBehavior.SetNull);
         sessions.Property(s => s.Version).IsConcurrencyToken();
@@ -175,6 +185,8 @@ public sealed class IdentityAccount
     public string? ContactPhoneCiphertext { get; set; }
     public DateTimeOffset? ContactSubmittedAt { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public bool ShareSignInLocation { get; set; } = true;
+    public DateTimeOffset? SignInLocationConsentAt { get; set; }
     public Guid Version { get; set; } = Guid.NewGuid();
 
     public bool RestoreExpiredSuspension(DateTimeOffset now)
@@ -247,11 +259,24 @@ public sealed class IdentitySession
     public string TokenHash { get; set; } = "";
     public string DeviceLabel { get; set; } = "";
     public string? SignInLocationCiphertext { get; set; }
+    public Guid? PersistentFamilyId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? RevokedAt { get; set; }
     public Guid Version { get; set; } = Guid.NewGuid();
+}
+
+public sealed class IdentityRefreshToken
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid FamilyId { get; set; }
+    public Guid AccountId { get; set; }
+    public Guid DeviceId { get; set; }
+    public string TokenHash { get; set; } = "";
+    public DateTimeOffset ExpiresAt { get; set; }
+    public DateTimeOffset? ConsumedAt { get; set; }
+    public DateTimeOffset? RevokedAt { get; set; }
 }
 
 public sealed class TrustedDevice

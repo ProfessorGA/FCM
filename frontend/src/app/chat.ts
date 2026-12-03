@@ -6,12 +6,14 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { ArrowDown, ArrowLeft, CircleHelp, Inbox, LucideAngularModule, MessageCircle, Pin, Plus, Search, Send, Settings2, Users, X } from 'lucide-angular';
 import { Api, errorMessage, query, SessionStore } from './core';
 import { Realtime } from './realtime';
+import { PresenceBadge } from './presence-badge';
 import type { Friends, Person } from './workspace';
 
 interface Conversation {
   id: string;
   title: string;
   kind: string;
+  peerId?: string;
   isPinned: boolean;
   unreadCount: number;
   lastMessageAt: string | null;
@@ -43,8 +45,17 @@ interface PendingMessage {
   replyToId: string | null;
   state: 'pending' | 'failed';
   retryOnConnect: boolean;
+  quoteVersion?: string;
 }
 interface Member { user: Person; role: string; joinedAt: string }
+interface ChatWallet {
+  balance: number;
+  unlimited: boolean;
+  freeMessages: number;
+  textPrice: { version: string; coins: number };
+}
+
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
 
 @Injectable({ providedIn: 'root' })
 class ChatMemory {
@@ -75,7 +86,7 @@ class ChatMemory {
 
 @Component({
   selector: 'fcm-chat',
-  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule],
+  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule, PresenceBadge],
   templateUrl: './chat.html',
 })
 export class Chat {
@@ -106,6 +117,7 @@ export class Chat {
   readonly busy = signal(false);
   readonly problem = signal('');
   readonly feedback = signal('');
+  readonly wallet = signal<ChatWallet | null>(null);
   readonly reply = signal<Message | null>(null);
   readonly editing = signal<Message | null>(null);
   readonly emojiFor = signal<string | null>(null);
@@ -128,7 +140,22 @@ export class Chat {
   private readingConversation: string | null = null;
   private listVersion = 0;
   private operationInProgress = new Set<string>();
-  draft = '';
+  private readonly draftValue = signal('');
+  private walletRequest = 0;
+  get draft() { return this.draftValue(); }
+  set draft(value: string) { this.draftValue.set(value); }
+  readonly characterCount = computed(() => {
+    if (!graphemes) return null;
+    const body = this.draft.trim().normalize('NFC');
+    return Array.from(graphemes.segment(body)).length;
+  });
+  readonly coinQuote = computed(() => {
+    const wallet = this.wallet();
+    const count = this.characterCount();
+    if (wallet === null || count === null) return null;
+    if (wallet.unlimited || wallet.balance === 0 && count <= 100 && wallet.freeMessages > 0) return 0;
+    return Math.ceil(count / 100) * wallet.textPrice.coins;
+  });
   editText = '';
   threadQuery = '';
   activeQuery = '';
@@ -183,6 +210,7 @@ export class Chat {
       }, 110);
     });
     void this.reload();
+    void this.refreshWallet();
   }
 
   async reload() {
@@ -245,13 +273,20 @@ export class Chat {
     this.typingTimer = setTimeout(() => this.stopTyping(), 3000);
   }
 
+  composeKey(event: KeyboardEvent) {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229 ||
+        matchMedia('(pointer: coarse)').matches) return;
+    event.preventDefault();
+    this.enqueue();
+  }
+
   enqueue() {
     const id = this.conversationId();
     const body = this.draft.trim();
     if (!id || this.current()?.archivedAt || !body || body.length > 4000) return;
     const message: PendingMessage = {
       conversationId: id, clientOperationId: crypto.randomUUID(), body, replyToId: this.reply()?.id ?? null,
-      state: 'pending', retryOnConnect: false,
+      state: 'pending', retryOnConnect: false, quoteVersion: this.wallet()?.textPrice.version,
     };
     this.memory.pending.update(items => [...items, message]);
     this.changeDraft('');
@@ -260,7 +295,7 @@ export class Chat {
     void this.send(message);
   }
 
-  async send(message: PendingMessage) {
+  async send(message: PendingMessage, explicitRetry = false) {
     if (this.operationInProgress.has(message.clientOperationId)) return;
     const sessionId = this.session.current()?.id;
     this.operationInProgress.add(message.clientOperationId);
@@ -268,6 +303,7 @@ export class Chat {
     try {
       const posted = await this.api.post<Message>('/conversations/' + message.conversationId + '/messages', {
         body: message.body, clientOperationId: message.clientOperationId, replyToId: message.replyToId,
+        quoteVersion: explicitRetry ? this.wallet()?.textPrice.version : message.quoteVersion,
       });
       if (sessionId !== this.session.current()?.id) return;
       if (posted?.id && this.conversationId() === message.conversationId && !this.activeQuery) {
@@ -278,10 +314,12 @@ export class Chat {
         void this.refreshThread({ scroll: true }).catch(() => undefined);
       }
       void this.refreshLists().catch(() => undefined);
+      void this.refreshWallet();
     } catch (error) {
       if (sessionId !== this.session.current()?.id) return;
       const transient = !(error instanceof HttpErrorResponse) || error.status === 0 || error.status >= 500;
       this.memory.replace(message, 'failed', transient);
+      if (error instanceof HttpErrorResponse && error.status === 409) void this.refreshWallet();
       if (!transient) this.problem.set(errorMessage(error, 'The message could not be sent.'));
     } finally {
       this.operationInProgress.delete(message.clientOperationId);
@@ -335,11 +373,27 @@ export class Chat {
     const message = this.editing();
     if (!message || !this.editText.trim()) return;
     await this.run(async () => {
-      await this.api.patch('/messages/' + message.id, { body: this.editText.trim() });
+      try {
+        await this.api.patch('/messages/' + message.id, {
+          body: this.editText.trim(), quoteVersion: this.wallet()?.textPrice.version,
+        });
+      } finally { void this.refreshWallet(); }
       this.editing.set(null);
       this.editText = '';
       await this.refreshThread();
     });
+  }
+
+  private async refreshWallet() {
+    const request = ++this.walletRequest;
+    const owner = this.session.current()?.ownerId;
+    try {
+      const wallet = await this.api.get<ChatWallet>('/wallet');
+      if (request === this.walletRequest && owner === this.session.current()?.ownerId)
+        this.wallet.set(wallet?.textPrice ? wallet : null);
+    } catch {
+      if (request === this.walletRequest && owner === this.session.current()?.ownerId) this.wallet.set(null);
+    }
   }
 
   async remove(message: Message) {

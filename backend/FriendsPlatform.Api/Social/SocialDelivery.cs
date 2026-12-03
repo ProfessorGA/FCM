@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using FriendsPlatform.Api.Realtime;
+using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,14 +17,27 @@ internal sealed class SocialDelivery(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         Wake();
-        await foreach (var _ in wakeups.Reader.ReadAllAsync(stoppingToken))
+        DateTimeOffset? due = null;
+        while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                if (due is null)
+                    await wakeups.Reader.ReadAsync(stoppingToken);
+                else
+                {
+                    using var wait = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+                    var delay = due.Value - SocialModule.Now;
+                    wait.CancelAfter(delay <= TimeSpan.Zero ? TimeSpan.FromSeconds(2) : delay);
+                    try { await wakeups.Reader.ReadAsync(wait.Token); }
+                    catch (OperationCanceledException) when (!stoppingToken.IsCancellationRequested) { }
+                }
                 await DispatchAsync(stoppingToken);
+                due = await NextAttemptAsync(stoppingToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                due = null;
                 log.LogWarning("Social delivery was deferred ({ErrorType}).", ex.GetType().Name);
             }
         }
@@ -59,9 +73,23 @@ internal sealed class SocialDelivery(
                 }
             }
             await db.SaveChangesAsync(ct);
-            await push.DispatchAsync(db, protection, ct);
+            await push.DispatchAsync(db, scope.ServiceProvider.GetRequiredService<IdentityDbContext>(), protection, ct);
             if (items.Length < batch)
                 return;
         }
+    }
+
+    private async Task<DateTimeOffset?> NextAttemptAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<SocialDbContext>();
+        var nextEvent = await db.DeliveryEvents.Where(e => e.DeliveredAt == null && e.Attempts < 8)
+            .MinAsync(e => (DateTimeOffset?)e.NextAttemptAt, ct);
+        if (push.PublicKey is null)
+            return nextEvent;
+        var minimum = SocialModule.Now.AddHours(-24);
+        var nextPush = await db.PushQueue.Where(p => p.SentAt == null && p.Attempts < 6 && p.CreatedAt > minimum)
+            .MinAsync(p => (DateTimeOffset?)p.NextAttemptAt, ct);
+        return nextEvent == null || nextPush < nextEvent ? nextPush : nextEvent;
     }
 }

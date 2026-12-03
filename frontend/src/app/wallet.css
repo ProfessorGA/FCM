@@ -1,0 +1,17 @@
+.wallet-grid {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+}
+
+.wallet-history { grid-column: 1 / -1; }
+.coin-total { margin: 0; font-size: clamp(2rem, 5vw, 3.5rem); font-weight: 750; color: var(--accent); }
+.coin-row { flex-wrap: wrap; justify-content: space-between; }
+.wallet-totals { display: grid; grid-template-columns: 1fr auto; gap: 6px 16px; margin: 0; }
+.wallet-totals dd { margin: 0; text-align: end; }
+.cosmetic-preview { min-height: 96px; display: grid; place-content: center; border: 1px solid var(--border); border-radius: var(--radius); }
+.cosmetic-preview fcm-avatar-frame { transform: scale(1.35); }
+.challenge-answers { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px 12px; }
+.challenge-answers label { min-height: 44px; }
+.challenge-answers input { width: auto; min-height: auto; }
