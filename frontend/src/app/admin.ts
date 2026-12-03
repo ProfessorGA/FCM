@@ -58,6 +58,7 @@ interface HealthMetric {
 interface Health {
   database: string; pendingDeliveryEvents: number; mostRecentMaintenance: string | null;
   databaseBytes?: number | null; storageBudgetBytes?: number | null; pendingPush?: number | null;
+  attachments?: { enabled: boolean; storedBytes: number | null; reservedBytes: number | null; limitBytes: number; capacityWarning: boolean };
   api?: HealthMetric[]; delivery?: HealthMetric[];
 }
 interface AuditPage { integrity: boolean | string; items: Record<string, unknown>[]; nextCursor: string | null }

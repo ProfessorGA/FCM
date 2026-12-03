@@ -41,7 +41,7 @@ internal static class SocialAdminEndpoints
         });
     }
 
-    private static async Task<IResult> Health(SocialDbContext db, OperationalMetrics metrics, IConfiguration configuration,
+    private static async Task<IResult> Health(SocialDbContext db, OperationalMetrics metrics, IConfiguration configuration, ChatMediaPolicy media,
         CancellationToken ct)
     {
         var accessible = await db.Database.CanConnectAsync(ct);
@@ -59,11 +59,19 @@ internal static class SocialAdminEndpoints
         }
 
         var now = SocialModule.Now;
+        long? storedMedia = accessible ? await db.ChatAttachments.SumAsync(item => (long)item.Bytes, ct) : null;
+        long? reservedMedia = accessible ? await db.ChatUploads.SumAsync(item => (long)item.Bytes, ct) : null;
         return Results.Ok(new
         {
             Database = accessible ? "reachable" : "unavailable",
             DatabaseBytes = size,
             StorageBudgetBytes = configuration.GetValue<long?>("Database:StorageBudgetBytes"),
+            Attachments = new
+            {
+                media.Enabled, StoredBytes = storedMedia, ReservedBytes = reservedMedia, LimitBytes = media.GlobalLimit,
+                CapacityWarning = media.Enabled && (storedMedia + reservedMedia >= media.GlobalLimit * 4 / 5 ||
+                    size + reservedMedia + 100_000_000 >= media.StorageBudget)
+            },
             PendingDeliveryEvents = accessible ? await db.DeliveryEvents.CountAsync(e => e.DeliveredAt == null, ct) : (int?)null,
             PendingPush = accessible ? await db.PushQueue.CountAsync(p => p.SentAt == null && p.CreatedAt > now.AddDays(-1), ct) : (int?)null,
             MostRecentMaintenance = accessible ? await db.MaintenanceRuns.MaxAsync(r => (DateTimeOffset?)r.CreatedAt, ct) : null,

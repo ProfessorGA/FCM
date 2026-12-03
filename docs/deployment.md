@@ -67,6 +67,12 @@ V2 registration requires email verification before Admin approval. Configure a v
 
 For optional Web Push, generate a VAPID pair locally and enter `Push__Subject` (contact URI), `Push__PublicKey`, and `Push__PrivateKey` in Render. The browser prompts after an explicit user action. Payloads are generic. Support varies by browser and installation state. Browser or email delivery may be delayed until the API runs.
 
+## Chat attachments
+
+The Docker image includes FFmpeg and FFprobe. A native API can use binaries on its executable path or the explicit `Media__FfmpegPath` and `Media__FfprobePath` settings. Uploads default to disabled. Check the Neon project's actual plan usage and leave at least 100 MB for text and account data. Set `Database__StorageBudgetBytes` to the budget allocated to this database, choose conservative `Media__GlobalBytes` and `Media__AccountBytes` limits, then set `Media__Enabled=true` for a verified deployment. System Health shows the stored bytes, reserved bytes and capacity warning.
+
+Uploads reserve space for five minutes. The API accepts photos of at most 1,000,000 bytes, voice recordings of at most 120 seconds and 2,000,000 bytes, and videos of at most 60 seconds and 10,000,000 bytes. The decoder runs with bounded time and concurrency, rewrites photos and strips container metadata from voice and video. Verify the hosted upload path at the configured size and exercise capture and playback on physical iOS and Android devices. Attachments expire after 48 hours by default or earlier in a disappearing conversation. Maintenance removes expired blobs while retaining captions under normal chat retention. [FFmpeg inspection reference](https://ffmpeg.org/ffprobe.html)
+
 ## Passkeys
 
 Use `http://localhost:4200` for local passkey testing. For deployment, set `Identity__PublicUrl` to the exact HTTPS frontend origin and include that origin in `Frontend__Origins`. FCM derives the WebAuthn relying-party ID from its hostname. Use a stable hostname across deployments. Changing it requires users to enroll a replacement passkey on the new hostname. Set `Identity__Passkeys__Enabled=false` if you want to disable new enrollment and passkey sign-in. [ASP.NET Core WebAuthn passkeys](https://learn.microsoft.com/en-us/aspnet/core/security/authentication/passkeys?view=aspnetcore-10.0)

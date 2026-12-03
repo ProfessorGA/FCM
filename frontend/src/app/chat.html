@@ -121,7 +121,19 @@
                   @else { <p class="reply-preview">Reply to an earlier message</p> }
                 }
                 @if (isRoomLink(message.body)) { <a class="text-button" [routerLink]="message.body">Join game room</a> }
-                @else { <p class="message-text">{{message.body}}</p> }
+                @else if (message.body) { <p class="message-text">{{message.body}}</p> }
+                @if (message.attachmentKind) {
+                  @if (attachmentExpired(message)) { <p class="muted">Attachment expired</p> }
+                  @else {
+                    <div class="chat-attachment-content">
+                      @switch (message.attachmentKind) {
+                        @case ('photo') { <img [src]="attachmentUrl(message)" alt="Photo attachment" loading="lazy"> }
+                        @case ('audio') { <audio [src]="attachmentUrl(message)" controls preload="none" aria-label="Voice attachment"></audio> }
+                        @case ('video') { <video [src]="attachmentUrl(message)" controls playsinline preload="none" aria-label="Video attachment"></video> }
+                      }
+                    </div>
+                  }
+                }
               }
             </div>
             @if (!item.archivedAt && !message.deletedAt && editing()?.id !== message.id) {
@@ -164,6 +176,7 @@
           <div class="reply-composing row row-spaced"><span>Replying to {{mine(message) ? 'your message' : message.senderName}}</span><button type="button" class="icon-button" aria-label="Cancel reply" (click)="reply.set(null)"><lucide-icon [img]="icons.X" [size]="16" /></button></div>
         }
         <form class="row" (ngSubmit)="enqueue()"><div class="grow"><label class="sr-only" for="new-message">New message</label><textarea id="new-message" name="draft" [ngModel]="draft" (ngModelChange)="changeDraft($event)" (keydown)="composeKey($event)" maxlength="4000" rows="2" placeholder="Write a message…"></textarea></div><button type="submit" class="button button-primary" [disabled]="!draft.trim()"><lucide-icon [img]="icons.Send" [size]="16" /> Send</button></form>
+        <fcm-chat-media [conversation]="item.id" (sent)="attachmentSent()"/>
         @if (wallet(); as currentWallet) {
           <p class="line-meta">
             @if (characterCount() !== null) { {{characterCount()}} characters · {{coinQuote()}} coins to send · }

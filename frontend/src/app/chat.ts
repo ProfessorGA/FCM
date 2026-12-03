@@ -7,6 +7,7 @@ import { ArrowDown, ArrowLeft, CircleHelp, Inbox, LucideAngularModule, MessageCi
 import { Api, errorMessage, query, SessionStore } from './core';
 import { Realtime } from './realtime';
 import { PresenceBadge } from './presence-badge';
+import { ChatMedia } from './chat-media';
 import type { Friends, Person } from './workspace';
 
 interface Conversation {
@@ -36,6 +37,8 @@ interface Message {
   reactions: Reaction[];
   isRead: boolean;
   isUnread: boolean;
+  attachmentKind?: 'photo' | 'audio' | 'video';
+  attachmentExpiresAt?: string;
 }
 interface ThreadPage { items: Message[]; nextCursor: string | null }
 interface PendingMessage {
@@ -86,7 +89,7 @@ class ChatMemory {
 
 @Component({
   selector: 'fcm-chat',
-  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule, PresenceBadge],
+  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule, PresenceBadge, ChatMedia],
   templateUrl: './chat.html',
 })
 export class Chat {
@@ -327,6 +330,19 @@ export class Chat {
   }
 
   discard(message: PendingMessage) { this.memory.remove(message.clientOperationId); }
+
+  attachmentUrl(message: Message) { return this.api.origin + '/api/v1/chat/attachments/' + message.id + '/content'; }
+
+  attachmentExpired(message: Message) {
+    return !!message.attachmentExpiresAt && new Date(message.attachmentExpiresAt).getTime() <= Date.now();
+  }
+
+  attachmentSent() {
+    this.reply.set(null);
+    void this.refreshLists().catch(() => undefined);
+    void this.refreshThread({ scroll: true }).catch(() => undefined);
+    void this.refreshWallet();
+  }
 
   async searchMessages() {
     this.activeQuery = this.threadQuery.trim();

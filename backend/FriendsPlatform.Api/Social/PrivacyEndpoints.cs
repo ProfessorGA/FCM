@@ -325,6 +325,8 @@ internal static class PrivacyEndpoints
         var affected = await db.Messages.Where(m => m.SenderId == owner && m.DeletedAt == null)
             .Select(m => m.ConversationId).Distinct().ToArrayAsync(ct);
         await db.MessageEdits.Where(e => authored.Contains(e.MessageId)).ExecuteDeleteAsync(ct);
+        await db.ChatUploads.Where(u => u.OwnerId == owner).ExecuteDeleteAsync(ct);
+        await db.ChatAttachments.Where(a => a.OwnerId == owner).ExecuteDeleteAsync(ct);
         await db.Reactions.Where(r => r.UserId == owner || authored.Contains(r.MessageId)).ExecuteDeleteAsync(ct);
         await db.Messages.Where(m => m.SenderId == owner)
             .ExecuteUpdateAsync(m => m.SetProperty(a => a.Body, Array.Empty<byte>())

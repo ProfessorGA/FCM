@@ -23,6 +23,7 @@ internal static class SocialModule
             options.XmlRepository = repository);
         services.AddSingleton<SocialDelivery>();
         services.AddSingleton<SocialWriteGate>();
+        services.AddSingleton<ChatMediaPolicy>();
         services.AddSingleton<PushDelivery>();
         services.AddHttpClient("fcm-webpush", client => client.Timeout = TimeSpan.FromSeconds(5))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -36,7 +37,9 @@ internal static class SocialModule
             .RequireAuthorization(FcmIdentityPolicies.Main)
             .AddEndpointFilter<SocialWrite>();
         FriendEndpoints.Map(main);
-        ChatEndpoints.Map(main.MapGroup("").RequireAuthorization(FcmIdentityPolicies.Conversations));
+        var chat = main.MapGroup("").RequireAuthorization(FcmIdentityPolicies.Conversations);
+        ChatEndpoints.Map(chat);
+        ChatMediaEndpoints.Map(chat, endpoints);
         WorkspaceEndpoints.Map(main);
         PushEndpoints.Map(main);
         SocialAdminEndpoints.Map(endpoints);

@@ -12,6 +12,8 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
     public DbSet<Conversation> Conversations => Set<Conversation>();
     public DbSet<ConversationMember> Members => Set<ConversationMember>();
     public DbSet<ChatMessage> Messages => Set<ChatMessage>();
+    public DbSet<ChatUpload> ChatUploads => Set<ChatUpload>();
+    public DbSet<ChatAttachment> ChatAttachments => Set<ChatAttachment>();
     public DbSet<MessageEdit> MessageEdits => Set<MessageEdit>();
     public DbSet<MessageReaction> Reactions => Set<MessageReaction>();
     public DbSet<GroupInvitation> GroupInvitations => Set<GroupInvitation>();
@@ -43,6 +45,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
     {
         model.HasDefaultSchema("social");
         SupportModels.Configure(model);
+        ChatMediaModels.Configure(model);
         model.Entity<FriendRequest>(e =>
         {
             e.ToTable("friend_requests");
@@ -304,6 +307,8 @@ public sealed class ConversationMember
 
 public sealed class ChatMessage
 {
+    public string? AttachmentKind { get; set; }
+    public DateTimeOffset? AttachmentExpiresAt { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid ConversationId { get; set; }
     public Guid SenderId { get; set; }

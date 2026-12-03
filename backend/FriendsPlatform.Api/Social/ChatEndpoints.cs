@@ -65,7 +65,10 @@ internal static class ChatEndpoints
                 : room.Title;
             var last = previewRows.GetValueOrDefault(room.Id);
             var preview = last is not null && last.CreatedAt >= x.member.JoinedAt
-                ? protection.Decrypt(last.Body, last.Id) : null;
+                ? last.Body.Length == 28 && last.AttachmentKind is { } kind
+                    ? kind switch { "photo" => "Photo", "audio" => "Voice recording", _ => "Video" }
+                    : protection.Decrypt(last.Body, last.Id)
+                : null;
             return new
             {
                 room.Id, Title = title, room.Kind, PeerId = room.Kind == "direct" ? (Guid?)DirectPeer(room, own) : null,
@@ -267,6 +270,7 @@ internal static class ChatEndpoints
             var now = SocialModule.Now;
             message.Body = [];
             message.DeletedAt = now;
+            await db.ChatAttachments.Where(data => data.MessageId == id).ExecuteDeleteAsync(ct);
             await db.MessageEdits.Where(e => e.MessageId == id).ExecuteDeleteAsync(ct);
             await db.Reactions.Where(r => r.MessageId == id).ExecuteDeleteAsync(ct);
             await Broadcast(db, message.ConversationId, "MessageDeleted", now, ct);
@@ -361,16 +365,16 @@ internal static class ChatEndpoints
             select m).SingleOrDefaultAsync(ct);
     }
 
-    private static Guid DirectPeer(Conversation room, Guid own) =>
+    internal static Guid DirectPeer(Conversation room, Guid own) =>
         (room.DirectLeftId == own ? room.DirectRightId : room.DirectLeftId) ?? Guid.Empty;
 
-    private static async Task Broadcast(SocialDbContext db, Guid conversation, string kind, DateTimeOffset now, CancellationToken ct)
+    internal static async Task Broadcast(SocialDbContext db, Guid conversation, string kind, DateTimeOffset now, CancellationToken ct)
     {
         foreach (var member in await db.ActiveMembers(conversation).Select(m => m.UserId).ToArrayAsync(ct))
             db.Enqueue(member, kind, now, conversation);
     }
 
-    private static async Task QueueChatPush(SocialDbContext db, Guid conversation, Guid sender, DateTimeOffset now, CancellationToken ct)
+    internal static async Task QueueChatPush(SocialDbContext db, Guid conversation, Guid sender, DateTimeOffset now, CancellationToken ct)
     {
         var recent = now.AddMinutes(-1);
         var recipients = await (from member in db.ActiveMembers(conversation)
@@ -407,7 +411,8 @@ internal static class ChatEndpoints
         new(row.Id, row.ConversationId, row.SenderId, people.GetValueOrDefault(row.SenderId)?.DisplayName ?? "Member",
             row.DeletedAt != null || row.ExpiresAt <= SocialModule.Now ? "" : protection.Decrypt(row.Body, row.Id), row.CreatedAt,
             row.EditedAt, row.DeletedAt, row.ReplyToId, row.ClientOperationId,
-            reactions.GroupBy(r => r.Emoji).Select(g => new ReactionDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer))).ToArray(), read, unread);
+            reactions.GroupBy(r => r.Emoji).Select(g => new ReactionDto(g.Key, g.Count(), g.Any(r => r.UserId == viewer))).ToArray(), read, unread,
+            row.AttachmentKind, row.AttachmentExpiresAt);
 
     private static ConversationMember Member(Guid room, Guid user, string role, DateTimeOffset now) =>
         new() { ConversationId = room, UserId = user, Role = role, JoinedAt = now };
@@ -618,5 +623,5 @@ internal static class ChatEndpoints
     private sealed record ReactionDto(string Emoji, int Count, bool Mine);
     private sealed record MessageDto(Guid Id, Guid ConversationId, Guid SenderId, string SenderName, string Body,
         DateTimeOffset CreatedAt, DateTimeOffset? EditedAt, DateTimeOffset? DeletedAt, Guid? ReplyToId,
-        Guid ClientOperationId, ReactionDto[] Reactions, bool IsRead, bool IsUnread);
+        Guid ClientOperationId, ReactionDto[] Reactions, bool IsRead, bool IsUnread, string? AttachmentKind, DateTimeOffset? AttachmentExpiresAt);
 }

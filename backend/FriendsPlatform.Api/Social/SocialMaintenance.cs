@@ -13,6 +13,7 @@ internal static class SocialMaintenance
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await SocialModule.LockWritesAsync(db, ct);
         var now = SocialModule.Now;
+        await ChatMediaEndpoints.Cleanup(db, now, ct);
         var expired = await db.Messages.Where(m => m.ExpiresAt <= now && m.DeletedAt == null)
             .OrderBy(m => m.ExpiresAt).Select(m => m.Id).Take(1000).ToArrayAsync(ct);
         await db.MessageEdits.Where(e => expired.Contains(e.MessageId)).ExecuteDeleteAsync(ct);

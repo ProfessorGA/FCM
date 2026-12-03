@@ -28,11 +28,17 @@ public sealed class SocialProtection
     public byte[] Encrypt(string plaintext, Guid recordId)
     {
         var input = Encoding.UTF8.GetBytes(plaintext);
+        var output = EncryptBytes(input, recordId);
+        CryptographicOperations.ZeroMemory(input);
+        return output;
+    }
+
+    public byte[] EncryptBytes(ReadOnlySpan<byte> input, Guid recordId)
+    {
         var output = new byte[28 + input.Length];
         RandomNumberGenerator.Fill(output.AsSpan(0, 12));
         using var aes = new AesGcm(key, 16);
         aes.Encrypt(output.AsSpan(0, 12), input, output.AsSpan(28), output.AsSpan(12, 16), recordId.ToByteArray());
-        CryptographicOperations.ZeroMemory(input);
         return output;
     }
 
@@ -41,12 +47,18 @@ public sealed class SocialProtection
         if (payload.Length == 0)
             return "";
 
-        var output = new byte[payload.Length - 28];
-        using var aes = new AesGcm(key, 16);
-        aes.Decrypt(payload.AsSpan(0, 12), payload.AsSpan(28), payload.AsSpan(12, 16), output, recordId.ToByteArray());
+        var output = DecryptBytes(payload, recordId);
         var plaintext = Encoding.UTF8.GetString(output);
         CryptographicOperations.ZeroMemory(output);
         return plaintext;
+    }
+
+    public byte[] DecryptBytes(byte[] payload, Guid recordId)
+    {
+        var output = new byte[payload.Length - 28];
+        using var aes = new AesGcm(key, 16);
+        aes.Decrypt(payload.AsSpan(0, 12), payload.AsSpan(28), payload.AsSpan(12, 16), output, recordId.ToByteArray());
+        return output;
     }
 
     public string AuditHash(ChatReviewAudit entry)

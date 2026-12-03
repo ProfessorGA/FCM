@@ -60,7 +60,11 @@ async function signIn(page, user, password) {
 
 await new Promise((done, fail) => server.once('error', fail).listen(4297, '127.0.0.1', done));
 try {
-  const browser = await chromium.launch({ executablePath: fixture.FCM_CHROMIUM_PATH || undefined });
+  const browser = await chromium.launch({
+    executablePath: fixture.FCM_CHROMIUM_PATH || undefined,
+    args: fixture.FCM_BROWSER_TEST_MEDIA === 'true'
+      ? ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] : [],
+  });
   try {
     const desktop = await browser.newContext({ viewport: { width: 1366, height: 820 } });
     const page = await desktop.newPage();
@@ -117,5 +121,34 @@ try {
     await phone.getByText('Draw and Guess', { exact: true }).waitFor();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     console.log('Playwright Chromium verified V2 signup, restricted chat, email verification, approval, roadmap and mobile navigation.');
+    if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
+      await mobile.grantPermissions(['camera', 'microphone'], { origin });
+      await phone.goto(origin + '/app/chats/' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);
+      const thread = phone.getByRole('region', { name: 'Open conversation' });
+      await phone.getByRole('button', { name: 'Add attachment', exact: true }).click();
+      const image = await phone.evaluate(async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 24;
+        const context = canvas.getContext('2d');
+        context.fillStyle = 'yellow';
+        context.fillRect(0, 0, 24, 24);
+        const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
+        return [...new Uint8Array(await blob.arrayBuffer())];
+      });
+      await phone.getByLabel('Choose a photo to attach').setInputFiles({
+        name: 'test.png', mimeType: 'image/png', buffer: Buffer.from(image),
+      });
+      await phone.getByLabel('Caption', { exact: true }).fill('An isolated browser photo');
+      await phone.getByRole('button', { name: 'Send for 10 coins' }).click();
+      await thread.getByText('An isolated browser photo', { exact: true }).waitFor();
+      await phone.getByRole('button', { name: 'Add attachment', exact: true }).click();
+      await phone.getByRole('button', { name: 'Record voice', exact: true }).click();
+      await phone.getByText('Recording 1 s', { exact: true }).waitFor();
+      await phone.getByRole('button', { name: 'Stop recording', exact: true }).click();
+      await phone.getByLabel('Caption', { exact: true }).fill('An isolated browser recording');
+      await phone.getByRole('button', { name: 'Send for 50 coins' }).click();
+      await thread.getByText('An isolated browser recording', { exact: true }).waitFor();
+      console.log('Playwright Chromium verified photo preparation and voice recording with a simulated capture device.');
+    }
   } finally { await browser.close(); }
 } finally { server.close(); }

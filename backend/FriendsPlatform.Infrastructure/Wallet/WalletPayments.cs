@@ -18,6 +18,10 @@ public sealed class WalletPayments(TimeProvider clock, TimeZoneInfo zone, bool e
         Guid? quoteVersion, CancellationToken ct) =>
         Within(source, wallet => wallet.ChargeGameAsync(roomId, participants, quoteVersion, ct), ct);
 
+    public Task ChargeAttachmentAsync(DbContext source, Guid owner, Guid messageId, string kind,
+        Guid quoteVersion, CancellationToken ct) =>
+        Within(source, wallet => wallet.ChargeAttachmentAsync(owner, messageId, kind, quoteVersion, ct), ct);
+
     private async Task Within(DbContext source, Func<WalletService, Task> work, CancellationToken ct)
     {
         if (!enabled)
@@ -34,6 +38,17 @@ public sealed class WalletPayments(TimeProvider clock, TimeZoneInfo zone, bool e
 
 public sealed partial class WalletService
 {
+    internal async Task ChargeAttachmentAsync(Guid owner, Guid messageId, string kind, Guid expectedPrice, CancellationToken ct)
+    {
+        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        var wallet = (await LockWallets(owner, owner, ct)).Single();
+        var quote = await QuoteAsync(kind, null, ct);
+        RequireCurrentPrice(expectedPrice, quote);
+        if (!wallet.Unlimited && wallet.Balance < quote.Coins)
+            throw new WalletProblem(409, "You need more coins to send this attachment.");
+        Record(wallet, messageId, "media-" + kind + (wallet.Unlimited ? "-waived" : ""),
+            wallet.Unlimited ? 0 : -quote.Coins, clock.GetUtcNow());
+    }
     internal async Task ChargeTextAsync(Guid owner, Guid messageId, Guid operationId, string body, string? previousBody,
         Guid? expectedPrice, CancellationToken ct)
     {

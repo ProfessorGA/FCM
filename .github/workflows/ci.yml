@@ -24,12 +24,25 @@ jobs:
       FCM_TEST_POSTGRES: Host=localhost;Port=5432;Database=fcm;Username=fcm
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
       - run: dotnet restore FriendsPlatform.slnx
       - run: dotnet build FriendsPlatform.slnx -c Release --no-restore
       - run: bash deployment/ci-acceptance.sh
+      - name: Verify encrypted V1 upgrade and private chat media
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg postgresql-client gnupg
+          baseline="$RUNNER_TEMP/fcm-v1"
+          git worktree add --detach "$baseline" afbe8ac
+          dotnet build "$baseline/backend/FriendsPlatform.Api" -c Release
+          python3 deployment/test-v2-upgrade.py \
+            --baseline-api "$baseline/backend/FriendsPlatform.Api/bin/Release/net10.0/FriendsPlatform.Api.dll" \
+            --target-api backend/FriendsPlatform.Api/bin/Release/net10.0/FriendsPlatform.Api.dll \
+            --pg-bin "$(dirname "$(command -v psql)")" --pg-port 5432 --test-media
       - run: docker build -t fcm-api:ci .
   frontend:
     runs-on: ubuntu-latest

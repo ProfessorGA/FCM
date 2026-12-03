@@ -401,3 +401,29 @@
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   }
 }
+.chat-attachments img, .chat-attachments video, .chat-attachment-content img, .chat-attachment-content video {
+  display: block;
+  width: auto;
+  max-width: min(100%, 440px);
+  max-height: min(44vh, 420px);
+  border-radius: 10px;
+}
+.chat-attachments audio, .chat-attachment-content audio {
+  max-width: 100%;
+}
+.chat-attachments .row {
+  flex-wrap: wrap;
+}
+.audio-waveform {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  block-size: 32px;
+  color: var(--accent);
+}
+.audio-waveform i {
+  inline-size: 4px;
+  min-block-size: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}

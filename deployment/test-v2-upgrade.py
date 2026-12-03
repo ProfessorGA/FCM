@@ -64,7 +64,7 @@ def run(args, scratch):
     key = lambda: base64.b64encode(secrets.token_bytes(32)).decode()
     env = dict(os.environ)
     for name in list(env):
-        if name.startswith(("PG", "Identity__", "Social__", "Wallet__", "Database__", "ConnectionStrings__", "ASPNETCORE_")):
+        if name.startswith(("PG", "Identity__", "Social__", "Wallet__", "Media__", "Frontend__", "Database__", "ConnectionStrings__", "ASPNETCORE_")):
             del env[name]
     env.update(
         PGHOST="127.0.0.1", PGPORT=str(args.pg_port), PGUSER=args.pg_user,
@@ -79,6 +79,10 @@ def run(args, scratch):
     )
     if args.browser_assets:
         env["Frontend__Origins__0"] = "http://localhost:4297"
+    if args.test_media:
+        env.update(Media__Enabled="true", Media__GlobalBytes="10000000", Media__AccountBytes="10000000",
+                   Database__StorageBudgetBytes="160000000", Media__FfmpegPath=args.ffmpeg,
+                   Media__FfprobePath=args.ffprobe)
     def postgres(tool):
         return str(pg / (tool + (".exe" if os.name == "nt" else "")))
 
@@ -148,10 +152,19 @@ def run(args, scratch):
             assert any(item["id"] == message["id"] and item["body"] == body for item in saved)
             assert alice.get(route)["state"]["board"] == move["state"]["board"]
             assert alice.get("/wallet")["balance"] == friend.get("/wallet")["balance"] == 500
+            if args.test_media:
+                media_test = runpy.run_path(str(Path(__file__).with_name("smoke-chat-media.py")))["run"]
+                def sql(statement):
+                    return subprocess.run([postgres("psql"), "-XAt", "-v", "ON_ERROR_STOP=1", "-d", restored_db,
+                                           "-c", statement], env=env, check=True, capture_output=True, text=True).stdout.strip()
+                media_test(api(origin), alice, friend, admin, direct["id"], scratch, args.ffmpeg, sql,
+                           lambda: subprocess.run(["dotnet", str(args.target_api), "--maintenance"], cwd=args.target_api.parent,
+                                                  env=env, check=True, capture_output=True))
             if args.browser_assets:
                 browser_env = dict(os.environ, FCM_BROWSER_API=origin, FCM_BROWSER_MAIL=env["Identity__Email__PickupPath"],
                                    FCM_BROWSER_ADMIN_PASSWORD=admin_password, FCM_BROWSER_ASSETS=str(args.browser_assets),
-                                   FCM_BROWSER_LEGACY_PASSWORD=password)
+                                   FCM_BROWSER_LEGACY_PASSWORD=password, FCM_BROWSER_LEGACY_CONVERSATION=direct["id"],
+                                   FCM_BROWSER_TEST_MEDIA="true" if args.test_media else "false")
                 subprocess.run(["node", str(Path(__file__).resolve().with_name("test-v2-browser.mjs"))],
                                env=browser_env, check=True)
         print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
@@ -171,5 +184,8 @@ if __name__ == "__main__":
     parser.add_argument("--api-port", type=int, default=5189)
     parser.add_argument("--gpg", default="gpg")
     parser.add_argument("--browser-assets", type=lambda value: Path(value).resolve())
+    parser.add_argument("--test-media", action="store_true")
+    parser.add_argument("--ffmpeg", default="ffmpeg")
+    parser.add_argument("--ffprobe", default="ffprobe")
     with tempfile.TemporaryDirectory(prefix="fcm-v2-upgrade-") as temporary:
         run(parser.parse_args(), Path(temporary))

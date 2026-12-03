@@ -108,11 +108,53 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.ToTable("push_subscriptions", "social");
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ChatAttachment", b =>
+                {
+                    b.Property<Guid>("MessageId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Bytes")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(24)
+                        .HasColumnType("character varying(24)");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Payload")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("MessageId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("OwnerId");
+
+                    b.ToTable("chat_attachments", "social", t =>
+                        {
+                            t.HasCheckConstraint("chat_attachment_size", "\"Bytes\" BETWEEN 1 AND 10000000");
+                        });
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ChatMessage", b =>
                 {
                     b.Property<Guid>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("AttachmentExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("AttachmentKind")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
 
                     b.Property<byte[]>("Body")
                         .IsRequired()
@@ -192,6 +234,54 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.HasIndex("ConversationId", "CreatedAt");
 
                     b.ToTable("chat_review_audit", "social");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ChatUpload", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Bytes")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Caption")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("QuoteVersion")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("OwnerId");
+
+                    b.HasIndex("ConversationId", "OwnerId", "OperationId")
+                        .IsUnique();
+
+                    b.ToTable("chat_upload_reservations", "social", t =>
+                        {
+                            t.HasCheckConstraint("chat_upload_size", "\"Bytes\" BETWEEN 1 AND 10000000");
+                        });
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.Conversation", b =>
@@ -1002,6 +1092,15 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.ToTable("support_tickets", "social");
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ChatAttachment", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Social.ChatMessage", null)
+                        .WithOne()
+                        .HasForeignKey("FriendsPlatform.Infrastructure.Social.ChatAttachment", "MessageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ChatMessage", b =>
                 {
                     b.HasOne("FriendsPlatform.Infrastructure.Social.Conversation", null)
@@ -1014,6 +1113,15 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .WithMany()
                         .HasForeignKey("ReplyToId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ChatUpload", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Social.Conversation", null)
+                        .WithMany()
+                        .HasForeignKey("ConversationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.ConversationMember", b =>

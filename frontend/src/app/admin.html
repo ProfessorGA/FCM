@@ -130,6 +130,15 @@
               @if (status.storageBudgetBytes != null) { <p class="muted">Configured budget {{mebibytes(status.storageBudgetBytes)}}</p> }
             </section>
           }
+          @if (status.attachments; as attachments) {
+            <section class="card stack-tight">
+              <h2>Chat attachments</h2><p class="muted">{{attachments.enabled ? 'Uploads enabled' : 'Uploads disabled'}}</p>
+              @if (attachments.storedBytes != null && attachments.reservedBytes != null) {
+                <p class="muted">{{mebibytes(attachments.storedBytes)}} stored · {{mebibytes(attachments.reservedBytes)}} reserved · {{mebibytes(attachments.limitBytes)}} limit</p>
+              }
+              @if (attachments.capacityWarning) { <p class="notice error" role="status">Attachment storage is nearing its limit.</p> }
+            </section>
+          }
           @if (status.pendingPush != null) { <section class="card stack-tight"><h2>Pending browser push</h2><p class="muted">{{status.pendingPush}}</p></section> }
         </div>
         @for (series of [{ label: 'API requests', entries: status.api }, { label: 'Delivery and reconnects', entries: status.delivery }]; track series.label) {

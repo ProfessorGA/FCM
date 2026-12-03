@@ -1,7 +1,7 @@
 # V2 release limitations
 
 - This checkpoint covers the verified rows in the [feature traceability matrix](feature-traceability.md#v2-feature-traceability). Release acceptance for the full V2 prompt remains open.
-- Image, microphone and camera uploads remain unavailable. Neon production database headroom, decoder safety, media retention and physical browser support require verification before enabling them. No production project data or secrets were queried during local implementation.
+- Photo, microphone and camera uploads use a deployment opt-in and a measured storage budget. An authenticated read-only check measured the production database at 11,624,448 bytes on 3 December 2026. Neon project-level consumption, the hosted 10 MB video path and physical browser support still require verification before enabling uploads.
 - Post-sign-in location uses device-reported coordinates and reported accuracy. Denial or unsupported browser APIs prevent collection. Privacy Center controls future collection. The server age gate hides any earlier retained record after 30 days and the maintenance command removes expired values.
 - Refresh is explicitly enrolled with a trusted device and expires after 30 days. A cleared browser profile, removed device, account restriction, logout or token replay can require sign-in. Test isolated browser cases before releasing to iOS and Android users.
 - Push provider acceptance and browser display acknowledgement are separate outcomes. Device settings such as quiet mode can affect whether a person sees a notification. Provider VAPID configuration, all notification categories and physical-device acceptance need additional checks.
