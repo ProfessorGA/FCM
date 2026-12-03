@@ -243,6 +243,17 @@
   .workspace-main:has(> fcm-chat) { display: flex; flex: 1; width: 100%; min-height: 0; padding: 12px clamp(10px, 2vw, 26px) 14px; }
   fcm-chat { display: flex; flex-direction: column; width: 100%; min-height: 0; }
   .mobile-nav, .nav-backdrop { display: none; }
+  .mobile-tabs { display: none; }
+  @media (min-width: 741px) {
+    .app-shell.compact-navigation { grid-template-columns: 70px minmax(0,1fr); }
+    .compact-navigation .sidebar { padding-inline: 10px; }
+    .compact-navigation .sidebar .brand { margin-inline: auto; }
+    .compact-navigation .sidebar nav a { justify-content: center; position: relative; }
+    .compact-navigation .sidebar .navigation-text, .compact-navigation .sidebar-label, .compact-navigation .sidebar-foot span:last-child {
+      position: absolute; width: 1px; height: 1px; clip-path: inset(50%); white-space: nowrap; overflow: hidden;
+    }
+    .compact-navigation .nav-chat-count { position: absolute; top: -2px; right: -3px; }
+  }
   .overview-hero { position: relative; overflow: clip; isolation: isolate; min-height: 207px; padding: clamp(22px,4vw,36px); background: radial-gradient(ellipse at 87% 49%, #4c3669, #211a32 59%, #1c1927); color: #f7f2ff; border: 1px solid #51426a; border-radius: 19px; }
   .overview-hero::after { content: '✳'; position: absolute; right: 9%; top: -14%; font-size: clamp(10rem,23vw,17rem); line-height: 1; z-index: -1; color: #b79ae52b; }
   .overview-hero p { color: #cec1e0; margin-block: 8px 17px; }
@@ -343,6 +354,17 @@
     .sidebar.is-open { transform: none; visibility: visible; }
     .nav-backdrop { display: block; position: fixed; inset: 0; z-index: 4; border: 0; background: #0007; }
     .mobile-nav { display: inline-flex; }
+    .desktop-nav-switch { display: none; }
+    .has-mobile-tabs .shell-body { padding-bottom: calc(49px + env(safe-area-inset-bottom)); }
+    .has-mobile-tabs .chat-notice { bottom: calc(60px + env(safe-area-inset-bottom)); }
+    .mobile-tabs {
+      position: fixed; inset: auto 0 0; z-index: 4;
+      display: grid; grid-template-columns: repeat(5,minmax(0,1fr));
+      min-height: 49px; padding-bottom: env(safe-area-inset-bottom);
+      background: var(--sidebar); border-top: 1px solid var(--border);
+    }
+    .mobile-tabs a { display: grid; place-items: center; min-width: 0; min-height: 48px; color: var(--muted); font-size: .82rem; }
+    .mobile-tabs a[aria-current=page] { color: var(--primary); background: var(--surface); font-weight: 700; }
     .workspace-top { gap: 8px; min-height: 60px; }
     .workspace-top-actions { gap: 5px; }
     .search-button { min-width: 0; }

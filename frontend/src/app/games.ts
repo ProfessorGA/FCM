@@ -11,6 +11,8 @@ import { StrategyBoard, StrategyPosition } from './strategy-board';
 import { SudokuBoard, SudokuPosition } from './sudoku-board';
 import { TypingChallenge, TypingRound } from './typing-challenge';
 import { ReactionChallenge, ReactionRound } from './reaction-challenge';
+import { WildCards, WildCardsPosition } from './wild-cards';
+import { DrawingGame, DrawingGameView } from './drawing-game';
 
 interface Definition {
   id: string;
@@ -51,6 +53,8 @@ interface GameState {
   sudoku?: SudokuPosition | null;
   typing?: TypingRound | null;
   reaction?: ReactionRound | null;
+  wildCards?: WildCardsPosition | null;
+  drawing?: DrawingGameView | null;
 }
 interface Room {
   id: string;
@@ -108,7 +112,7 @@ export class RoomRedirect {
 
 @Component({
   selector: 'fcm-games',
-  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, StrategyBoard, SudokuBoard, TypingChallenge, ReactionChallenge],
+  imports: [DatePipe, DecimalPipe, FormsModule, RouterLink, StrategyBoard, SudokuBoard, TypingChallenge, ReactionChallenge, WildCards, DrawingGame],
   templateUrl: './games.html',
   styleUrl: './games.css',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -189,7 +193,7 @@ export class Games {
     const reaction = room.state?.reaction;
     const canMove = typing ? !!typing.prompt && !typing.results.some(result => result.slot === room.mySlot)
       : reaction ? !reaction.results.some(result => result.slot === room.mySlot)
-      : room.turnSlot === room.mySlot;
+      : !!room.state?.drawing || room.turnSlot === room.mySlot;
     return canMove
       && !room.players.find(player => player.slot === room.mySlot)?.forfeited && !this.busy() && !this.retry();
   });

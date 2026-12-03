@@ -18,6 +18,8 @@ const mainNavigation = [
   { label: 'Friends', path: '/app/friends', icon: Users },
   { label: 'Games', path: '/app/games', icon: Gamepad2 },
   { label: 'Invitations', path: '/app/invitations', icon: Ticket },
+  { label: 'Explore', path: '/app/explore', icon: Compass },
+  { label: 'Planner', path: '/app/planner', icon: ListChecks },
 ];
 const mainTools = [
   { label: 'Activity', path: '/app/activity', icon: Activity },
@@ -88,6 +90,7 @@ export class Shell {
     return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
   });
   readonly expanded = signal(false);
+  readonly compactNavigation = signal(false);
   readonly accountMenu = signal(false);
   readonly extendOpen = signal(false);
   readonly busy = signal(false);
@@ -114,6 +117,13 @@ export class Shell {
   chatsLabel() {
     const total = this.realtime.unreadChats().total;
     return total ? `Chats, ${total} unread` : 'Chats';
+  }
+
+  isCurrentSection(url: string) {
+    if (url === '/app') return this.routeIs(url);
+    return this.router.isActive(url, {
+      paths: 'subset', queryParams: 'ignored', matrixParams: 'ignored', fragment: 'ignored',
+    }) || url === '/app/chats' && this.onGroupTab();
   }
 
   onGroupTab() { return this.routeIs('/app/groups'); }

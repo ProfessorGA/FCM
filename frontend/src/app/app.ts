@@ -55,6 +55,8 @@ export const routes: Routes = [
       { path: 'support', loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
       { path: 'peace', loadComponent: () => import('./peace-zone').then(m => m.PeaceZone) },
       { path: 'studio', loadComponent: () => import('./creative-studio').then(m => m.CreativeStudio) },
+      { path: 'explore', loadComponent: () => import('./explore').then(m => m.Explore) },
+      { path: 'planner', loadComponent: () => import('./planner').then(m => m.Planner) },
       ...['notifications', 'activity', 'privacy', 'devices', 'profile', 'appearance', 'notification-settings', 'blocked', 'help']
         .map(page => ({ path: page, data: { page }, loadComponent: () => import('./workspace').then(m => m.Workspace) })),
     ],

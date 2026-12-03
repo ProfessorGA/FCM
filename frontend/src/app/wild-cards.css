@@ -1,0 +1,70 @@
+.wild-table { display: grid; gap: 1rem; }
+.wild-header, .wild-hand-title, .wild-suits { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem 1rem; }
+.wild-header span, .wild-hand-title span { color: var(--muted); }
+
+.wild-roster {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: .4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.wild-roster li {
+  display: grid;
+  gap: .16rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  padding: .45rem .55rem;
+  border-radius: .4rem;
+  border: 1px solid var(--border);
+}
+
+.wild-roster li span { font-size: .82rem; color: var(--muted); }
+.wild-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .7rem; }
+
+[data-suit='coral'] { --wild-tint: #ffb2a8; --wild-field: #612a35; }
+[data-suit='mint'] { --wild-tint: #a3efce; --wild-field: #15503e; }
+[data-suit='ink'] { --wild-tint: #d1c6ff; --wild-field: #423077; }
+[data-suit='gold'] { --wild-tint: #fff0a4; --wild-field: #554019; }
+[data-suit='prism'] { --wild-tint: #ece9fb; --wild-field: #322f4a; }
+
+.wild-lane, .wild-card {
+  display: grid;
+  align-content: space-between;
+  gap: .45rem;
+  min-width: 0;
+  padding: .7rem;
+  border: 2px solid var(--wild-tint);
+  border-radius: .65rem;
+  background: var(--wild-field);
+  color: var(--wild-tint);
+  font-weight: 650;
+}
+
+.wild-lane { min-height: 7rem; text-align: start; }
+.wild-lane:disabled, .wild-card:disabled { opacity: .85; cursor: default; }
+.wild-lane-name, .wild-card-suit { font-weight: 800; letter-spacing: .075em; }
+.wild-face { font-size: clamp(1rem, 3vw, 1.65rem); font-weight: 800; }
+.wild-lane.target, .wild-lane.echo-lane { outline: 2px dashed var(--wild-tint); outline-offset: 2px; }
+.wild-suit { border-color: var(--wild-tint); }
+
+.wild-hand {
+  display: flex;
+  gap: .55rem;
+  overflow-x: auto;
+  padding: .3rem .2rem .6rem;
+  scrollbar-width: thin;
+}
+
+.wild-card {
+  flex: 0 0 clamp(4.7rem, 13vw, 6.4rem);
+  min-height: 6.5rem;
+  justify-items: center;
+  background:
+    repeating-linear-gradient(132deg, #ffffff16, #ffffff16 6px, #00000000 6px, #00000000 11px),
+    var(--wild-field);
+}
+
+.wild-card[aria-pressed='true'] { outline: 2px solid var(--wild-tint); outline-offset: 2px; }

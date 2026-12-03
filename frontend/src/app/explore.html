@@ -1,0 +1,95 @@
+<div class="community-layout">
+  <header class="page-head"><h1>Explore</h1><p>Share moments with friends and revisit posts you save.</p></header>
+  @if (error()) { <p class="notice error" role="alert">{{error()}}</p> }
+  @if (message()) { <p class="notice positive" role="status">{{message()}}</p> }
+  <section class="card stack" aria-labelledby="post-heading">
+    <h2 id="post-heading">New post</h2>
+    <form class="form-stack" #compose="ngForm" (ngSubmit)="publish()">
+      <div class="community-fields">
+        <label>Post type<select name="kind" [(ngModel)]="draft.kind">
+          @for (kind of kinds; track kind.id) { <option [value]="kind.id">{{kind.label}}</option> }
+        </select></label>
+        <label>Audience<select name="audience" [(ngModel)]="draft.audience">
+          <option value="friends">Friends</option><option value="private">Only me</option>
+        </select></label>
+      </div>
+      <label>Post text<textarea name="body" [(ngModel)]="draft.body" maxlength="3000" rows="3" required></textarea></label>
+      <div class="row"><button type="submit" class="button button-primary" [disabled]="compose.invalid || busy()">Publish</button></div>
+    </form>
+  </section>
+  <nav class="tabs" aria-label="Explore views">
+    <button type="button" [attr.aria-pressed]="!savedOnly()" [class.active]="!savedOnly()" [disabled]="busy()" (click)="setTab(false)">Feed</button>
+    <button type="button" [attr.aria-pressed]="savedOnly()" [class.active]="savedOnly()" [disabled]="busy()" (click)="setTab(true)">Saved posts</button>
+    <button type="button" [disabled]="busy()" (click)="refresh()">Refresh</button>
+  </nav>
+  <div class="stack" [attr.aria-busy]="busy()">
+    @for (post of items(); track post.id) {
+      <article class="card stack community-entry">
+        <div class="row row-spaced">
+          <div><strong>{{post.author.displayName}}</strong>
+            <p class="muted">&#64;{{post.author.username}} · <time [attr.datetime]="post.createdAt">{{post.createdAt | date:'medium'}}</time></p></div>
+          <span class="pill">{{kindLabel(post.kind)}}</span>
+        </div>
+        <p class="community-body">{{post.body}}</p>
+        <div class="row">
+          @for (reaction of reactions; track reaction.id) {
+            <button type="button" class="button button-quiet" [attr.aria-pressed]="post.myReaction === reaction.id"
+              [class.community-selected]="post.myReaction === reaction.id" [disabled]="busy()" (click)="react(post, reaction.id)">{{reaction.label}}</button>
+          }
+          <span class="muted">{{post.reactionCount}} {{post.reactionCount === 1 ? 'reaction' : 'reactions'}}</span>
+        </div>
+        <div class="row community-actions">
+          <button type="button" class="button" [attr.aria-expanded]="thread() === post.id" [disabled]="busy()" (click)="openComments(post)">Comments ({{post.commentCount}})</button>
+          <button type="button" class="button" [attr.aria-pressed]="post.saved" [disabled]="busy()" (click)="save(post)">{{post.saved ? 'Unsave' : 'Save'}}</button>
+          @if (post.own) {
+            <button type="button" class="button button-danger" [disabled]="busy()" (click)="deletePost.set(post.id)">Delete post</button>
+          } @else {
+            <button type="button" class="button button-quiet" [disabled]="busy()" (click)="openReport(post)">Report post</button>
+          }
+        </div>
+        @if (post.own) {
+          <label class="community-audience">Audience<select [ngModel]="post.audience" [disabled]="busy()" (ngModelChange)="changeAudience(post, $event)">
+            <option value="friends">Friends</option><option value="private">Only me</option>
+          </select></label>
+        }
+        @if (deletePost() === post.id) {
+          <div class="notice stack-tight"><p>Delete this post and its comments?</p>
+            <div class="row"><button type="button" class="button button-danger" [disabled]="busy()" (click)="remove(post)">Confirm deletion</button>
+              <button type="button" class="button" (click)="deletePost.set(null)">Cancel</button></div>
+          </div>
+        }
+        @if (reportPost() === post.id) {
+          <form class="form-stack" #reportForm="ngForm" (ngSubmit)="report(post)">
+            <label>Reason for report<textarea name="reason" [(ngModel)]="reportReason" minlength="5" maxlength="800" rows="2" required></textarea></label>
+            <div class="row"><button type="submit" class="button button-primary" [disabled]="reportForm.invalid || busy()">Send report</button>
+              <button type="button" class="button" (click)="reportPost.set(null)">Cancel</button></div>
+          </form>
+        }
+        @if (thread() === post.id) {
+          <section class="stack-tight" aria-label="Comments">
+            <form class="form-stack" #commentForm="ngForm" (ngSubmit)="addComment(post)">
+              <label>Write a comment<textarea name="comment" [(ngModel)]="commentBody" maxlength="1000" rows="2" required></textarea></label>
+              <div><button type="submit" class="button button-primary" [disabled]="commentForm.invalid || busy()">Post comment</button></div>
+            </form>
+            <div class="divider-list">
+              @for (comment of comments(); track comment.id) {
+                <div class="community-comment">
+                  <div class="row row-spaced"><strong>{{comment.author.displayName}}</strong>
+                    <time class="muted" [attr.datetime]="comment.createdAt">{{comment.createdAt | date:'short'}}</time></div>
+                  <p class="community-body">{{comment.body}}</p>
+                  @if (post.own || comment.own) {
+                    <button type="button" class="button button-quiet" [disabled]="busy()" (click)="removeComment(post, comment)">Delete comment</button>
+                  }
+                </div>
+              } @empty { @if (!busy()) { <p class="muted">No comments yet.</p> } }
+            </div>
+            @if (commentsCursor()) { <div><button type="button" class="button" [disabled]="busy()" (click)="olderComments(post)">Earlier comments</button></div> }
+          </section>
+        }
+      </article>
+    } @empty {
+      @if (!busy() && !error()) { <p class="notice">{{savedOnly() ? 'You haven’t saved any visible posts.' : 'New posts from your friends will appear here.'}}</p> }
+    }
+  </div>
+  @if (nextCursor()) { <div><button type="button" class="button" [disabled]="busy()" (click)="refresh(true)">Load earlier posts</button></div> }
+</div>

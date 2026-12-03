@@ -1,11 +1,13 @@
 using System.Net;
 using System.Threading.RateLimiting;
+using FriendsPlatform.Api.Community;
 using FriendsPlatform.Api.Games;
 using FriendsPlatform.Api.Identity;
 using FriendsPlatform.Api.Realtime;
 using FriendsPlatform.Api.Social;
 using FriendsPlatform.Api.Wallet;
 using FriendsPlatform.Infrastructure.Games;
+using FriendsPlatform.Infrastructure.Community;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using FriendsPlatform.Infrastructure.Wallet;
@@ -51,6 +53,7 @@ builder.Services.AddFcmIdentity(builder.Configuration);
 builder.Services.AddFcmGames(builder.Configuration);
 builder.Services.AddScoped<GameSignals>();
 builder.Services.AddSocial(connection.ConnectionString);
+builder.Services.AddFcmCommunity(connection.ConnectionString);
 builder.Services.AddFcmWallet(connection.ConnectionString);
 builder.Services.AddSignalR(options =>
 {
@@ -133,6 +136,7 @@ app.MapGet("/api/v1/health/ready", async (SocialDbContext social, CancellationTo
 app.MapOpenApi("/api/v1/openapi/{documentName}.json");
 app.MapFcmIdentity();
 app.MapSocial();
+app.MapFcmCommunity();
 AnalyticsEndpoints.Map(app);
 app.MapFcmGames();
 app.MapFcmWallet();
@@ -148,6 +152,7 @@ if (migrateOnly || app.Configuration.GetValue<bool>("Database:Migrate"))
     await app.Services.InitializeFcmIdentityAsync();
     await using var scope = app.Services.CreateAsyncScope();
     await scope.ServiceProvider.GetRequiredService<SocialDbContext>().Database.MigrateAsync();
+    await scope.ServiceProvider.GetRequiredService<CommunityDbContext>().Database.MigrateAsync();
     await scope.ServiceProvider.GetRequiredService<GamesDbContext>().Database.MigrateAsync();
     await scope.ServiceProvider.GetRequiredService<WalletDbContext>().Database.MigrateAsync();
 }

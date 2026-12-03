@@ -1,8 +1,8 @@
-<div class="app-shell">
+<div class="app-shell" [class.compact-navigation]="mode() === 'main' && compactNavigation()" [class.has-mobile-tabs]="mode() === 'main'">
   @if (expanded()) { <button class="nav-backdrop" type="button" aria-label="Close navigation" (click)="expanded.set(false)"></button> }
   <aside class="sidebar" [class.is-open]="expanded()">
     <a class="brand" [routerLink]="links()[0].path" aria-label="FCM home" (click)="expanded.set(false)">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> FCM
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> <span class="navigation-text">FCM</span>
     </a>
     <nav aria-label="Workspace">
       <p class="sidebar-label">{{mode() === 'main' ? 'YOUR SPACE' : mode() === 'demo' ? 'GAME SPACE' : mode() === 'super' ? 'ELEVATED ADMIN' : 'ADMIN CONSOLE'}}</p>
@@ -11,7 +11,7 @@
         <a [routerLink]="link.path" routerLinkActive #activeLink="routerLinkActive" [routerLinkActiveOptions]="{ exact: link.exact ?? false }"
           [class.active]="activeLink.isActive || (chats && onGroupTab())" [attr.aria-current]="activeLink.isActive || (chats && onGroupTab()) ? 'page' : null"
           [attr.aria-label]="chats ? chatsLabel() : null" (click)="expanded.set(false)">
-          <lucide-icon [img]="link.icon" [size]="19" /> {{link.label}}
+          <lucide-icon [img]="link.icon" [size]="19" /> <span class="navigation-text">{{link.label}}</span>
           @if (chats && realtime.unreadChats().total; as unread) { <span class="chat-count nav-chat-count" aria-hidden="true">{{unread > 99 ? '99+' : unread}}</span> }
         </a>
       }
@@ -21,7 +21,7 @@
         <p class="sidebar-label">ACCOUNT</p>
         @for (link of tools; track link.path) {
           <a [routerLink]="link.path" routerLinkActive="active" ariaCurrentWhenActive="page" (click)="expanded.set(false)">
-            <lucide-icon [img]="link.icon" [size]="19" /> {{link.label}}
+            <lucide-icon [img]="link.icon" [size]="19" /> <span class="navigation-text">{{link.label}}</span>
           </a>
         }
       </nav>
@@ -35,6 +35,10 @@
         <lucide-icon [img]="icons.Menu" />
       </button>
       @if (mode() === 'main') {
+        <button class="icon-button desktop-nav-switch" type="button" [attr.aria-label]="compactNavigation() ? 'Expand sidebar' : 'Collapse sidebar'"
+          [attr.aria-expanded]="!compactNavigation()" (click)="compactNavigation.set(!compactNavigation())">
+          <lucide-icon [img]="icons.Menu" />
+        </button>
         <a class="search-button" routerLink="/app/search" aria-label="Find friends" aria-keyshortcuts="Control+K Meta+K">
           <lucide-icon [img]="icons.Search" [size]="19" /> <span>Find friends</span>
         </a>
@@ -111,5 +115,14 @@
       @if (mode() === 'main') { <fcm-location-preference /> }
       <router-outlet />
     </main>
+    @if (mode() === 'main') {
+      <nav class="mobile-tabs" aria-label="Quick navigation">
+        <a routerLink="/app" [attr.aria-current]="isCurrentSection('/app') ? 'page' : null">Home</a>
+        <a routerLink="/app/chats" [attr.aria-current]="isCurrentSection('/app/chats') ? 'page' : null" [attr.aria-label]="chatsLabel()">Chats</a>
+        <a routerLink="/app/games" [attr.aria-current]="isCurrentSection('/app/games') ? 'page' : null">Games</a>
+        <a routerLink="/app/explore" [attr.aria-current]="isCurrentSection('/app/explore') ? 'page' : null">Explore</a>
+        <a routerLink="/app/profile" [attr.aria-current]="isCurrentSection('/app/profile') ? 'page' : null">Profile</a>
+      </nav>
+    }
   </div>
 </div>

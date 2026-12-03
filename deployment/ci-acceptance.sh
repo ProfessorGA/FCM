@@ -73,3 +73,6 @@ stop_api
 export Identity__RequireApproval=true Wallet__ChargeFeatures=true FCM_TEST_V2_APPROVAL=true
 start_api
 dotnet test FriendsPlatform.slnx -c Release --no-build --filter 'FullyQualifiedName~VerifiedApprovalChangesTheSameSession|FullyQualifiedName~RotatesTrustedMobileTokens|FullyQualifiedName~LimitedAccountsCanOpenAndFollow|FullyQualifiedName~BrowserPushReceipts'
+stop_api
+start_api
+dotnet test FriendsPlatform.slnx -c Release --no-build --filter 'FullyQualifiedName~FriendsCanReadExploreAndRsvp'

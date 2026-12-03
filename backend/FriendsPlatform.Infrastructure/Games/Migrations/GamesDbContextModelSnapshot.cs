@@ -91,7 +91,7 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                         new
                         {
                             Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000004"),
-                            MaxPlayers = 4,
+                            MaxPlayers = 10,
                             MinPlayers = 2,
                             Rules = "Everyone gets three general-knowledge questions. Earn one point per correct answer. The highest score wins.",
                             Slug = "friends-quiz",
@@ -101,7 +101,7 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                         new
                         {
                             Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000005"),
-                            MaxPlayers = 4,
+                            MaxPlayers = 10,
                             MinPlayers = 2,
                             Rules = "Guess the five-letter answer. You get six guesses each. Colors show exact and misplaced letters. The first correct guess wins.",
                             Slug = "word-puzzle",
@@ -187,6 +187,26 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                             Slug = "reaction-challenge",
                             SupportsSolo = true,
                             Title = "Reaction Challenge"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000014"),
+                            MaxPlayers = 10,
+                            MinPlayers = 2,
+                            Rules = "Match suit or face in either lane. Bridge swaps lane suits, Echo gives another play in the opposite lane, and Prism changes the active suit. Empty your hand to score Sparks. Reach 12 to win.",
+                            Slug = "wild-cards",
+                            SupportsSolo = true,
+                            Title = "FCM Wild Cards"
+                        },
+                        new
+                        {
+                            Id = new Guid("537fc273-6c17-4f6d-8ca7-000000000015"),
+                            MaxPlayers = 10,
+                            MinPlayers = 2,
+                            Rules = "Take turns drawing a secret word. The first correct guess earns two points, and the drawer earns one. Practice drawing three prompts on your own.",
+                            Slug = "draw-and-guess",
+                            SupportsSolo = true,
+                            Title = "Draw and Guess"
                         });
                 });
 

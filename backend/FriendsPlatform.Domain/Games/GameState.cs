@@ -18,14 +18,16 @@ public static class GameCatalog
     public const string Sudoku = "sudoku";
     public const string TypingChallenge = "typing-challenge";
     public const string ReactionChallenge = "reaction-challenge";
+    public const string WildCards = "wild-cards";
+    public const string DrawAndGuess = "draw-and-guess";
 
     public static IReadOnlyList<GameDefinition> All { get; } =
     [
         new(TicTacToe, "Tic-Tac-Toe", 2, 2, true, "Take turns placing a mark. Line up three marks horizontally, vertically or diagonally to win."),
         new(ConnectFour, "Connect Four", 2, 2, true, "Drop a piece into a column. The first player to connect four horizontally, vertically or diagonally wins."),
         new(MemoryMatch, "Memory Match", 2, 4, true, "Flip two cards. A match earns a point and another turn. Find the most of the eight pairs to win."),
-        new(FriendsQuiz, "Friends Quiz", 2, 4, true, "Everyone gets three general-knowledge questions. Earn one point per correct answer. The highest score wins."),
-        new(WordPuzzle, "Word Puzzle", 2, 4, true, "Guess the five-letter answer. You get six guesses each. Colors show exact and misplaced letters. The first correct guess wins."),
+        new(FriendsQuiz, "Friends Quiz", 2, 10, true, "Everyone gets three general-knowledge questions. Earn one point per correct answer. The highest score wins."),
+        new(WordPuzzle, "Word Puzzle", 2, 10, true, "Guess the five-letter answer. You get six guesses each. Colors show exact and misplaced letters. The first correct guess wins."),
         new(SnakesAndLadders, "Snakes and Ladders", 2, 4, true, "Roll to move, climb ladders and slide down snakes. Land exactly on square 100 to win."),
         new(Ludo, "Ludo", 2, 4, true, "Roll six to leave home. A six gives another turn. Capture on unprotected shared squares. Bring all four tokens home on exact rolls to win."),
         new(DiceSprint, "Dice Sprint", 2, 8, false, "Play three rounds. Roll one die to score its number, or roll two to score their sum. A one on either of two dice makes that roll worth zero. Highest total wins."),
@@ -33,7 +35,9 @@ public static class GameCatalog
         new(Checkers, "Checkers", 2, 2, true, "English draughts. Move diagonally and take every available jump in your chosen capture sequence. Reach the far row to crown a king. Win by leaving your opponent without a legal move."),
         new(Sudoku, "Sudoku", 1, 1, true, "Fill the board with one of each digit from 1 to 9 in every row, column, and box. Choose a difficulty, use notes to track possibilities, or reveal a hint. Play at your own pace."),
         new(TypingChallenge, "Typing Challenge", 2, 10, true, "Everyone sees the same passage when the countdown ends. Type it and submit before time expires. The most correct characters win, with corrected typing speed breaking ties."),
-        new(ReactionChallenge, "Reaction Challenge", 2, 10, true, "Wait for the random Go signal, then react once. Early presses are false starts. The fastest valid server-timed response wins.")
+        new(ReactionChallenge, "Reaction Challenge", 2, 10, true, "Wait for the random Go signal, then react once. Early presses are false starts. The fastest valid server-timed response wins."),
+        new(WildCards, "FCM Wild Cards", 2, 10, true, "Match suit or face in either lane. Bridge swaps lane suits, Echo gives another play in the opposite lane, and Prism changes the active suit. Empty your hand to score Sparks. Reach 12 to win."),
+        new(DrawAndGuess, "Draw and Guess", 2, 10, true, "Take turns drawing a secret word. The first correct guess earns two points, and the drawer earns one. Practice drawing three prompts on your own.")
     ];
 
     public static GameDefinition? Find(string? id) => All.SingleOrDefault(game => game.Id == id);
@@ -65,6 +69,8 @@ public sealed class GameState
     public SudokuPosition? Sudoku { get; set; }
     public TypingRound? Typing { get; set; }
     public ReactionRound? Reaction { get; set; }
+    public WildCardsRound? WildCards { get; set; }
+    public DrawingRound? Drawing { get; set; }
     public string? BoardResult { get; set; }
 }
 
@@ -154,4 +160,6 @@ public sealed record GameView(
     StrategyBoard? Strategy = null,
     SudokuBoard? Sudoku = null,
     TypingBoard? Typing = null,
-    ReactionBoard? Reaction = null);
+    ReactionBoard? Reaction = null,
+    WildCardsBoard? WildCards = null,
+    DrawingBoard? Drawing = null);

@@ -1,0 +1,98 @@
+<div class="community-layout">
+  <header class="page-head community-entry">
+    <div class="row row-spaced">
+      <div><h1>Planner</h1><p>Schedule get-togethers and see who’s coming.</p></div>
+      <button type="button" class="button button-primary" [disabled]="busy()" [attr.aria-expanded]="composing()" (click)="newPlan()">New plan</button>
+    </div>
+  </header>
+  @if (error()) { <p class="notice error" role="alert">{{error()}}</p> }
+  @if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
+  @if (composing()) {
+    <section class="card stack" aria-labelledby="planner-create">
+      <h2 id="planner-create">New plan</h2>
+      <form #form="ngForm" class="form-stack" (ngSubmit)="create()">
+        <label>Title<input name="title" [(ngModel)]="draft.title" minlength="3" maxlength="100" required></label>
+        <div class="community-fields">
+          <label>Category<select name="category" [(ngModel)]="draft.category">
+            @for (row of categories; track row.id) { <option [value]="row.id">{{row.label}}</option> }
+          </select></label>
+          <label>Start date and time (your local time)<input type="datetime-local" name="start" [(ngModel)]="draft.localTime" required></label>
+        </div>
+        <label>Details<textarea name="details" [(ngModel)]="draft.details" maxlength="2000" rows="3"></textarea></label>
+        <fieldset class="stack-tight community-invitations">
+          <legend>Invite friends ({{invited().length}} of 20)</legend>
+          @for (person of invitees(); track person.id) {
+            <label class="check-label"><input type="checkbox" [checked]="invited().includes(person.id)"
+              [disabled]="busy() || (invited().length >= 20 && !invited().includes(person.id))"
+              (change)="toggleGuest(person.id, $any($event.target).checked)"><span>{{person.displayName}}</span></label>
+          } @empty { @if (!busy()) { <p class="muted">No friends are currently available to invite.</p> } }
+        </fieldset>
+        <div class="row"><button type="submit" class="button button-primary" [disabled]="form.invalid || busy()">Create plan</button>
+          <button type="button" class="button" [disabled]="busy()" (click)="composing.set(false)">Close</button></div>
+      </form>
+    </section>
+  }
+
+  @if (selected(); as detail) {
+    @let plan = detail.event;
+    <section class="card stack community-entry" aria-labelledby="planner-detail">
+      <div class="row row-spaced"><h2 id="planner-detail">{{plan.title}}</h2>
+        <button type="button" class="button" [disabled]="busy()" (click)="close()">Close details</button></div>
+      <div class="row">
+        <time [attr.datetime]="plan.startsAt">{{plan.startsAt | date:'medium'}}</time>
+        <span class="pill">{{countdown(plan)}}</span>
+      </div>
+      <p class="muted">{{category(plan.category)}} · Planned by {{plan.owner.displayName}}</p>
+      @if (plan.details) { <p class="community-body">{{plan.details}}</p> }
+      @if (plan.own) {
+        <h3>Invited friends</h3>
+        <div class="divider-list">
+          @for (guest of detail.attendees; track guest.person.id) {
+            <div class="list-row row-spaced"><strong>{{guest.person.displayName}}</strong><span class="pill">{{replyLabel(guest.status)}}</span></div>
+          } @empty { <p class="muted">No available invitees.</p> }
+        </div>
+        @if (canRespond(plan)) {
+          @if (confirmCancel()) {
+            <div class="notice stack-tight"><p>Cancel this plan and notify invited friends?</p>
+              <div class="row"><button type="button" class="button button-danger" [disabled]="busy()" (click)="cancel(plan)">Confirm cancellation</button>
+                <button type="button" class="button" (click)="confirmCancel.set(false)">Keep plan</button></div>
+            </div>
+          } @else {
+            <div><button type="button" class="button button-danger" [disabled]="busy()" (click)="confirmCancel.set(true)">Cancel plan</button></div>
+          }
+        }
+      } @else {
+        @if (canRespond(plan)) {
+          <div class="row" role="group" aria-label="RSVP">
+            @for (reply of replies; track reply.id) {
+              <button type="button" class="button" [class.community-selected]="plan.rsvp === reply.id"
+                [attr.aria-pressed]="plan.rsvp === reply.id" [disabled]="busy()" (click)="respond(plan, reply.id)">{{reply.label}}</button>
+            }
+          </div>
+        } @else if (plan.rsvp) { <p class="muted">Your response was {{replyLabel(plan.rsvp)}}.</p> }
+      }
+    </section>
+  }
+
+  <nav class="tabs" aria-label="Planner views">
+    <button type="button" [class.active]="!older()" [attr.aria-pressed]="!older()" [disabled]="busy()" (click)="switchWindow(false)">Upcoming</button>
+    <button type="button" [class.active]="older()" [attr.aria-pressed]="older()" [disabled]="busy()" (click)="switchWindow(true)">Past &amp; cancelled</button>
+    <button type="button" [disabled]="busy()" (click)="refresh()">Refresh</button>
+  </nav>
+  <div class="stack" [attr.aria-busy]="busy()">
+    @for (plan of items(); track plan.id) {
+      <article class="card stack-tight community-entry">
+        <div class="row row-spaced">
+          <div><h2>{{plan.title}}</h2>
+            <p class="muted"><time [attr.datetime]="plan.startsAt">{{plan.startsAt | date:'medium'}}</time> · {{category(plan.category)}}</p></div>
+          <span class="pill">{{countdown(plan)}}</span>
+        </div>
+        <div class="row"><button type="button" class="button" [disabled]="busy()" (click)="open(plan.id)">View plan</button>
+          @if (plan.rsvp) { <span class="muted">{{replyLabel(plan.rsvp)}}</span> }</div>
+      </article>
+    } @empty {
+      @if (!busy() && !error()) { <p class="notice">{{older() ? 'No past or cancelled plans.' : 'No upcoming plans.'}}</p> }
+    }
+  </div>
+  @if (cursor()) { <div><button type="button" class="button" [disabled]="busy()" (click)="refresh(true)">Load more plans</button></div> }
+</div>

@@ -22,7 +22,21 @@ public static class GameRules
         new("What is Earth's largest land animal?", ["Giraffe", "Hippopotamus", "African elephant", "White rhinoceros"], 2),
         new("Which metal is liquid at ordinary room temperature?", ["Mercury", "Copper", "Iron", "Aluminium"], 0),
         new("How many strings does a standard violin have?", ["Five", "Six", "Eight", "Four"], 3),
-        new("What is the closest star to Earth?", ["Sirius", "The Sun", "Betelgeuse", "Alpha Centauri A"], 1)
+        new("What is the closest star to Earth?", ["Sirius", "The Sun", "Betelgeuse", "Alpha Centauri A"], 1),
+        new("Which of these numbers is prime?", ["21", "33", "39", "43"], 3),
+        new("What is the capital of Kenya?", ["Kisumu", "Nairobi", "Mombasa", "Nakuru"], 1),
+        new("What is the longest bone in the human body?", ["Femur", "Radius", "Tibia", "Ulna"], 0),
+        new("Which gas makes up most of Earth's atmosphere?", ["Oxygen", "Carbon dioxide", "Nitrogen", "Argon"], 2),
+        new("How many degrees are in a right angle?", ["45", "60", "90", "180"], 2),
+        new("Which country contains the ancient city of Petra?", ["Egypt", "Jordan", "Greece", "Oman"], 1),
+        new("Which unit measures electric current?", ["Ampere", "Watt", "Volt", "Ohm"], 0),
+        new("What is the name for a group of notes played together?", ["Tempo", "Bar", "Scale", "Chord"], 3),
+        new("How many grams are in one kilogram?", ["100", "1,000", "10,000", "100,000"], 1),
+        new("Which layer of Earth is liquid and surrounds the inner core?", ["Crust", "Mantle", "Outer core", "Lithosphere"], 2),
+        new("Which mammal can sustain powered flight?", ["Bat", "Flying squirrel", "Sugar glider", "Colugo"], 0),
+        new("Which shape has five sides?", ["Octagon", "Hexagon", "Heptagon", "Pentagon"], 3),
+        new("Which planet has the shortest year?", ["Venus", "Mercury", "Earth", "Mars"], 1),
+        new("What is the main ingredient in hummus?", ["Lentils", "Kidney beans", "Chickpeas", "Peas"], 2)
     ];
 
     private static readonly (string Word, string Clue)[] WordBank =
@@ -102,6 +116,12 @@ public static class GameRules
             case GameCatalog.ReactionChallenge:
                 state.Reaction = ReactionRules.Create(slots, random, createdAt ?? DateTimeOffset.UtcNow);
                 break;
+            case GameCatalog.WildCards:
+                state.WildCards = WildCardRules.Create(state, activeSlots, random);
+                break;
+            case GameCatalog.DrawAndGuess:
+                state.Drawing = DrawingRules.Create(slots, activeSlots.Count, random);
+                break;
         }
         return state;
     }
@@ -112,7 +132,7 @@ public static class GameRules
         DateTimeOffset? signalIssuedAt = null)
     {
         if (state.Complete) return "The game is complete.";
-        if (IsParallel(game) ? !activeSlots.Contains(actor) : state.TurnSlot != actor)
+        if (IsParallel(game) || game == GameCatalog.DrawAndGuess ? !activeSlots.Contains(actor) : state.TurnSlot != actor)
             return "Wait for your turn.";
 
         return game switch
@@ -127,6 +147,8 @@ public static class GameRules
             GameCatalog.Chess => ChessRules.Apply(state, move),
             GameCatalog.Checkers => CheckersRules.Apply(state, move),
             GameCatalog.Sudoku => SudokuRules.Apply(state, move, random),
+            GameCatalog.WildCards => WildCardRules.Apply(state, state.WildCards!, move, activeSlots, random),
+            GameCatalog.DrawAndGuess => DrawingRules.Apply(state, actor, move, activeSlots),
             GameCatalog.TypingChallenge => TypingRules.Apply(state, actor, move, activeSlots, receivedAt ?? DateTimeOffset.UtcNow),
             GameCatalog.ReactionChallenge => ReactionRules.Apply(state, actor, move, activeSlots,
                 receivedAt ?? DateTimeOffset.UtcNow, signalIssuedAt),
@@ -134,7 +156,7 @@ public static class GameRules
         };
     }
 
-    public static GameView View(string game, GameState state, DateTimeOffset? now = null) => game switch
+    public static GameView View(string game, GameState state, DateTimeOffset? now = null, int viewer = -1) => game switch
     {
         GameCatalog.TicTacToe or GameCatalog.ConnectFour => new(state.Scores, Board: state.Board),
         GameCatalog.MemoryMatch => new(state.Scores, Cards: state.Deck.Select<int, int?>(
@@ -155,6 +177,8 @@ public static class GameRules
         GameCatalog.Sudoku => new(state.Scores, Sudoku: SudokuRules.View(state.Sudoku!)),
         GameCatalog.TypingChallenge => new(state.Scores, Typing: TypingRules.View(state.Typing!, now ?? DateTimeOffset.UtcNow)),
         GameCatalog.ReactionChallenge => new(state.Scores, Reaction: new(state.Reaction!.Results.OfType<ReactionResult>().ToArray())),
+        GameCatalog.WildCards => new(state.Scores, WildCards: WildCardRules.View(state, state.WildCards!, viewer)),
+        GameCatalog.DrawAndGuess => new(state.Scores, Drawing: DrawingRules.View(state, viewer)),
         _ => new(state.Scores)
     };
 
@@ -192,6 +216,12 @@ public static class GameRules
             case GameCatalog.MemoryMatch:
                 state.Flipped.Clear();
                 break;
+            case GameCatalog.WildCards:
+                state.WildCards!.EchoLane = -1;
+                break;
+            case GameCatalog.DrawAndGuess:
+                DrawingRules.Next(state, activeSlots);
+                return;
             case GameCatalog.Ludo:
                 state.TurnAction = "roll";
                 state.Dice = null;
@@ -236,6 +266,7 @@ public static class GameRules
             GameCatalog.Ludo => new("roll"),
             GameCatalog.Chess => ChessRules.BotMove(state, random),
             GameCatalog.Checkers => CheckersRules.BotMove(state, random),
+            GameCatalog.WildCards => WildCardRules.BotMove(state.WildCards!, botSlot, random),
             _ => throw new InvalidOperationException("This game does not use an automated opponent.")
         };
     }

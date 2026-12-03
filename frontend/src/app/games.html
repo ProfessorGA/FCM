@@ -261,6 +261,14 @@
                 [mySlot]="active.mySlot" [players]="active.players" [complete]="active.status === 'complete'"
                 (react)="play('react')" />
             }
+            @if (state.wildCards; as cards) {
+              <fcm-wild-cards [round]="cards" [canPlay]="myTurn()" [complete]="active.status === 'complete'"
+                [players]="active.players" [score]="state.scores" (commitMove)="play($event.action, $event.index, $event.text)" />
+            }
+            @if (state.drawing; as board) {
+              <fcm-drawing-game [board]="board" [canAct]="myTurn()" [seat]="active.mySlot" [solo]="active.solo"
+                (move)="play($event.action, $event.index, $event.text)" />
+            }
             @switch (active.gameId) {
               @case ('dice-sprint') {
                 <section class="stack-tight" aria-label="Dice Sprint">
