@@ -28,7 +28,7 @@ On Windows x64, the [Visual Studio 2026 and VS Code setup](docs/deployment.md#wi
    docker compose exec api cat /var/fcm/mail/MESSAGE.eml
    ```
 
-Open the verification link from the message, then sign in. The development pickup adapter writes mail locally. It never sends mail to the test address. [Native .NET run instructions](docs/deployment.md#native-development)
+Open the verification link from the message, then sign in to check approval status. An Admin approves the account before Main or Demo access is available. The development pickup adapter writes mail to the local volume. [Native .NET run instructions](docs/deployment.md#native-development)
 
 ## Verify the build
 
@@ -45,4 +45,6 @@ Set `FCM_TEST_POSTGRES` to a disposable local PostgreSQL connection whose role c
 - [Data model, history, and retention](docs/data-model.md)
 - [Game rules](docs/game-rules.md)
 - [Requirements and verification matrix](docs/feature-traceability.md)
-- [Known limitations and remaining V1 work](docs/known-limitations.md)
+- [V2 upgrade and recovery](docs/v2-migration-plan.md)
+- [V2 release limitations](docs/v2-limitations.md)
+- [V1 baseline limitations](docs/known-limitations.md)
