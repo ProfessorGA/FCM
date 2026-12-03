@@ -1,0 +1,54 @@
+<section class="stack">
+  <header class="section-header">
+    <div>
+      <h1>{{staff ? 'Roadmap management' : 'What’s Next'}}</h1>
+      @if (!staff) { <p class="muted">Voice and video calls and screen sharing are on the longer-term roadmap.</p> }
+    </div>
+  </header>
+  @if (error()) { <p class="notice error" role="alert">{{error()}}</p> }
+  @if (feedback()) { <p class="notice" role="status">{{feedback()}}</p> }
+  <form class="panel stack-tight" #suggestion="ngForm" (ngSubmit)="submit()">
+    <h2>{{staff ? 'Add a roadmap item' : 'Suggest a feature'}}</h2>
+    <label>Title<input name="title" [(ngModel)]="title" required minlength="3" maxlength="100"></label>
+    <label>Details<textarea name="details" [(ngModel)]="details" required maxlength="1500" rows="3"></textarea></label>
+    @if (staff) {
+      <label>Audit reason<input name="reason" [(ngModel)]="reason" required minlength="12" maxlength="500"></label>
+    }
+    <div><button type="submit" class="button button-primary" [disabled]="busy() || suggestion.invalid">
+      {{staff ? 'Add item' : 'Submit suggestion'}}
+    </button></div>
+  </form>
+  @if (!ready() && busy()) { <p role="status">Loading roadmap…</p> }
+  @if (ready() && !items().length) { <p class="muted">No roadmap entries yet.</p> }
+  @for (item of items(); track item.id) {
+    <article class="panel stack-tight">
+      <div class="row row-spaced"><h2>{{item.title}}</h2><span class="pill">{{labels[item.status]}}</span></div>
+      <p class="break-word">{{item.details}}</p>
+      @if (item.releasedAt) { <p class="muted">Released {{item.releasedAt | date:'mediumDate'}}</p> }
+      @if (staff || item.status === 'planned' || item.status === 'in-progress' || item.status === 'released') {
+        <p class="muted" aria-live="polite">{{item.votes}} {{item.votes === 1 ? 'vote' : 'votes'}}</p>
+      }
+      @if (staff) {
+        @if (editing()?.id === item.id) {
+          <form class="stack-tight" #decision="ngForm" (ngSubmit)="decide(item)">
+            <label>Status<select name="status" [(ngModel)]="status">
+              @for (option of decisions; track option) { <option [value]="option">{{labels[option]}}</option> }
+            </select></label>
+            <label>Audit reason<input name="decisionReason" [(ngModel)]="decisionReason" required minlength="12" maxlength="500"></label>
+            <div class="row">
+              <button class="button button-primary" type="submit" [disabled]="busy() || decision.invalid">Save status</button>
+              <button class="button" type="button" (click)="editing.set(null)">Cancel</button>
+            </div>
+          </form>
+        } @else {
+          <div><button class="button" type="button" [disabled]="busy()" (click)="edit(item)">Change status</button></div>
+        }
+      } @else if (item.status === 'planned' || item.status === 'in-progress') {
+        <div><button class="button" type="button" [disabled]="busy()" [attr.aria-pressed]="item.voted" (click)="vote(item)">
+          {{item.voted ? 'Remove vote' : 'Vote'}}
+        </button></div>
+      }
+    </article>
+  }
+  @if (next()) { <div><button class="button" type="button" [disabled]="busy()" (click)="more()">Load more</button></div> }
+</section>

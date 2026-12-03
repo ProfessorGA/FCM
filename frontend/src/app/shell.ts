@@ -29,6 +29,7 @@ const mainTools = [
   { label: 'Creative Studio', path: '/app/studio', icon: Palette },
   { label: 'Daily challenges', path: '/app/challenges', icon: Sparkles },
   { label: 'Cosmetic shop', path: '/app/shop', icon: Coins },
+  { label: 'What’s Next', path: '/app/roadmap', icon: ListChecks },
   { label: 'Help & feedback', path: '/app/help', icon: CircleHelp },
 ];
 const demoNavigation = [
@@ -52,6 +53,7 @@ function adminNav(mode: Mode) {
       { label: 'Coin management', path: path + '/wallet', icon: Coins },
       { label: 'Group moderation', path: path + '/groups', icon: Globe2 },
       { label: 'Platform settings', path: path + '/settings', icon: Settings2 },
+      { label: 'Roadmap', path: path + '/roadmap', icon: ListChecks },
     ] : []),
     mode === 'super'
       ? { label: 'Audit log', path: path + '/audit', icon: LockKeyhole }

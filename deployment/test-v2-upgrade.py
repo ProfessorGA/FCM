@@ -1,0 +1,166 @@
+"""Verify an encrypted V1 fixture restore and a repeatable upgrade on loopback."""
+
+import argparse
+import base64
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import runpy
+import secrets
+import subprocess
+import tempfile
+import time
+from urllib.error import URLError
+from uuid import uuid4
+
+
+@contextmanager
+def api_process(dll, env, origin, log):
+    with log.open("wb") as stream:
+        with subprocess.Popen(["dotnet", str(dll)], cwd=dll.parent, env=env,
+                              stdout=stream, stderr=subprocess.STDOUT) as process:
+            try:
+                from urllib.request import urlopen
+                for _ in range(120):
+                    try:
+                        with urlopen(origin + "/api/v1/health/ready", timeout=1) as response:
+                            if response.status == 200:
+                                break
+                    except (URLError, TimeoutError):
+                        pass
+                    if process.poll() is not None:
+                        raise RuntimeError(f"Fixture API exited. See {log}")
+                    time.sleep(0.25)
+                else:
+                    raise RuntimeError(f"Fixture API did not become ready. See {log}")
+                yield
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=8)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+
+
+def pipe(producer, consumer, env, cwd):
+    with subprocess.Popen(producer, env=env, cwd=cwd, stdout=subprocess.PIPE) as source:
+        try:
+            subprocess.run(consumer, env=env, cwd=cwd, stdin=source.stdout, check=True)
+        finally:
+            source.stdout.close()
+        if source.wait() != 0:
+            raise RuntimeError("Could not complete fixture backup or restore.")
+
+
+def run(args, scratch):
+    smoke = runpy.run_path(str(Path(__file__).with_name("smoke-social.py")))
+    api, account = smoke["Api"], smoke["account"]
+    origin = f"http://localhost:{args.api_port}"
+    suffix = uuid4().hex[:10]
+    old_db, restored_db = f"fcm_v1_upgrade_{suffix}", f"fcm_v2_restore_{suffix}"
+    pg = Path(args.pg_bin).resolve()
+    admin_password = secrets.token_urlsafe(28)
+    key = lambda: base64.b64encode(secrets.token_bytes(32)).decode()
+    env = dict(os.environ)
+    for name in list(env):
+        if name.startswith(("PG", "Identity__", "Social__", "Wallet__", "Database__", "ConnectionStrings__", "ASPNETCORE_")):
+            del env[name]
+    env.update(
+        PGHOST="127.0.0.1", PGPORT=str(args.pg_port), PGUSER=args.pg_user,
+        ASPNETCORE_ENVIRONMENT="Development", ASPNETCORE_URLS=origin,
+        Logging__LogLevel__Default="Warning", Database__Migrate="true",
+        Identity__PublicUrl="http://localhost:4200", Identity__Email__Mode="Pickup",
+        Identity__Email__PickupPath=str(scratch / "mail"), Identity__DataKey=key(),
+        Social__DataKey=key(), Identity__Bootstrap__AdminUsername="fixtureadmin",
+        Identity__Bootstrap__AdminPassword=admin_password, Identity__Bootstrap__SuperUsername="fixturesuper",
+        Identity__Bootstrap__SuperPassword=secrets.token_urlsafe(28),
+        Identity__Bootstrap__SuperTotpSecret=base64.b32encode(secrets.token_bytes(20)).decode(),
+    )
+    def postgres(tool):
+        return str(pg / (tool + (".exe" if os.name == "nt" else "")))
+
+    def connection(database):
+        return f"Host=127.0.0.1;Port={args.pg_port};Username={args.pg_user};Database={database}"
+
+    created = []
+    try:
+        for database in (old_db, restored_db):
+            subprocess.run([postgres("createdb"), database], env=env, check=True)
+            created.append(database)
+        env["ConnectionStrings__Platform"] = connection(old_db)
+        alice, friend, admin = (api(origin) for _ in range(3))
+        password = f"Fixture-{secrets.token_urlsafe(26)}"
+        with api_process(args.baseline_api, env, origin, scratch / "v1.log"):
+            alice_id = account(alice, "fixturealice", password)
+            friend_id = account(friend, "fixturefriend", password)
+            admin.post("/admin/login", {"username": "fixtureadmin", "password": admin_password, "durationMinutes": 15}, 200)
+            for account_id in (alice_id, friend_id):
+                route = f"/admin/users/{account_id}"
+                review = admin.get(route + "/contact-review")
+                admin.request("PATCH", route, {"status": "approved", "reason": "Isolated upgrade fixture",
+                                               "reviewVersion": review["reviewVersion"]})
+            alice.request("PATCH", "/users/me", {"displayName": "Fixture Alice", "fullName": "Fixture Alice Name",
+                                                "discoverable": False, "requireTrustedHistory": False})
+            contact = alice.post("/friends/requests", {"username": "fixturefriend"}, 201)[1]
+            friend.request("PATCH", f"/friends/requests/{contact['id']}", {"action": "accept"}, (204,))
+            direct = alice.post("/conversations/direct", {"userId": friend_id}, 201)[1]
+            messages = f"/conversations/{direct['id']}/messages"
+            body = "V1 encrypted message preserved by the V2 fixture"
+            message = alice.post(messages, {"body": body, "clientOperationId": str(uuid4())}, 201)[1]
+            room = alice.post("/rooms", {"gameId": "tic-tac-toe", "solo": True}, 201)[1]
+            route = f"/rooms/{room['id']}"
+            alice.post(route + "/ready", {"ready": True}, 200)
+            room = alice.post(route + "/start", {}, 200)[1]
+            move = alice.post(route + "/moves", {"action": "place", "index": 4, "moveId": str(uuid4()),
+                                                "version": room["version"]}, 200)[1]
+            assert move["state"]["board"][4] == 0
+
+        gpg_home = scratch / "keys"
+        gpg_home.mkdir(mode=0o700)
+        gpg = [args.gpg, "--homedir", "./keys", "--batch"]
+        recipient = "upgrade-fixture@example.test"
+        subprocess.run([*gpg, "--pinentry-mode", "loopback", "--passphrase", "", "--quick-generate-key",
+                        recipient, "rsa2048", "encr", "1d"], env=env, cwd=scratch, check=True)
+        archive = "fixture.dump.gpg"
+        pipe([postgres("pg_dump"), "--format=custom", "--no-owner", "--no-acl", old_db],
+             [*gpg, "--yes", "--encrypt", "--recipient", recipient, "--output", archive], env, scratch)
+        pipe([*gpg, "--decrypt", archive],
+             [postgres("pg_restore"), "--dbname", restored_db, "--no-owner", "--no-acl",
+              "--exit-on-error", "--single-transaction"], env, scratch)
+        print("Encrypted V1 fixture backup restored into a separate database.", flush=True)
+
+        env["ConnectionStrings__Platform"] = connection(restored_db)
+        for _ in range(2):
+            with (scratch / "migration.log").open("ab") as stream:
+                subprocess.run(["dotnet", str(args.target_api), "--migrate"], cwd=args.target_api.parent,
+                               env=env, stdout=stream, stderr=subprocess.STDOUT, check=True)
+        env["Database__Migrate"] = "false"
+        with api_process(args.target_api, env, origin, scratch / "v2.log"):
+            assert alice.get("/auth/session")["status"] == "approved"
+            assert friend.get("/auth/session")["status"] == "approved"
+            profile = alice.get("/users/me")
+            assert profile["id"] == alice_id and profile["displayName"] == "Fixture Alice" and not profile["discoverable"]
+            assert friend.get("/friends")["friends"][0]["id"] == alice_id
+            saved = friend.get(messages)["items"]
+            assert any(item["id"] == message["id"] and item["body"] == body for item in saved)
+            assert alice.get(route)["state"]["board"] == move["state"]["board"]
+            assert alice.get("/wallet")["balance"] == friend.get("/wallet")["balance"] == 500
+        print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
+        print("Two migration passes produced one 500-coin joining credit per legacy approved account.")
+    finally:
+        for database in reversed(created):
+            subprocess.run([postgres("dropdb"), "--force", database], env=env, check=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline-api", type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--target-api", type=lambda value: Path(value).resolve(), required=True)
+    parser.add_argument("--pg-bin", default=".")
+    parser.add_argument("--pg-user", default="fcm")
+    parser.add_argument("--pg-port", type=int, required=True)
+    parser.add_argument("--api-port", type=int, default=5189)
+    parser.add_argument("--gpg", default="gpg")
+    with tempfile.TemporaryDirectory(prefix="fcm-v2-upgrade-") as temporary:
+        run(parser.parse_args(), Path(temporary))

@@ -57,6 +57,7 @@ export const routes: Routes = [
       { path: 'studio', loadComponent: () => import('./creative-studio').then(m => m.CreativeStudio) },
       { path: 'explore', loadComponent: () => import('./explore').then(m => m.Explore) },
       { path: 'planner', loadComponent: () => import('./planner').then(m => m.Planner) },
+      { path: 'roadmap', loadComponent: () => import('./roadmap').then(m => m.Roadmap) },
       ...['notifications', 'activity', 'privacy', 'devices', 'profile', 'appearance', 'notification-settings', 'blocked', 'help']
         .map(page => ({ path: page, data: { page }, loadComponent: () => import('./workspace').then(m => m.Workspace) })),
     ],
@@ -97,6 +98,7 @@ export const routes: Routes = [
       { path: 'tickets', data: { staff: true }, loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
       { path: 'privacy-requests', loadComponent: () => import('./erasure-review').then(m => m.ErasureReview) },
       { path: 'wallet', loadComponent: () => import('./wallet-admin').then(m => m.WalletAdminPage) },
+      { path: 'roadmap', data: { staff: true }, loadComponent: () => import('./roadmap').then(m => m.Roadmap) },
       { path: 'groups', loadComponent: () => import('./super-operations').then(m => m.GroupModeration) },
       { path: 'settings', loadComponent: () => import('./super-operations').then(m => m.PlatformSettings) },
       ...['users', 'support', 'health', 'profile', 'audit', 'games', 'admins'].map(page => ({

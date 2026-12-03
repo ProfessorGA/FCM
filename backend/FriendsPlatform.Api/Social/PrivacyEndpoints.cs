@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using FriendsPlatform.Api.Identity;
+using FriendsPlatform.Infrastructure.Community;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
@@ -31,7 +32,7 @@ internal static class PrivacyEndpoints
     }
 
     private static async Task<IResult> Export(ClaimsPrincipal user, string? before,
-        IdentityDbContext identity, SocialDbContext db, GamesDbContext games, WalletDbContext walletDb,
+        IdentityDbContext identity, SocialDbContext db, GamesDbContext games, WalletDbContext walletDb, CommunityDbContext community,
         IdentitySecrets secrets, SocialProtection protection, CancellationToken ct)
     {
         if (!SocialModule.ParseCursor(before, out var timestamp, out var cursorId))
@@ -118,6 +119,23 @@ internal static class PrivacyEndpoints
             .ToArrayAsync(ct);
         var experience = await walletDb.ExperienceEvents.AsNoTracking().Where(e => e.AccountId == own)
             .OrderByDescending(e => e.Day).Take(limit).Select(e => new { e.Day, e.Points }).ToArrayAsync(ct);
+        var posts = await community.Posts.AsNoTracking().Where(p => p.AuthorId == own)
+            .OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id).Take(limit).ToArrayAsync(ct);
+        var comments = await community.Comments.AsNoTracking().Where(c => c.AuthorId == own)
+            .OrderByDescending(c => c.CreatedAt).ThenByDescending(c => c.Id).Take(limit).ToArrayAsync(ct);
+        var reactions = await community.Reactions.AsNoTracking().Where(r => r.UserId == own)
+            .OrderBy(r => r.PostId).Take(limit).Select(r => new { r.PostId, r.Kind }).ToArrayAsync(ct);
+        var savedPosts = await community.Saves.AsNoTracking().Where(s => s.UserId == own)
+            .OrderBy(s => s.PostId).Take(limit).Select(s => s.PostId).ToArrayAsync(ct);
+        var plans = await community.Events.AsNoTracking().Where(e => e.OwnerId == own)
+            .OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Id).Take(limit).ToArrayAsync(ct);
+        var responses = await community.Guests.AsNoTracking().Where(g => g.UserId == own)
+            .OrderByDescending(g => g.RespondedAt).ThenBy(g => g.EventId).Take(limit)
+            .Select(g => new { g.EventId, g.Status, g.RespondedAt }).ToArrayAsync(ct);
+        var suggestions = await community.Roadmap.AsNoTracking().Where(r => r.AuthorId == own)
+            .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(limit).ToArrayAsync(ct);
+        var roadmapVotes = await community.RoadmapVotes.AsNoTracking().Where(r => r.UserId == own)
+            .OrderBy(r => r.ItemId).Take(limit).Select(r => r.ItemId).ToArrayAsync(ct);
 
         return Results.Ok(new
         {
@@ -138,6 +156,15 @@ internal static class PrivacyEndpoints
             }),
             Wallet = wallet, WalletLedger = walletLedger, DailyCoinClaims = dailyClaims,
             CosmeticPurchases = cosmeticPurchases, ChallengeAttempts = challengeAttempts, Experience = experience,
+            ExplorePosts = posts.Select(p => new { p.Id, p.Kind, p.Audience, p.CreatedAt, Body = protection.Decrypt(p.Body, p.Id) }),
+            ExploreComments = comments.Select(c => new { c.Id, c.PostId, c.CreatedAt, Body = protection.Decrypt(c.Body, c.Id) }),
+            ExploreReactions = reactions, SavedExplorePostIds = savedPosts,
+            PlannerEvents = plans.Select(p => new { p.Id, p.Category, p.CreatedAt, p.StartsAt, p.CancelledAt,
+                Title = protection.Decrypt(p.Title, p.Id), Details = protection.Decrypt(p.Details, p.Id) }),
+            PlannerResponses = responses,
+            RoadmapSuggestions = suggestions.Select(r => new { r.Id, r.Status, r.CreatedAt, r.ReleasedAt,
+                Title = protection.Decrypt(r.Title, r.Id), Details = protection.Decrypt(r.Details, r.Id) }),
+            RoadmapVoteIds = roadmapVotes,
             Messages = items, NextCursor = next,
             MetadataCategoryLimit = limit
         });
@@ -197,7 +224,7 @@ internal static class PrivacyEndpoints
     }
 
     private static async Task<IResult> Decide(HttpContext http, SocialDbContext db, SocialProtection protection,
-        IdentityDbContext identity, GamesDbContext games, IdentitySecrets secrets,
+        IdentityDbContext identity, GamesDbContext games, CommunityDbContext community, IdentitySecrets secrets,
         Guid id, DecisionInput input, CancellationToken ct)
     {
         var reason = (input.Reason ?? "").Trim();
@@ -220,7 +247,7 @@ internal static class PrivacyEndpoints
         var now = SocialModule.Now;
         if (next == "fulfilled")
         {
-            await Erase(request.UserId, identity, db, games, secrets, now, ct);
+            await Erase(request.UserId, identity, db, games, community, secrets, now, ct);
             http.Items[InvalidateSessions] = true;
         }
         request.Status = next;
@@ -230,15 +257,17 @@ internal static class PrivacyEndpoints
     }
 
     private static async Task Erase(Guid owner, IdentityDbContext identity, SocialDbContext db, GamesDbContext games,
-        IdentitySecrets secrets, DateTimeOffset now, CancellationToken ct)
+        CommunityDbContext community, IdentitySecrets secrets, DateTimeOffset now, CancellationToken ct)
     {
         var transaction = db.Database.CurrentTransaction?.GetDbTransaction()
             ?? throw new InvalidOperationException("Account data changes require a shared database transaction.");
         var connection = db.Database.GetDbConnection();
         identity.Database.SetDbConnection(connection);
         games.Database.SetDbConnection(connection);
+        community.Database.SetDbConnection(connection);
         await identity.Database.UseTransactionAsync(transaction, ct);
         await games.Database.UseTransactionAsync(transaction, ct);
+        await community.Database.UseTransactionAsync(transaction, ct);
 
         var accounts = await identity.Accounts.Where(a => a.OwnerId == owner && (a.Mode == "main" || a.Mode == "demo"))
             .OrderBy(a => a.Id).ToArrayAsync(ct);
@@ -345,6 +374,14 @@ internal static class PrivacyEndpoints
             .ExecuteUpdateAsync(p => p.SetProperty(a => a.Nickname, "Former player"), ct);
         await games.ResumeTickets.Where(t => t.OwnerId == owner).ExecuteDeleteAsync(ct);
         await games.Invitations.Where(i => ids.Contains(i.FromCredentialId) || ids.Contains(i.ToCredentialId)).ExecuteDeleteAsync(ct);
+        await community.Comments.Where(c => c.AuthorId == owner).ExecuteDeleteAsync(ct);
+        await community.Reactions.Where(r => r.UserId == owner).ExecuteDeleteAsync(ct);
+        await community.Saves.Where(s => s.UserId == owner).ExecuteDeleteAsync(ct);
+        await community.Guests.Where(g => g.UserId == owner).ExecuteDeleteAsync(ct);
+        await community.Posts.Where(p => p.AuthorId == owner).ExecuteDeleteAsync(ct);
+        await community.Events.Where(e => e.OwnerId == owner).ExecuteDeleteAsync(ct);
+        await community.RoadmapVotes.Where(v => v.UserId == owner).ExecuteDeleteAsync(ct);
+        await community.Roadmap.Where(r => r.AuthorId == owner).ExecuteDeleteAsync(ct);
     }
 
     private static async Task AppendAudit(SocialDbContext db, SocialProtection protection, PrivacyErasureRequest request,

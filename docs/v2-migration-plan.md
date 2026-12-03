@@ -16,3 +16,14 @@ Approved V1 accounts keep access even when no old verification timestamp exists.
 The default `Wallet__ChargeFeatures=true` enables the V2 text and match-entry debits. Set it to `false` only for a deliberate compatibility run with legacy clients or an emergency transition rollback. The wallet schema still migrates and preserves balances and its immutable ledger. `Wallet__RewardTimeZone` defaults to `Asia/Kolkata`.
 
 The Identity, Social, Games, Wallet and Community contexts each maintain their own migration history. For a repeat check, run `dotnet FriendsPlatform.Api.dll --migrate` twice against the same isolated database and compare wallet joining credits and migration IDs. Apply Social before Community because Explore and Planner read existing account, friendship and block records. Expired location cleanup runs through the existing `--maintenance` command. The [V2 limitations](v2-limitations.md) record manual gates.
+
+## Verified V1 upgrade
+
+On 3 December 2026, the test harness created records using the Release build of V1 commit `afbe8ac`, streamed a PostgreSQL dump into encryption, and restored the archive to a second disposable database. Two consecutive V2 migration runs preserved account IDs, live browser sessions, profile settings, a friendship, the original encrypted chat message, and a saved game board. Each restored approved account received one 500-coin joining credit. Both databases used local synthetic records. Production recovery and a browser service-worker upgrade still require operator verification.
+
+Build the V1 and V2 API projects in separate worktrees, then run the harness with the two Release DLL paths, PostgreSQL binaries, a disposable PostgreSQL server on loopback, and GnuPG. The test creates fresh databases with random names and removes them when it finishes.
+
+```sh
+python deployment/test-v2-upgrade.py --baseline-api /path/to/v1/FriendsPlatform.Api.dll \
+  --target-api /path/to/v2/FriendsPlatform.Api.dll --pg-bin /path/to/postgresql/bin --pg-port 55438
+```

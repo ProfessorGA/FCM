@@ -11,6 +11,8 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
     public DbSet<CommunitySave> Saves => Set<CommunitySave>();
     public DbSet<PlannerEvent> Events => Set<PlannerEvent>();
     public DbSet<PlannerGuest> Guests => Set<PlannerGuest>();
+    public DbSet<RoadmapItem> Roadmap => Set<RoadmapItem>();
+    public DbSet<RoadmapVote> RoadmapVotes => Set<RoadmapVote>();
     public DbSet<CommunityPerson> People => Set<CommunityPerson>();
     public DbSet<CommunityFriend> Friends => Set<CommunityFriend>();
     public DbSet<CommunityBlock> Blocks => Set<CommunityBlock>();
@@ -84,6 +86,20 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
             entry.HasKey(guest => new { guest.EventId, guest.UserId });
             entry.HasIndex(guest => guest.UserId);
             entry.Property(guest => guest.Status).HasMaxLength(12);
+        });
+        model.Entity<RoadmapItem>(entry =>
+        {
+            entry.ToTable("roadmap_items");
+            entry.Property(item => item.Status).HasMaxLength(16);
+            entry.HasIndex(item => new { item.CreatedAt, item.Id });
+            entry.HasIndex(item => new { item.AuthorId, item.OperationId }).IsUnique();
+        });
+        model.Entity<RoadmapVote>(entry =>
+        {
+            entry.ToTable("roadmap_votes");
+            entry.HasKey(vote => new { vote.ItemId, vote.UserId });
+            entry.HasIndex(vote => vote.UserId);
+            entry.HasOne<RoadmapItem>().WithMany().HasForeignKey(vote => vote.ItemId);
         });
     }
 }
@@ -173,4 +189,22 @@ public sealed class CommunityBlock
 {
     public Guid OwnerId { get; set; }
     public Guid BlockedId { get; set; }
+}
+
+public sealed class RoadmapItem
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid AuthorId { get; set; }
+    public Guid OperationId { get; set; }
+    public string Status { get; set; } = "submitted";
+    public byte[] Title { get; set; } = [];
+    public byte[] Details { get; set; } = [];
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ReleasedAt { get; set; }
+}
+
+public sealed class RoadmapVote
+{
+    public Guid ItemId { get; set; }
+    public Guid UserId { get; set; }
 }

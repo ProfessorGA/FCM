@@ -1,4 +1,5 @@
 using System.Net;
+using FriendsPlatform.Infrastructure.Community;
 using FriendsPlatform.Infrastructure.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -31,7 +32,7 @@ public sealed partial class IdentityHttpTests
             return account;
         }
 
-        await Member(author);
+        var creator = await Member(author);
         var reader = await Member(friend);
         var unrelated = await Member(outsider);
         var invitation = await Request(author, "/friends/requests", HttpMethod.Post, new { username = reader.Username }, HttpStatusCode.Created);
@@ -57,9 +58,62 @@ public sealed partial class IdentityHttpTests
         await Request(friend, $"/planner/events/{eventId}/rsvp", HttpMethod.Put, new { status = "going" }, HttpStatusCode.NoContent);
         var details = await Request(author, $"/planner/events/{eventId}");
         Assert.Contains(details.GetProperty("attendees").EnumerateArray(), row => row.GetProperty("status").GetString() == "going");
+        var creatorExport = await Request(author, "/privacy/export");
+        Assert.Equal(post.body, Assert.Single(creatorExport.GetProperty("explorePosts").EnumerateArray()).GetProperty("body").GetString());
+        Assert.Equal(plan.title, Assert.Single(creatorExport.GetProperty("plannerEvents").EnumerateArray()).GetProperty("title").GetString());
+        Assert.Empty(creatorExport.GetProperty("exploreComments").EnumerateArray());
+        var readerExport = await Request(friend, "/privacy/export");
+        Assert.Empty(readerExport.GetProperty("explorePosts").EnumerateArray());
+        Assert.Empty(readerExport.GetProperty("plannerEvents").EnumerateArray());
+        Assert.Equal("Synthetic friend reply", Assert.Single(readerExport.GetProperty("exploreComments").EnumerateArray()).GetProperty("body").GetString());
+        Assert.Equal("going", Assert.Single(readerExport.GetProperty("plannerResponses").EnumerateArray()).GetProperty("status").GetString());
         await Request(author, $"/friends/blocks/{reader.Id}", HttpMethod.Post, expected: HttpStatusCode.NoContent);
         await Request(friend, $"/planner/events/{eventId}", expected: HttpStatusCode.NotFound);
         await Request(friend, $"/explore/posts/{postId}/comments", expected: HttpStatusCode.NotFound);
         Assert.Empty((await Request(friend, "/explore/posts?saved=true")).GetProperty("items").EnumerateArray());
+
+        var suggestion = new { title = "Synthetic feature idea", details = "Plan next month's game night", operationId = Guid.NewGuid() };
+        var itemId = (await Request(author, "/roadmap", HttpMethod.Post, suggestion, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        Assert.Equal(itemId, (await Request(author, "/roadmap", HttpMethod.Post, suggestion)).GetProperty("id").GetGuid());
+        Assert.Empty((await Request(friend, "/roadmap")).GetProperty("items").EnumerateArray());
+        await Request(friend, $"/roadmap/{itemId}/vote", HttpMethod.Put, new { vote = true }, HttpStatusCode.NotFound);
+
+        var request = await Request(author, "/privacy/erasure-requests", HttpMethod.Post,
+            new { confirmation = "ERASE" }, HttpStatusCode.Created);
+        using var admin = Browser();
+        await Login(admin, TestSetting("ADMIN_USERNAME"), TestSetting("ADMIN_PASSWORD"), "/admin/login");
+        await Request(admin, "/super-admin/roadmap", expected: HttpStatusCode.Forbidden);
+        await Request(admin, "/admin/elevate", HttpMethod.Post, new
+        {
+            username = TestSetting("SUPER_USERNAME"), password = TestSetting("SUPER_PASSWORD"),
+            code = CurrentTotp(TestSetting("SUPER_TOTP"))
+        });
+        await Request(admin, $"/super-admin/roadmap/{itemId}", HttpMethod.Patch,
+            new { status = "planned", reason = "Include this fixture on the roadmap" }, HttpStatusCode.NoContent);
+        await Request(friend, $"/roadmap/{itemId}/vote", HttpMethod.Put, new { vote = true }, HttpStatusCode.NoContent);
+        await Request(friend, $"/roadmap/{itemId}/vote", HttpMethod.Put, new { vote = true }, HttpStatusCode.NoContent);
+        var listing = Assert.Single((await Request(friend, "/roadmap")).GetProperty("items").EnumerateArray());
+        Assert.Equal(1, listing.GetProperty("votes").GetInt32());
+        Assert.True(listing.GetProperty("voted").GetBoolean());
+        await Request(admin, $"/super-admin/roadmap/{itemId}", HttpMethod.Patch,
+            new { status = "released", reason = "Verify release timestamp in this fixture" }, HttpStatusCode.NoContent);
+        var released = Assert.Single((await Request(friend, "/roadmap")).GetProperty("items").EnumerateArray());
+        Assert.NotEmpty(released.GetProperty("releasedAt").GetString()!);
+        var audit = await Request(admin, "/super-admin/settings/audit");
+        Assert.True(audit.GetProperty("integrity").GetBoolean());
+        Assert.Contains(audit.GetProperty("items").EnumerateArray(), row =>
+            row.GetProperty("action").GetString() == "roadmap.released" && row.GetProperty("targetId").GetGuid() == itemId);
+        await Request(admin, $"/super-admin/privacy/erasure-requests/{request.GetProperty("id").GetGuid()}/decision",
+            HttpMethod.Post, new { action = "fulfill", reason = "Verify community erasure in an isolated fixture" }, HttpStatusCode.NoContent);
+        var communityOptions = new DbContextOptionsBuilder<CommunityDbContext>().UseNpgsql(TestSetting("DB")).Options;
+        await using var communityDb = new CommunityDbContext(communityOptions);
+        Assert.False(await communityDb.Posts.AnyAsync(p => p.AuthorId == creator.Id));
+        Assert.False(await communityDb.Comments.AnyAsync(c => c.PostId == postId));
+        Assert.False(await communityDb.Saves.AnyAsync(s => s.PostId == postId));
+        Assert.False(await communityDb.Events.AnyAsync(e => e.OwnerId == creator.Id));
+        Assert.False(await communityDb.Guests.AnyAsync(g => g.EventId == eventId));
+        Assert.False(await communityDb.Roadmap.AnyAsync(r => r.Id == itemId));
+        Assert.False(await communityDb.RoadmapVotes.AnyAsync(v => v.ItemId == itemId));
+        await Request(author, "/auth/session", expected: HttpStatusCode.Unauthorized);
     }
 }

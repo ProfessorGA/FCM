@@ -29,6 +29,11 @@ internal static class CommunityModule
             });
         ExploreEndpoints.Map(main.MapGroup("/explore").WithTags("Explore"));
         PlannerEndpoints.Map(main.MapGroup("/planner").WithTags("Planner"));
+        RoadmapEndpoints.Map(main.MapGroup("/roadmap").WithTags("Roadmap"),
+            endpoints.MapGroup("/api/v1/super-admin/roadmap").WithTags("Roadmap")
+                .RequireAuthorization(FcmIdentityPolicies.Super)
+                .RequireAuthorization(policy => policy.RequireClaim("permission", "settings.manage"))
+                .AddEndpointFilter<CommunityWrite>());
     }
 
     internal static IQueryable<CommunityPerson> ApprovedPeople(CommunityDbContext db) =>
@@ -44,13 +49,16 @@ internal static class CommunityModule
             friend.LeftId == viewer && friend.RightId == person.Id ||
             friend.RightId == viewer && friend.LeftId == person.Id));
 
-    internal static async Task CommitSocialRecords(CommunityDbContext db, Action<SocialDbContext> add, CancellationToken ct)
+    internal static Task CommitSocialRecords(CommunityDbContext db, Action<SocialDbContext> add, CancellationToken ct) =>
+        CommitSocialRecords(db, social => { add(social); return Task.CompletedTask; }, ct);
+
+    internal static async Task CommitSocialRecords(CommunityDbContext db, Func<SocialDbContext, Task> add, CancellationToken ct)
     {
         var options = new DbContextOptionsBuilder<SocialDbContext>().UseNpgsql(db.Database.GetDbConnection()).Options;
         await using var social = new SocialDbContext(options);
         var transaction = db.Database.CurrentTransaction ?? throw new InvalidOperationException("Community transaction missing.");
         await social.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
-        add(social);
+        await add(social);
         await social.SaveChangesAsync(ct);
     }
 }

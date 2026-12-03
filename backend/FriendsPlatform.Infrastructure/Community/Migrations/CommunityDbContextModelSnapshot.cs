@@ -269,6 +269,62 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.ToTable("planner_rsvps", "community");
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.RoadmapItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AuthorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("Details")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ReleasedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<byte[]>("Title")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuthorId", "OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("CreatedAt", "Id");
+
+                    b.ToTable("roadmap_items", "community");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.RoadmapVote", b =>
+                {
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ItemId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("roadmap_votes", "community");
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.CommunityComment", b =>
                 {
                     b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
@@ -301,6 +357,15 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.HasOne("FriendsPlatform.Infrastructure.Community.PlannerEvent", null)
                         .WithMany()
                         .HasForeignKey("EventId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.RoadmapVote", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.RoadmapItem", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
