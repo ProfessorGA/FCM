@@ -124,16 +124,26 @@ internal static class AnalyticsEndpoints
         var registered = await identity.Accounts.CountAsync(a => a.Mode == "main", ct);
         var optedIn = await identity.ConsentRecords.GroupBy(c => c.AccountId)
             .Select(g => g.OrderByDescending(c => c.RecordedAt).First().AnalyticsAccepted).ToArrayAsync(ct);
+        var since = DateOnly.FromDateTime(now.UtcDateTime.AddDays(-13));
+        var observed = await db.Database.SqlQuery<ObservedDayTotal>($"""
+            SELECT "Day", COUNT(*) AS "Accounts",
+                SUM((SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (upper(r) - lower(r)))), 0) FROM unnest("Connected") r))::bigint AS "ConnectedSeconds",
+                SUM((SELECT COALESCE(SUM(EXTRACT(EPOCH FROM (upper(r) - lower(r)))), 0) FROM unnest("Active") r))::bigint AS "ActiveSeconds"
+            FROM social.presence_days WHERE "Day" >= {since}
+            GROUP BY "Day" HAVING COUNT(*) >= 3 ORDER BY "Day" DESC
+            """).ToArrayAsync(ct);
         return Results.Ok(new
         {
             Devices = devices, RegisteredDevices = registeredDevices, PublicAreas = pages, Registered = registered, Verified = verified,
             Approved = await identity.Accounts.CountAsync(a => a.Mode == "main" && a.Status == "approved", ct),
             Pending = await identity.Accounts.CountAsync(a => a.Mode == "main" && a.Status == "pending", ct),
-            OptionalAnalyticsAccounts = optedIn.Count(a => a),
+            OptionalAnalyticsAccounts = optedIn.Count(a => a), ObservedPresence = observed,
             ActiveAccountsToday = await identity.Sessions.Where(s => s.CreatedAt >= start)
                 .Select(s => s.AccountId).Distinct().CountAsync(ct)
         });
     }
+
+    private sealed record ObservedDayTotal(DateOnly Day, long Accounts, long ConnectedSeconds, long ActiveSeconds);
 
     private static string CookieName(IHostEnvironment environment) =>
         environment.IsDevelopment() ? "fcm.guest-consent" : "__Host-fcm.guest-consent";

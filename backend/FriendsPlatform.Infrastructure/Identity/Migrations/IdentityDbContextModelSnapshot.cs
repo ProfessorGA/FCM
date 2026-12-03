@@ -190,6 +190,9 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.Property<bool>("AnalyticsAccepted")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("PresenceAnalyticsAccepted")
+                        .HasColumnType("boolean");
+
                     b.Property<DateTimeOffset>("RecordedAt")
                         .HasColumnType("timestamp with time zone");
 

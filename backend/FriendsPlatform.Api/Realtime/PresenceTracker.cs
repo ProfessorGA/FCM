@@ -6,20 +6,23 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FriendsPlatform.Api.Realtime;
 
-public sealed class PresenceTracker(TimeProvider clock)
+public sealed class PresenceTracker(TimeProvider clock, PresenceHistory? history = null)
 {
     private static readonly TimeSpan LeaseDuration = TimeSpan.FromSeconds(70);
     private readonly Lock gate = new();
     private readonly Dictionary<Guid, Dictionary<string, Lease>> users = [];
 
-    public string? Observe(Guid user, string connection, bool active)
+    public string? Observe(Guid user, string connection, bool active, bool visible = true)
     {
         lock (gate)
         {
             if (!users.TryGetValue(user, out var leases))
                 users[user] = leases = new();
+            var now = clock.GetUtcNow();
             var before = Aggregate(leases);
-            leases[connection] = new(active, clock.GetUtcNow() + LeaseDuration);
+            if (leases.TryGetValue(connection, out var last) && last.ExpiresAt >= now)
+                history?.Observe(user, last.ExpiresAt - LeaseDuration, now, last.Active && active);
+            leases[connection] = new(active, visible, now + LeaseDuration);
             var after = Aggregate(leases);
             return before != after ? after : null;
         }
@@ -32,7 +35,9 @@ public sealed class PresenceTracker(TimeProvider clock)
             if (!users.TryGetValue(user, out var leases))
                 return null;
             var before = Aggregate(leases);
-            leases.Remove(connection);
+            var now = clock.GetUtcNow();
+            if (leases.Remove(connection, out var last) && last.ExpiresAt >= now)
+                history?.Observe(user, last.ExpiresAt - LeaseDuration, now, active: false);
             var after = Aggregate(leases);
             if (leases.Count == 0)
                 users.Remove(user);
@@ -44,6 +49,24 @@ public sealed class PresenceTracker(TimeProvider clock)
     {
         lock (gate)
             return users.TryGetValue(user, out var leases) ? Aggregate(leases) : "offline";
+    }
+
+    internal (int Active, int Idle, int Background) Counts()
+    {
+        lock (gate)
+        {
+            int active = 0, idle = 0, background = 0;
+            var now = clock.GetUtcNow();
+            foreach (var leases in users.Values)
+            {
+                var current = leases.Values.Where(lease => lease.ExpiresAt > now).ToArray();
+                if (current.Length == 0) continue;
+                if (current.Any(lease => lease.Active)) active++;
+                else if (current.Any(lease => lease.Visible)) idle++;
+                else background++;
+            }
+            return (active, idle, background);
+        }
     }
 
     public (Guid User, string State)[] Expire()
@@ -70,7 +93,7 @@ public sealed class PresenceTracker(TimeProvider clock)
     private static string Aggregate(Dictionary<string, Lease> leases) =>
         leases.Count == 0 ? "offline" : leases.Values.Any(lease => lease.Active) ? "active" : "idle";
 
-    private sealed record Lease(bool Active, DateTimeOffset ExpiresAt);
+    private sealed record Lease(bool Active, bool Visible, DateTimeOffset ExpiresAt);
 }
 
 public sealed class PresencePeers(SocialDbContext social, IdentityDbContext identity, FcmAccountPolicy policy,

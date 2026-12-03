@@ -27,6 +27,8 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
     public DbSet<GuestActivityEntry> GuestActivity => Set<GuestActivityEntry>();
     public DbSet<ActivityEntry> Activity => Set<ActivityEntry>();
     public DbSet<ActivityAggregate> Aggregates => Set<ActivityAggregate>();
+    public DbSet<PresenceDay> ObservedPresence => Set<PresenceDay>();
+    public DbSet<PresenceMonth> PresenceTotals => Set<PresenceMonth>();
     public DbSet<UserReport> Reports => Set<UserReport>();
     public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
     public DbSet<SupportMessage> SupportMessages => Set<SupportMessage>();
@@ -46,6 +48,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
         model.HasDefaultSchema("social");
         SupportModels.Configure(model);
         ChatMediaModels.Configure(model);
+        PresenceDays.Configure(model);
         model.Entity<FriendRequest>(e =>
         {
             e.ToTable("friend_requests");

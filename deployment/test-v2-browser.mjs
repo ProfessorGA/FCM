@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout } from 'node:timers/promises';
@@ -56,6 +57,53 @@ async function signIn(page, user, password) {
   await page.getByLabel('Username', { exact: true }).fill(user);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+}
+
+async function verifyPresence(context, page) {
+  await page.close();
+  const { HubConnectionBuilder, HttpTransportType, LogLevel } =
+    createRequire(new URL('../frontend/package.json', import.meta.url))('@microsoft/signalr');
+  const cookies = (await context.cookies(api.origin)).map(cookie => cookie.name + '=' + cookie.value).join('; ');
+  const headers = { Cookie: cookies, Origin: origin };
+  const consent = enabled => context.request.put(api.origin + '/api/v1/privacy', {
+    headers, data: { analyticsAccepted: false, presenceAnalyticsAccepted: enabled },
+  });
+  const startHub = async () => {
+    const transport = new HubConnectionBuilder().withUrl(api.origin + '/hubs/realtime', {
+      skipNegotiation: true, transport: HttpTransportType.WebSockets, headers,
+    }).configureLogging(LogLevel.None).build();
+    await transport.start();
+    return transport;
+  };
+  const observations = async () => (await (await context.request.get(api.origin + '/api/v1/privacy/export', { headers })).json()).observedPresence;
+  assert.deepEqual(await observations(), []);
+  assert.equal((await consent(true)).status(), 200);
+  const [first, second] = await Promise.all([startHub(), startHub()]);
+  try {
+    const start = Date.now();
+    await first.invoke('ReportPresence', true, true);
+    await setTimeout(1300);
+    await second.invoke('ReportPresence', true, true);
+    await setTimeout(1800);
+    await first.invoke('ReportPresence', true, true);
+    await second.invoke('ReportPresence', true, true);
+    const window = Math.ceil((Date.now() - start) / 1000) + 1;
+    let report = [];
+    for (let attempt = 0; attempt < 30 && report.length === 0; attempt++) {
+      await setTimeout(1200);
+      report = await observations();
+    }
+    assert.equal(report.length, 1);
+    assert.ok(report[0].activeSeconds >= 2 && report[0].activeSeconds <= window);
+    assert.ok(report[0].connectedSeconds >= report[0].activeSeconds && report[0].connectedSeconds <= window);
+    assert.equal((await consent(false)).status(), 200);
+    await first.invoke('ReportPresence', true, true);
+    await setTimeout(1200);
+    await first.invoke('ReportPresence', true, true);
+    await setTimeout(31_000);
+    assert.deepEqual(await observations(), report);
+    console.log('Presence smoke verified separate consent, overlapping WebSocket intervals and opt-out.');
+  } finally { await Promise.all([first.stop(), second.stop()]); }
 }
 
 await new Promise((done, fail) => server.once('error', fail).listen(4297, '127.0.0.1', done));
@@ -150,5 +198,6 @@ try {
       await thread.getByText('An isolated browser recording', { exact: true }).waitFor();
       console.log('Playwright Chromium verified photo preparation and voice recording with a simulated capture device.');
     }
+    if (fixture.FCM_BROWSER_TEST_PRESENCE === 'true') await verifyPresence(mobile, phone);
   } finally { await browser.close(); }
 } finally { server.close(); }

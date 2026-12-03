@@ -164,7 +164,8 @@ def run(args, scratch):
                 browser_env = dict(os.environ, FCM_BROWSER_API=origin, FCM_BROWSER_MAIL=env["Identity__Email__PickupPath"],
                                    FCM_BROWSER_ADMIN_PASSWORD=admin_password, FCM_BROWSER_ASSETS=str(args.browser_assets),
                                    FCM_BROWSER_LEGACY_PASSWORD=password, FCM_BROWSER_LEGACY_CONVERSATION=direct["id"],
-                                   FCM_BROWSER_TEST_MEDIA="true" if args.test_media else "false")
+                                   FCM_BROWSER_TEST_MEDIA="true" if args.test_media else "false",
+                                   FCM_BROWSER_TEST_PRESENCE="true" if args.test_presence else "false")
                 subprocess.run(["node", str(Path(__file__).resolve().with_name("test-v2-browser.mjs"))],
                                env=browser_env, check=True)
         print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
@@ -185,6 +186,7 @@ if __name__ == "__main__":
     parser.add_argument("--gpg", default="gpg")
     parser.add_argument("--browser-assets", type=lambda value: Path(value).resolve())
     parser.add_argument("--test-media", action="store_true")
+    parser.add_argument("--test-presence", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     with tempfile.TemporaryDirectory(prefix="fcm-v2-upgrade-") as temporary:

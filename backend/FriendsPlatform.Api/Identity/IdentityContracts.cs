@@ -17,7 +17,7 @@ public sealed record DemoInput(string Username, string Password, string DisplayN
 public sealed record ProfileInput(string DisplayName, string FullName, bool Discoverable, bool? RequireTrustedHistory = null);
 public sealed record ContactReviewInput(string Email, string Phone);
 public sealed record EnrollDeviceInput(string Label);
-public sealed record PrivacyInput(bool AnalyticsAccepted);
+public sealed record PrivacyInput(bool AnalyticsAccepted, bool? PresenceAnalyticsAccepted = null);
 public sealed record AdminDecisionInput(string Status, string? Reason, int? SuspendMinutes = null, Guid? ReviewVersion = null);
 public sealed record AdminRevokeInput(string? Reason);
 

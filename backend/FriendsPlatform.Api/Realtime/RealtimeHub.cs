@@ -21,7 +21,7 @@ public sealed class RealtimeHub(
             return;
         Context.Items["presence-stamp"] = timestamp;
         var user = Context.User.Identity();
-        if (presence.Observe(user, Context.ConnectionId, visible && recentlyActive) != null)
+        if (presence.Observe(user, Context.ConnectionId, visible && recentlyActive, visible) != null)
             await peers.PublishAsync(user, Context.ConnectionAborted);
     }
 
@@ -101,7 +101,7 @@ public sealed class RealtimeHub(
         if (Context.User?.FindFirstValue("mode") == "main")
         {
             var user = Context.User.Identity();
-            if (presence.Observe(user, Context.ConnectionId, false) != null)
+            if (presence.Observe(user, Context.ConnectionId, false, visible: false) != null)
                 await peers.PublishAsync(user, Context.ConnectionAborted);
         }
         await base.OnConnectedAsync();

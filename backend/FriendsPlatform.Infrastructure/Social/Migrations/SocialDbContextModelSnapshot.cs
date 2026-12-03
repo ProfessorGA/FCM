@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
+using NpgsqlTypes;
 
 #nullable disable
 
@@ -725,6 +726,48 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         {
                             t.HasCheckConstraint("CK_platform_policy_singleton", "\"Id\" = 1");
                         });
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PresenceDay", b =>
+                {
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.PrimitiveCollection<NpgsqlRange<DateTime>[]>("Active")
+                        .IsRequired()
+                        .HasColumnType("tstzmultirange");
+
+                    b.PrimitiveCollection<NpgsqlRange<DateTime>[]>("Connected")
+                        .IsRequired()
+                        .HasColumnType("tstzmultirange");
+
+                    b.HasKey("UserId", "Day");
+
+                    b.HasIndex("Day");
+
+                    b.ToTable("presence_days", "social");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PresenceMonth", b =>
+                {
+                    b.Property<DateOnly>("Month")
+                        .HasColumnType("date");
+
+                    b.Property<long>("ActiveSeconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ConnectedSeconds")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("SampledAccountDays")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Month");
+
+                    b.ToTable("presence_months", "social");
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Social.PrivacyAuditEntry", b =>

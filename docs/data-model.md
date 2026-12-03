@@ -60,6 +60,8 @@ After affirmative consent, FCM records coarse public or registered area aliases 
 
 Durable database writes are separate from live invalidation and push. A worker can retry a committed invalidation after a restart or during a maintenance pass. A recorded Web Push provider response cannot establish that the device displayed a notification.
 
+Presence estimates have their own opt-in. The API measures between authenticated WebSocket reports and discards gaps longer than 70 seconds. Active time requires positive activity at both ends of an interval. PostgreSQL unions overlapping ranges from all tabs and devices, grouped by UTC day. Staff aggregate views require three distinct accounts in a day. Sensitive per-account totals are exported to the member and recorded in the audit log when viewed in an investigation. Maintenance removes daily rows older than 30 calendar days after rolling them into monthly totals without account IDs.
+
 ## Participant data rights and platform settings
 
 A Main account can export current profile information, consent, preferences, recent security-related metadata and game activity, and the text it authored. Each page contains up to 100 authored messages. Other participants' messages are excluded. The first page includes up to 100 records per additional category.

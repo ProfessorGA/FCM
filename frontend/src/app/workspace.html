@@ -195,6 +195,8 @@
           <section class="card stack"><h2>Analytics consent</h2><p class="muted">Essential security and service logs are used to operate FCM. Optional analytics cover visits and feature use within FCM.</p>
             <form class="stack" (ngSubmit)="savePrivacy()">
               <label class="check-label"><input type="checkbox" name="analytics" [(ngModel)]="current.analyticsAccepted"><span>Allow optional usage analytics</span></label>
+              <label class="check-label"><input type="checkbox" name="presenceAnalytics" [(ngModel)]="current.presenceAnalyticsAccepted"><span>Share sampled connection and activity time</span></label>
+              <p class="muted">FCM uses signals from open tabs to estimate connection and activity time within FCM. Elevated staff can review these estimates. Daily account records expire after 30 days.</p>
               <button class="button button-primary" type="submit" [disabled]="actionPending()">Save consent</button>
             </form>
           </section>

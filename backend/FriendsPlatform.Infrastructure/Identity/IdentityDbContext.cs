@@ -306,6 +306,7 @@ public sealed class IdentityConsent
     public Guid AccountId { get; set; }
     public int Version { get; set; }
     public bool AnalyticsAccepted { get; set; }
+    public bool PresenceAnalyticsAccepted { get; set; }
     public DateTimeOffset RecordedAt { get; set; }
 }
 

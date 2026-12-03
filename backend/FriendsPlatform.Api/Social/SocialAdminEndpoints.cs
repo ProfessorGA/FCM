@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using FriendsPlatform.Api.Identity;
+using FriendsPlatform.Api.Realtime;
 using FriendsPlatform.Domain.Games;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
@@ -26,10 +27,13 @@ internal static class SocialAdminEndpoints
         elevated.MapPatch("/support/{id:guid}", ResolveSupport).AddEndpointFilter<SocialWrite>();
     }
 
-    private static async Task<IResult> Overview(IdentityDbContext identity, SocialDbContext db, CancellationToken ct)
+    private static async Task<IResult> Overview(IdentityDbContext identity, SocialDbContext db, PresenceTracker presence, CancellationToken ct)
     {
         var today = new DateTimeOffset(DateTime.UtcNow.Date, TimeSpan.Zero);
-        var active = await identity.Sessions.Where(s => s.CreatedAt >= today).Select(s => s.AccountId).Distinct().CountAsync(ct);
+        var active = await identity.Sessions.Where(s => s.CreatedAt >= today &&
+                identity.Accounts.Any(a => a.Id == s.AccountId && a.Mode == "main"))
+            .Select(s => s.AccountId).Distinct().CountAsync(ct);
+        var live = presence.Counts();
         return Results.Ok(new
         {
             Users = await identity.Accounts.CountAsync(a => a.Mode == "main", ct),
@@ -37,7 +41,7 @@ internal static class SocialAdminEndpoints
             Conversations = await db.Conversations.CountAsync(ct),
             MessageCount = await db.Messages.CountAsync(ct),
             OpenReports = await db.Reports.CountAsync(r => r.Status == "open", ct),
-            ActiveToday = active
+            ActiveToday = active, Presence = new { live.Active, live.Idle, live.Background }
         });
     }
 
@@ -179,6 +183,7 @@ internal static class SocialAdminEndpoints
         var selected = tab ?? "overview";
         object items;
         object? profile = null;
+        object? observedPresence = null;
         switch (selected)
         {
             case "overview":
@@ -206,6 +211,7 @@ internal static class SocialAdminEndpoints
                     EndReason = s.RevokedAt is { } ended && ended < s.ExpiresAt ? (logoutSessions.Contains(s.Id) ? "Signed out" : "Unknown")
                         : s.ExpiresAt <= now ? "Expired" : null,
                     Status = s.RevokedAt is { } stop && stop < s.ExpiresAt ? "ended" : s.ExpiresAt <= now ? "expired" : "active",
+                    SessionSeconds = Math.Max(0, (long)(new[] { now, s.ExpiresAt, s.RevokedAt ?? now }.Min() - s.CreatedAt).TotalSeconds),
                     Location = target.Status == "erased" ? null : SignInLocation.Read(secrets, s.Id, s.SignInLocationCiphertext, s.CreatedAt, now) });
                 items = selected == "location" ? sessionViews.Where(x => x.Location is not null) : sessionViews;
                 break;
@@ -232,6 +238,10 @@ internal static class SocialAdminEndpoints
             case "activity":
                 items = await db.Activity.AsNoTracking().Where(a => a.UserId == id).OrderByDescending(a => a.CreatedAt).Take(50)
                     .Select(a => new { a.Id, a.Kind, a.CreatedAt }).ToArrayAsync(ct);
+                var since = DateOnly.FromDateTime(now.UtcDateTime.AddDays(-29));
+                observedPresence = (await db.ObservedPresence.AsNoTracking().Where(day => day.UserId == id && day.Day >= since)
+                    .OrderByDescending(day => day.Day).ToArrayAsync(ct))
+                    .Select(day => new { day.Day, day.ConnectedSeconds, day.ActiveSeconds });
                 break;
             case "security":
                 items = await identity.SecurityEvents.AsNoTracking().Where(s => s.AccountId == id).OrderByDescending(s => s.OccurredAt).Take(50)
@@ -266,7 +276,7 @@ internal static class SocialAdminEndpoints
         access.Audit(target.Id, "investigation." + selected,
             Guid.Parse(actor.FindFirstValue("session_id")!), actor.Identity());
         await identity.SaveChangesAsync(ct);
-        return Results.Ok(new { User = user, Tab = selected, Profile = profile, Items = items });
+        return Results.Ok(new { User = user, Tab = selected, Profile = profile, Items = items, ObservedPresence = observedPresence });
     }
 
     private static async Task<object> ConversationRecords(IdentityDbContext identity, SocialDbContext db,

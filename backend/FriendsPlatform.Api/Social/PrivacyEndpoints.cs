@@ -76,7 +76,7 @@ internal static class PrivacyEndpoints
             .Select(p => new { p.Theme, p.TabTitle, p.TabIcon, p.Compact, p.NotificationPreviews }).SingleOrDefaultAsync(ct);
         var consent = await identity.ConsentRecords.AsNoTracking().Where(c => c.AccountId == own)
             .OrderByDescending(c => c.RecordedAt).Take(limit)
-            .Select(c => new { c.RecordedAt, c.Version, c.AnalyticsAccepted }).ToArrayAsync(ct);
+            .Select(c => new { c.RecordedAt, c.Version, c.AnalyticsAccepted, c.PresenceAnalyticsAccepted }).ToArrayAsync(ct);
         var sessions = await identity.Sessions.AsNoTracking().Where(s => credentialIds.Contains(s.AccountId))
             .OrderByDescending(s => s.CreatedAt).Take(limit)
             .Select(s => new { s.Id, s.AccountId, s.DeviceLabel, s.CreatedAt, s.LastSeenAt, s.ExpiresAt, s.RevokedAt,
@@ -136,6 +136,9 @@ internal static class PrivacyEndpoints
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(limit).ToArrayAsync(ct);
         var roadmapVotes = await community.RoadmapVotes.AsNoTracking().Where(r => r.UserId == own)
             .OrderBy(r => r.ItemId).Take(limit).Select(r => r.ItemId).ToArrayAsync(ct);
+        var since = DateOnly.FromDateTime(now.UtcDateTime.AddDays(-29));
+        var observed = await db.ObservedPresence.AsNoTracking().Where(day => day.UserId == own && day.Day >= since)
+            .OrderByDescending(day => day.Day).ToArrayAsync(ct);
 
         return Results.Ok(new
         {
@@ -165,6 +168,7 @@ internal static class PrivacyEndpoints
             RoadmapSuggestions = suggestions.Select(r => new { r.Id, r.Status, r.CreatedAt, r.ReleasedAt,
                 Title = protection.Decrypt(r.Title, r.Id), Details = protection.Decrypt(r.Details, r.Id) }),
             RoadmapVoteIds = roadmapVotes,
+            ObservedPresence = observed.Select(day => new { day.Day, day.ConnectedSeconds, day.ActiveSeconds }),
             Messages = items, NextCursor = next,
             MetadataCategoryLimit = limit
         });
@@ -343,6 +347,7 @@ internal static class PrivacyEndpoints
         await db.SupportTickets.Where(ticket => ticket.OwnerId == owner).ExecuteDeleteAsync(ct);
         await db.DeliveryEvents.Where(e => e.UserId == owner).ExecuteDeleteAsync(ct);
         await db.Activity.Where(a => a.UserId == owner).ExecuteDeleteAsync(ct);
+        await db.ObservedPresence.Where(day => day.UserId == owner).ExecuteDeleteAsync(ct);
         await db.Reports.Where(r => r.ReporterId == owner)
             .ExecuteUpdateAsync(r => r.SetProperty(a => a.Details, Array.Empty<byte>()), ct);
 

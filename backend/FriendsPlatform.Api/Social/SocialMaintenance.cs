@@ -35,6 +35,23 @@ internal static class SocialMaintenance
             aggregate.EventCount += month.LongCount();
         }
         db.Activity.RemoveRange(old);
+        var today = DateOnly.FromDateTime(now.UtcDateTime);
+        var cutoffDay = today.AddDays(-29);
+        var closedDays = await db.ObservedPresence.Where(day => day.Day < cutoffDay).OrderBy(day => day.Day)
+            .Take(1000).ToArrayAsync(ct);
+        foreach (var month in closedDays.GroupBy(day => new DateOnly(day.Day.Year, day.Day.Month, 1)))
+        {
+            var total = await db.PresenceTotals.FindAsync([month.Key], ct);
+            if (total is null)
+            {
+                total = new PresenceMonth { Month = month.Key };
+                db.PresenceTotals.Add(total);
+            }
+            total.SampledAccountDays += month.LongCount();
+            total.ConnectedSeconds += month.Sum(day => day.ConnectedSeconds);
+            total.ActiveSeconds += month.Sum(day => day.ActiveSeconds);
+        }
+        db.ObservedPresence.RemoveRange(closedDays);
         var expiredGuests = db.Guests.Where(g => g.ExpiresAt < now).OrderBy(g => g.ExpiresAt).Take(1000);
         await expiredGuests.ExecuteDeleteAsync(ct);
         var staleEvents = db.DeliveryEvents.Where(e => e.CreatedAt < cutoff).OrderBy(e => e.Sequence).Take(1000);

@@ -29,7 +29,7 @@ interface Profile extends Person {
   fullName: string; email: string | null; status: string; discoverable: boolean; requireTrustedHistory?: boolean;
   contactEmail: string | null; contactPhone: string | null; contactSubmittedAt: string | null;
 }
-interface Privacy { version: string; essential: boolean; analyticsAccepted: boolean }
+interface Privacy { version: string; essential: boolean; analyticsAccepted: boolean; presenceAnalyticsAccepted?: boolean }
 interface Device { id: string; label: string; createdAt: string; isCurrent: boolean }
 interface ActiveSession extends Device { lastSeenAt: string; expiresAt: string }
 interface SecurityEvent { id: string; kind: string; occurredAt: string }
@@ -277,7 +277,9 @@ export class Workspace {
     const value = this.privacy();
     if (!value) return;
     await this.run(async () => {
-      const privacy = await this.api.put<Privacy>('/privacy', { analyticsAccepted: value.analyticsAccepted });
+      const privacy = await this.api.put<Privacy>('/privacy', {
+        analyticsAccepted: value.analyticsAccepted, presenceAnalyticsAccepted: value.presenceAnalyticsAccepted ?? false,
+      });
       if (privacy) this.privacy.set(privacy);
       this.analytics.setRegisteredConsent(privacy?.analyticsAccepted ?? value.analyticsAccepted);
       this.feedback.set('Consent saved.');

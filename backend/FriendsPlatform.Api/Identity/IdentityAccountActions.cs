@@ -304,28 +304,32 @@ internal sealed class IdentityAccountActions(
 
     public async Task<IResult> PrivacyAsync(HttpContext context, CancellationToken ct)
     {
-        bool accepted = false;
+        IdentityConsent? consent = null;
         if (context.User.FindFirst("mode")?.Value == "main")
         {
             var id = IdentityActions.ReadId(context);
-            accepted = await db.ConsentRecords.AsNoTracking()
+            consent = await db.ConsentRecords.AsNoTracking()
                 .Where(c => c.AccountId == id && c.Version == IdentityActions.ConsentVersion)
                 .OrderByDescending(c => c.RecordedAt).ThenByDescending(c => c.Id)
-                .Select(c => c.AnalyticsAccepted).FirstOrDefaultAsync(ct);
+                .FirstOrDefaultAsync(ct);
         }
-        return Results.Ok(PrivacyView(accepted));
+        return Results.Ok(PrivacyView(consent?.AnalyticsAccepted == true, consent?.PresenceAnalyticsAccepted == true));
     }
 
     public async Task<IResult> UpdatePrivacyAsync(PrivacyInput input, HttpContext context, CancellationToken ct)
     {
         var id = IdentityActions.ReadId(context);
+        var presence = input.PresenceAnalyticsAccepted ?? await db.ConsentRecords.AsNoTracking()
+            .Where(c => c.AccountId == id && c.Version == IdentityActions.ConsentVersion)
+            .OrderByDescending(c => c.RecordedAt).ThenByDescending(c => c.Id)
+            .Select(c => c.PresenceAnalyticsAccepted).FirstOrDefaultAsync(ct);
         db.ConsentRecords.Add(new IdentityConsent
         {
             AccountId = id, Version = IdentityActions.ConsentVersion, AnalyticsAccepted = input.AnalyticsAccepted,
-            RecordedAt = clock.GetUtcNow()
+            PresenceAnalyticsAccepted = presence, RecordedAt = clock.GetUtcNow()
         });
         await db.SaveChangesAsync(ct);
-        return Results.Ok(PrivacyView(input.AnalyticsAccepted));
+        return Results.Ok(PrivacyView(input.AnalyticsAccepted, presence));
     }
 
     private async Task<IResult> AddDeviceAsync(HttpContext context, IdentitySession session, Guid account,
@@ -370,11 +374,12 @@ internal sealed class IdentityAccountActions(
         account.Status, account.Discoverable, account.RequireTrustedHistory
     };
 
-    private static object PrivacyView(bool accepted) => new
+    private static object PrivacyView(bool accepted, bool presence) => new
     {
         version = IdentityActions.ConsentVersion,
         essential = true,
         analyticsAccepted = accepted,
+        presenceAnalyticsAccepted = presence,
         chatReviewDisclosure = IdentityActions.ChatDisclosure
     };
 }

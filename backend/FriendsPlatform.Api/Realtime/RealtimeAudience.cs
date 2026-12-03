@@ -190,6 +190,7 @@ internal static class RealtimeRegistration
 {
     internal static IServiceCollection AddFcmRealtime(this IServiceCollection services) =>
         services.AddSingleton<RealtimeAudience>().AddSingleton<PresenceTracker>()
+            .AddSingleton<PresenceHistory>().AddHostedService(sp => sp.GetRequiredService<PresenceHistory>())
             .AddScoped<PresencePeers>().AddHostedService<PresenceExpiry>();
 
     internal static RouteHandlerBuilder RevalidateRealtimeSessions(this RouteHandlerBuilder route) =>

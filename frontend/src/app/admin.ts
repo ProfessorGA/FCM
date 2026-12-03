@@ -10,7 +10,9 @@ import { PushHealth } from './push-diagnostics';
 
 interface AdminOverview {
   users: number; pending: number; conversations: number; messageCount: number; openReports: number; activeToday: number;
+  presence?: { active: number; idle: number; background: number };
 }
+interface ObservedDay { day: string; activeSeconds: number; connectedSeconds: number; accounts?: number }
 interface AdminUser {
   id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string | null; contactSubmittedAt?: string | null;
   createdAt?: string; suspendedUntil?: string | null;
@@ -37,6 +39,7 @@ interface AdminAnalytics {
   pending?: number;
   optionalAnalyticsAccounts: number;
   activeAccountsToday: number;
+  observedPresence?: ObservedDay[];
 }
 interface RoomAdmin { id: string; gameId: string; status: string; playerCount: number; updatedAt: string }
 interface ReviewMessage { id: string; senderName: string; body: string | null; createdAt: string; deletedAt: string | null }
@@ -46,10 +49,12 @@ interface InvestigationItem {
   lastMessageAt?: string; deviceLabel?: string; expiresAt?: string; lastSeenAt?: string;
   location?: (SignInLocation & { observedAt?: string | null }) | null;
   endedAt?: string; revokedAt?: string; endReason?: string; reason?: string; actorId?: string; nickname?: string; amount?: number;
+  sessionSeconds?: number;
 }
 interface Investigation {
   user: AdminUser; tab: string; items: InvestigationItem[];
   profile?: { fullName: string | null; email: string | null; phone: string | null; lastSignIn: string | null };
+  observedPresence?: ObservedDay[];
 }
 interface HealthMetric {
   area: string; count: number; clientErrors: number; serverErrors: number; recentSamples: number;
@@ -171,6 +176,14 @@ export class Admin {
   adminMayRevoke = false;
 
   constructor() {
+    if (this.page === 'overview') {
+      const refresh = setInterval(() => {
+        if (document.visibilityState === 'visible')
+          void this.api.get<AdminOverview>('/admin/overview')
+            .then(value => this.overview.set(value), () => undefined);
+      }, 20000);
+      this.destroyed.onDestroy(() => clearInterval(refresh));
+    }
     if (this.page === 'investigation') {
       const params = this.route.paramMap.subscribe(values => {
         const next = values.get('id');
@@ -489,6 +502,13 @@ export class Admin {
 
   mebibytes(bytes: number) {
     return (bytes / (1024 * 1024)).toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' MiB';
+  }
+
+  observedDuration(seconds: number) {
+    const minutes = Math.floor(seconds / 60);
+    if (!minutes) return seconds + ' s';
+    if (minutes < 60) return minutes + ' min';
+    return Math.floor(minutes / 60) + ' h ' + minutes % 60 + ' min';
   }
 
   private async loadUsers(after?: string | null) {
