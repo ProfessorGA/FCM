@@ -26,19 +26,23 @@ export Identity__Email__Mode=Pickup Identity__Email__PickupPath="$temp_dir/mail"
 export Identity__RequireApproval=false
 export Wallet__ChargeFeatures=false
 export Identity__Bootstrap__AdminUsername=fixtureadmin
-export Identity__Bootstrap__SuperUsername=fixturesuper
 export Identity__Bootstrap__AdminPassword="$(openssl rand -hex 24)"
-export Identity__Bootstrap__SuperPassword="$(openssl rand -hex 24)"
-export Identity__Bootstrap__SuperTotpSecret="$(python3 -c 'import base64,secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())')"
 
 export FCM_TEST_IDENTITY_URL=http://localhost:5186
 export FCM_TEST_IDENTITY_MAIL="$Identity__Email__PickupPath"
 export FCM_TEST_IDENTITY_DB="$ConnectionStrings__Platform"
 export FCM_TEST_IDENTITY_ADMIN_USERNAME="$Identity__Bootstrap__AdminUsername"
 export FCM_TEST_IDENTITY_ADMIN_PASSWORD="$Identity__Bootstrap__AdminPassword"
-export FCM_TEST_IDENTITY_SUPER_USERNAME="$Identity__Bootstrap__SuperUsername"
-export FCM_TEST_IDENTITY_SUPER_PASSWORD="$Identity__Bootstrap__SuperPassword"
-export FCM_TEST_IDENTITY_SUPER_TOTP="$Identity__Bootstrap__SuperTotpSecret"
+
+set_fixture_super() {
+  # Each suite uses a different authenticator so a previous suite cannot consume its current code.
+  export Identity__Bootstrap__SuperUsername="fixturesuper-$1"
+  export Identity__Bootstrap__SuperPassword="$(openssl rand -hex 24)"
+  export Identity__Bootstrap__SuperTotpSecret="$(python3 -c 'import base64,secrets; print(base64.b32encode(secrets.token_bytes(20)).decode())')"
+  export FCM_TEST_IDENTITY_SUPER_USERNAME="$Identity__Bootstrap__SuperUsername"
+  export FCM_TEST_IDENTITY_SUPER_PASSWORD="$Identity__Bootstrap__SuperPassword"
+  export FCM_TEST_IDENTITY_SUPER_TOTP="$Identity__Bootstrap__SuperTotpSecret"
+}
 
 start_api() {
   (
@@ -60,6 +64,7 @@ start_api() {
   exit 1
 }
 
+set_fixture_super legacy
 start_api
 dotnet test FriendsPlatform.slnx -c Release --no-build
 
@@ -71,8 +76,10 @@ python3 deployment/smoke-social.py --api "$FCM_TEST_IDENTITY_URL"
 # Reuse the upgraded fixture data under the V2 identity policy.
 stop_api
 export Identity__RequireApproval=true Wallet__ChargeFeatures=true FCM_TEST_V2_APPROVAL=true
+set_fixture_super identity
 start_api
 dotnet test FriendsPlatform.slnx -c Release --no-build --filter 'FullyQualifiedName~VerifiedApprovalChangesTheSameSession|FullyQualifiedName~RotatesTrustedMobileTokens|FullyQualifiedName~LimitedAccountsCanOpenAndFollow|FullyQualifiedName~BrowserPushReceipts'
 stop_api
+set_fixture_super community
 start_api
 dotnet test FriendsPlatform.slnx -c Release --no-build --filter 'FullyQualifiedName~FriendsCanReadExploreAndRsvp'
