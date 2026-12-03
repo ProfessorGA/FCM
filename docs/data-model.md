@@ -1,6 +1,6 @@
 # Data relationships and retention
 
-Identity, social, and games use three EF Core contexts on one PostgreSQL database. They keep migration history independently in `__IdentityMigrations`, `__SocialMigrations`, and `__GamesMigrations`. Same-context ownership uses foreign keys. The modules reference identity UUIDs across contexts and resolve permissions using the current authenticated account.
+Identity, Social, Games, Wallet and Community use separate EF Core contexts on one PostgreSQL database. Each keeps its own migration history. The modules reference identity UUIDs across contexts and resolve permissions using the current authenticated account.
 
 ```mermaid
 erDiagram
@@ -10,6 +10,7 @@ erDiagram
   USER_PASSKEY o|--o{ SESSION : authenticates
   IDENTITY_ACCOUNT o|--o{ PASSKEY_CHALLENGE : authorizes
   IDENTITY_ACCOUNT ||--o{ TRUSTED_DEVICE : enrolls
+  TRUSTED_DEVICE ||--o{ IDENTITY_REFRESH_TOKEN : rotates
   IDENTITY_ACCOUNT ||--o{ CONSENT_RECORD : records
   SESSION ||--o| ADMIN_ELEVATION : authorizes
   IDENTITY_ACCOUNT ||--o{ CONVERSATION_MEMBER : joins
@@ -26,6 +27,19 @@ erDiagram
   GAME_ROOM ||--o{ GAME_SNAPSHOT : records
   GAME_ROOM ||--o{ GAME_RESULT : scores
   GAME_PARTICIPANT ||--o{ RESUME_TICKET : transfers
+  IDENTITY_ACCOUNT ||--o| WALLET : owns
+  WALLET ||--o{ WALLET_LEDGER : records
+  WALLET ||--o{ DAILY_REWARD_CLAIM : grants
+  IDENTITY_ACCOUNT ||--o{ SUPPORT_THREAD : opens
+  SUPPORT_THREAD ||--o{ SUPPORT_MESSAGE : contains
+  IDENTITY_ACCOUNT ||--o{ COMMUNITY_POST : authors
+  COMMUNITY_POST ||--o{ COMMUNITY_COMMENT : receives
+  COMMUNITY_POST ||--o{ COMMUNITY_REACTION : receives
+  COMMUNITY_POST ||--o{ COMMUNITY_SAVE : kept_by
+  IDENTITY_ACCOUNT ||--o{ PLANNER_EVENT : plans
+  PLANNER_EVENT ||--o{ PLANNER_RSVP : receives
+  IDENTITY_ACCOUNT ||--o{ ROADMAP_ITEM : authors
+  ROADMAP_ITEM ||--o{ ROADMAP_VOTE : receives
 ```
 
 ## History
@@ -50,6 +64,8 @@ Durable database writes are separate from live invalidation and push. A worker c
 
 A Main account can export current profile information, consent, preferences, recent security-related metadata and game activity, and the text it authored. Each page contains up to 100 authored messages. Other participants' messages are excluded. The first page includes up to 100 records per additional category.
 
-An elevated reviewer can pause, release, decline or fulfill an erasure request with a recorded reason. Fulfillment uses one PostgreSQL transaction across identity, social and games tables. It deactivates the Main and Demo credentials, revokes active sessions, clears authenticators and direct profile data, removes text the requester authored, and preserves other participants' content. Message and account tombstones, selected safety evidence and append-only audit records preserve references and accountability. Backups, recipient copies and normal message expiry follow their respective lifecycle.
+An elevated reviewer can pause, release, decline or fulfill an erasure request with a recorded reason. Fulfillment uses one PostgreSQL transaction across Identity, Social, Games and Community. It deactivates the Main and Demo credentials, revokes active sessions, clears authenticators and direct profile data, and removes text the requester authored in chat. Message and account tombstones, selected safety evidence and append-only audit records preserve references and accountability. Explore, Planner and Roadmap erase the requester's authored records and personal interactions. Owned posts, events and suggestions are removed with their dependent comments, responses or votes. Backups, recipient copies and normal message expiry follow their respective lifecycle.
+
+Community content and support text use authenticated service-side encryption. Exports include the requester's posts, comments, saved post IDs, reactions, authored plans, RSVP status, suggestions and vote IDs within the first-page limits. Cross-module community changes and their associated notification or audit records use the same PostgreSQL transaction. Wallet history uses integer deltas and durable operation IDs for duplicate detection and balance reconciliation.
 
 Super Admin group archival keeps accessible history and disables new conversation activity. A transfer is required when changing an owner's role. Removing an owner promotes an eligible active member or archives the empty group. Changing the platform's retention default affects new groups that opt in to it. The global guest analytics setting pauses new guest collection when disabled.

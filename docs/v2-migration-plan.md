@@ -27,3 +27,5 @@ Build the V1 and V2 API projects in separate worktrees, then run the harness wit
 python deployment/test-v2-upgrade.py --baseline-api /path/to/v1/FriendsPlatform.Api.dll \
   --target-api /path/to/v2/FriendsPlatform.Api.dll --pg-bin /path/to/postgresql/bin --pg-port 55438
 ```
+
+To also run the Playwright smoke, build the Angular frontend and pass `--browser-assets frontend/dist/fcm/browser`. Install Playwright locally with a Chromium browser, or set `FCM_PLAYWRIGHT_MODULE` to the installed Playwright `index.mjs` and `FCM_CHROMIUM_PATH` to the installed Chrome or Chromium executable. The smoke uses a local HTTP frontend on port 4297 and verifies registration, restricted chat access, email pickup, approval, the roadmap, and navigation at a phone-sized viewport. Physical camera, microphone, installed PWA and Web Push checks remain separate.

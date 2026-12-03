@@ -77,6 +77,8 @@ def run(args, scratch):
         Identity__Bootstrap__SuperPassword=secrets.token_urlsafe(28),
         Identity__Bootstrap__SuperTotpSecret=base64.b32encode(secrets.token_bytes(20)).decode(),
     )
+    if args.browser_assets:
+        env["Frontend__Origins__0"] = "http://localhost:4297"
     def postgres(tool):
         return str(pg / (tool + (".exe" if os.name == "nt" else "")))
 
@@ -146,6 +148,12 @@ def run(args, scratch):
             assert any(item["id"] == message["id"] and item["body"] == body for item in saved)
             assert alice.get(route)["state"]["board"] == move["state"]["board"]
             assert alice.get("/wallet")["balance"] == friend.get("/wallet")["balance"] == 500
+            if args.browser_assets:
+                browser_env = dict(os.environ, FCM_BROWSER_API=origin, FCM_BROWSER_MAIL=env["Identity__Email__PickupPath"],
+                                   FCM_BROWSER_ADMIN_PASSWORD=admin_password, FCM_BROWSER_ASSETS=str(args.browser_assets),
+                                   FCM_BROWSER_LEGACY_PASSWORD=password)
+                subprocess.run(["node", str(Path(__file__).resolve().with_name("test-v2-browser.mjs"))],
+                               env=browser_env, check=True)
         print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
         print("Two migration passes produced one 500-coin joining credit per legacy approved account.")
     finally:
@@ -162,5 +170,6 @@ if __name__ == "__main__":
     parser.add_argument("--pg-port", type=int, required=True)
     parser.add_argument("--api-port", type=int, default=5189)
     parser.add_argument("--gpg", default="gpg")
+    parser.add_argument("--browser-assets", type=lambda value: Path(value).resolve())
     with tempfile.TemporaryDirectory(prefix="fcm-v2-upgrade-") as temporary:
         run(parser.parse_args(), Path(temporary))
