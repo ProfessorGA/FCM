@@ -9,7 +9,7 @@
 
 ## Limited accounts
 
-Set `Identity__RequireApproval=true` for V2 (the application default). Configure `Identity__PublicUrl` for the actual HTTPS frontend and the existing `Identity__Email__Mode`, `Identity__Email__From` and `Identity__Email__ApiKey` when using the HTTPS delivery adapter. Keep real values in the provider environment. Development may use pickup mode. When delivery is unavailable the signup flow reports the failure instead of granting unverified access.
+Set `Identity__RequireApproval=true` for V2 (the application default). Configure `Identity__PublicUrl` for the actual HTTPS frontend and `Identity__Email__Mode`, `Identity__Email__From` and `Identity__Email__ApiKey` for [Resend or Brevo](deployment.md#email-and-web-push). Keep real values in the provider environment. Development may use pickup mode. When delivery is unavailable the signup flow reports the failure instead of granting unverified access.
 
 Approved V1 accounts keep access even when no old verification timestamp exists. A pending legacy account can sign in to its limited status page and request email verification. If a legacy member also has a Demo credential, it remains linked and becomes usable once the Main account is approved.
 

@@ -2,7 +2,9 @@ using System.Data;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.Mail;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -30,6 +32,9 @@ public sealed class FcmEmailOptions
         if (string.Equals(Mode, "Resend", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrEmpty(ApiKey) && !string.IsNullOrWhiteSpace(From))
             IsResend = true;
+        if (string.Equals(Mode, "Brevo", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(ApiKey) && MailAddress.TryCreate(From, out var sender) && sender.Address == From)
+            IsBrevo = true;
         if (env.IsDevelopment() && string.Equals(Mode, "Pickup", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(PickupPath))
             IsPickup = true;
@@ -44,10 +49,49 @@ public sealed class FcmEmailOptions
     public string? PickupPath { get; }
     public Uri? PublicUrl { get; }
     public bool IsResend { get; }
+    public bool IsBrevo { get; }
+    public bool UsesProvider => IsResend || IsBrevo;
     public bool IsPickup { get; }
     public int RollingDayCap { get; }
     public int RollingMonthCap { get; }
-    public bool Available => PublicUrl is not null && (IsResend || IsPickup);
+    public bool Available => PublicUrl is not null && (UsesProvider || IsPickup);
+
+    internal HttpRequestMessage CreateProviderRequest(Guid id, string address, string subject, string content)
+    {
+        if (IsBrevo)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "smtp/email");
+            request.Headers.Add("api-key", ApiKey);
+            request.Content = JsonContent.Create(new
+            {
+                sender = new { email = From, name = "FCM" },
+                to = new[] { new { email = address } },
+                subject,
+                textContent = content,
+                headers = new { idempotencyKey = id.ToString("D") }
+            });
+            return request;
+        }
+
+        var resend = new HttpRequestMessage(HttpMethod.Post, "emails");
+        resend.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ApiKey);
+        resend.Headers.TryAddWithoutValidation("Idempotency-Key", $"fcm-identity/{id:N}");
+        resend.Content = JsonContent.Create(new { from = From, to = new[] { address }, subject, text = content });
+        return resend;
+    }
+
+    internal async Task<bool> AlreadyAccepted(HttpResponseMessage response, CancellationToken ct)
+    {
+        if (!IsBrevo || response.StatusCode != HttpStatusCode.BadRequest) return false;
+        try
+        {
+            var error = await response.Content.ReadFromJsonAsync<ProviderError>(ct);
+            return error?.Code == "duplicate_parameter";
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private sealed record ProviderError(string? Code);
 }
 
 public sealed class IdentityEmail(IdentityDbContext db, IdentitySecrets secrets, FcmEmailOptions options)
@@ -197,7 +241,17 @@ public sealed class IdentityEmailWorker(
                 return false;
 
             var hasReservation = message.ReservedAt is not null;
-            if (!hasReservation && options.IsResend)
+            if (options.IsBrevo && message.ReservedAt is DateTimeOffset reserved && reserved <= now.AddMinutes(-25))
+            {
+                message.CompletedAt = now;
+                message.RecipientCiphertext = null;
+                message.BodyCiphertext = null;
+                message.Version = Guid.NewGuid();
+                await db.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+                return true;
+            }
+            if (!hasReservation && options.UsesProvider)
             {
                 var day = now.AddDays(-1);
                 var month = now.AddDays(-31);
@@ -243,12 +297,10 @@ public sealed class IdentityEmailWorker(
         {
             try
             {
-                using var request = new HttpRequestMessage(HttpMethod.Post, "emails");
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", options.ApiKey);
-                request.Headers.TryAddWithoutValidation("Idempotency-Key", $"fcm-identity/{leased.Id:N}");
-                request.Content = JsonContent.Create(new { from = options.From, to = new[] { address }, subject = leased.Subject, text = content });
-                using var response = await clients.CreateClient("fcm-resend").SendAsync(request, cancellationToken);
-                delivered = response.IsSuccessStatusCode;
+                using var client = clients.CreateClient(options.IsBrevo ? "fcm-brevo" : "fcm-resend");
+                using var request = options.CreateProviderRequest(leased.Id, address, leased.Subject, content);
+                using var response = await client.SendAsync(request, cancellationToken);
+                delivered = response.IsSuccessStatusCode || await options.AlreadyAccepted(response, cancellationToken);
                 retry = delivered || response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.Conflict
                     || (int)response.StatusCode >= 500;
                 if (!delivered)

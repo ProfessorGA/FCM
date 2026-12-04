@@ -41,6 +41,11 @@ public static class FcmIdentityEndpoints
             client.BaseAddress = new Uri("https://api.resend.com/");
             client.Timeout = TimeSpan.FromSeconds(10);
         });
+        services.AddHttpClient("fcm-brevo", client =>
+        {
+            client.BaseAddress = new Uri("https://api.brevo.com/v3/");
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
 
         services.AddAuthentication(FcmAuthenticationHandler.SchemeName)
             .AddScheme<AuthenticationSchemeOptions, FcmAuthenticationHandler>(FcmAuthenticationHandler.SchemeName, _ => { });

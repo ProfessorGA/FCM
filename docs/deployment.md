@@ -63,7 +63,12 @@ The API authenticates from hashed, database-backed opaque session tokens. Accoun
 
 ## Email and Web Push
 
-V2 registration requires email verification before Admin approval. Configure a verified domain in Resend, set `Identity__Email__Mode=Resend`, and enter `Identity__Email__ApiKey` and `Identity__Email__From` in Render. Leave `Identity__RequireApproval=true` for V2. An unavailable email adapter blocks signup. Local development uses pickup files. Verify an actual hosted delivery and callback before inviting new users. [Resend pricing](https://resend.com/pricing), [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction)
+V2 registration requires email verification before Admin approval. Set `Identity__RequireApproval=true` and configure one of these HTTPS providers in Render.
+
+- With Resend, verify a sending domain, then set `Identity__Email__Mode=Resend`, `Identity__Email__From` to an address on that domain, and `Identity__Email__ApiKey` to the sending key. [Resend pricing](https://resend.com/pricing), [Resend domain verification](https://resend.com/docs/dashboard/domains/introduction)
+- With Brevo Free, enable transactional sending, verify the sender using its inbox, then set `Identity__Email__Mode=Brevo`, `Identity__Email__From` to the exact sender mailbox address, and `Identity__Email__ApiKey` to the API key. Brevo can replace a public-mailbox sender with its own authenticated address. The application caps reservations at 100 per rolling day and 3,000 per 31 days to leave room below Brevo's published 300 daily limit. [Brevo sender verification](https://help.brevo.com/hc/en-us/articles/208836149-Create-a-new-sender-From-name-and-From-email), [Brevo sender rewriting](https://help.brevo.com/hc/en-us/articles/14925263522578-Comply-with-Gmail-Yahoo-and-Microsoft-s-requirements-for-email-senders), [Brevo Free limits](https://help.brevo.com/hc/en-us/articles/208580669-FAQs-What-are-the-limits-of-the-Free-plan)
+
+An unavailable email adapter blocks signup. Local development uses pickup files. Confirm actual inbox delivery, the hosted verification callback and Admin approval with a test registration before inviting new users.
 
 For optional Web Push, generate a VAPID pair locally and enter `Push__Subject` (contact URI), `Push__PublicKey`, and `Push__PrivateKey` in Render. The browser prompts after an explicit user action. Payloads are generic. Support varies by browser and installation state. Browser or email delivery may be delayed until the API runs.
 

@@ -46,4 +46,4 @@ Provider terms were checked on 2 December 2026. The Neon announcement lists 1 GB
 
 Vercel Hobby is limited to personal noncommercial use. Render Free has an ephemeral disk, spins down after 15 idle minutes and provides 750 free instance hours per workspace per month. These can affect delivery and reconnect. [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Render Free](https://render.com/docs/free)
 
-Production email verification uses the existing HTTPS delivery adapter and requires a configured verified sender. With no available adapter, registration returns HTTP 503. Development pickup delivery writes local mail for isolated tests. [Resend sending limits](https://resend.com/docs/knowledge-base/account-quotas-and-limits)
+Production email verification uses Resend or Brevo over HTTPS and requires a configured verified sender. With no available adapter, registration returns HTTP 503. Development pickup delivery writes local mail for isolated tests. [Sender configuration and acceptance](deployment.md#email-and-web-push)
