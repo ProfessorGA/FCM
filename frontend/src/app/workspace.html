@@ -240,6 +240,9 @@
               @if (push.categories.support !== undefined) {
                 <label class="check-label"><input type="checkbox" name="supportPush" [(ngModel)]="push.categories.support"><span>Support ticket updates</span></label>
               }
+              @if (push.categories.planner !== undefined) {
+                <label class="check-label"><input type="checkbox" name="plannerPush" [(ngModel)]="push.categories.planner"><span>Planner invitations and reminders</span></label>
+              }
             }
             <label class="check-label"><input type="checkbox" name="previews" [(ngModel)]="current.notificationPreviews"><span>Allow sender or content in previews where available</span></label>
             <button class="button button-primary" type="submit" [disabled]="actionPending()">Save notification preferences</button>

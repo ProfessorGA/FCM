@@ -876,6 +876,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.Property<string>("Outcome")
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("PlannerEventId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset?>("ProviderAcceptedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -909,6 +912,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .HasColumnType("boolean");
 
                     b.Property<bool>("Messages")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("Planner")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("Support")

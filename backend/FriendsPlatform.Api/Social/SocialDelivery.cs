@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using FriendsPlatform.Api.Realtime;
+using FriendsPlatform.Infrastructure.Community;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.EntityFrameworkCore;
@@ -73,7 +74,8 @@ internal sealed class SocialDelivery(
                 }
             }
             await db.SaveChangesAsync(ct);
-            await push.DispatchAsync(db, scope.ServiceProvider.GetRequiredService<IdentityDbContext>(), protection, ct);
+            await push.DispatchAsync(db, scope.ServiceProvider.GetRequiredService<IdentityDbContext>(),
+                scope.ServiceProvider.GetRequiredService<CommunityDbContext>(), protection, ct);
             if (items.Length < batch)
                 return;
         }

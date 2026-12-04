@@ -3,7 +3,9 @@ using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using FriendsPlatform.Api.Community;
 using FriendsPlatform.Api.Identity;
+using FriendsPlatform.Infrastructure.Community;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.AspNetCore.WebUtilities;
@@ -36,7 +38,7 @@ internal static class PushEndpoints
             PublicKey = delivery.PublicKey,
             SubscriptionCount = await db.PushSubscriptions.CountAsync(s => s.UserId == user.Identity(), ct),
             Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true,
-                preference?.Messages ?? false, preference?.Support ?? true)
+                preference?.Messages ?? false, preference?.Support ?? true, preference?.Planner ?? false)
         });
     }
 
@@ -109,6 +111,7 @@ internal static class PushEndpoints
         preference.Groups = input.Groups;
         preference.Messages = input.Messages;
         if (input.Support is bool support) preference.Support = support;
+        if (input.Planner is bool planner) preference.Planner = planner;
         return Results.NoContent();
     }
 
@@ -168,7 +171,7 @@ internal static class PushEndpoints
 
     internal sealed record PushKeys(string? P256dh, string? Auth);
     internal sealed record PushInput(string? Endpoint, PushKeys? Keys);
-    private sealed record PushCategories(bool Friends, bool Groups, bool Messages, bool? Support = null);
+    private sealed record PushCategories(bool Friends, bool Groups, bool Messages, bool? Support = null, bool? Planner = null);
     private sealed record EndpointInput(string? Endpoint);
     private sealed record PushReceipt(Guid Id, string? Receipt);
 }
@@ -200,7 +203,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             || host.EndsWith(".notify.windows.com", StringComparison.Ordinal);
     }
 
-    internal async Task DispatchAsync(SocialDbContext db, IdentityDbContext identity, SocialProtection protection, CancellationToken ct)
+    internal async Task DispatchAsync(SocialDbContext db, IdentityDbContext identity, CommunityDbContext community,
+        SocialProtection protection, CancellationToken ct)
     {
         var vapid = Settings;
         if (vapid == null)
@@ -227,6 +231,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 "groups" => preference?.Groups != false,
                 "messages" => preference?.Messages == true,
                 "support" => preference?.Support != false,
+                "planner" or "plan-remind" => preference?.Planner == true,
                 "test" => true,
                 _ => false
             };
@@ -237,6 +242,9 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             if (allowed && job.ConversationId is Guid conversationId)
                 allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct)
                     && await ChatEndpoints.UnreadMessages(db, job.UserId, now).AnyAsync(message => message.ConversationId == conversationId, ct);
+            if (allowed && job.Category is ("planner" or "plan-remind"))
+                allowed = job.PlannerEventId is Guid eventId &&
+                    await PlannerEndpoints.CanReceivePush(community, job.UserId, eventId, job.Category == "plan-remind", now, ct);
             if (!allowed)
             {
                 job.SentAt = now;
@@ -257,6 +265,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             {
                 "messages" when job.ConversationId is Guid chatId => $"/app/chats/{chatId:D}",
                 "support" => "/account/support",
+                "planner" or "plan-remind" when job.PlannerEventId is Guid planId => $"/app/planner?event={planId:D}",
                 _ => "/app/notifications"
             };
             var payload = JsonSerializer.Serialize(new
@@ -269,10 +278,17 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                     {
                         "messages" => "You have a new chat message.",
                         "support" => "You have an update to a support ticket.",
+                        "planner" => "You have a Planner update.",
+                        "plan-remind" => "You have an upcoming plan.",
                         "test" => "Your FCM browser notification test arrived.",
                         _ => "You have a new notification."
                     },
-                    tag = job.ConversationId is Guid chat ? $"fcm-chat-{chat:N}" : job.Id.ToString("N"),
+                    tag = job.Category switch
+                    {
+                        "messages" when job.ConversationId is Guid chat => $"fcm-chat-{chat:N}",
+                        "planner" or "plan-remind" when job.PlannerEventId is Guid plan => $"fcm-planner-{plan:N}",
+                        _ => job.Id.ToString("N")
+                    },
                     data = new
                     {
                         onActionClick = new

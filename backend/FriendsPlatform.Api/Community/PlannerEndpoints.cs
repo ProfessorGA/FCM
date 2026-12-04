@@ -31,6 +31,12 @@ internal static class PlannerEndpoints
             db.Guests.Any(guest => guest.EventId == plan.Id && guest.UserId == viewer));
     }
 
+    internal static Task<bool> CanReceivePush(CommunityDbContext db, Guid viewer, Guid id, bool reminder,
+        DateTimeOffset now, CancellationToken ct) => Visible(db, viewer)
+        .AnyAsync(plan => plan.Id == id && plan.CancelledAt == null && plan.StartsAt > now &&
+            (!reminder || plan.OwnerId == viewer || db.Guests.Any(guest => guest.EventId == id && guest.UserId == viewer &&
+                (guest.Status == "going" || guest.Status == "maybe"))), ct);
+
     private static Task<PersonDto[]> People(CommunityDbContext db, Guid viewer, CancellationToken ct) =>
         CommunityModule.Friends(db, viewer).OrderBy(person => person.DisplayName).ThenBy(person => person.Id)
             .Take(100).Select(person => new PersonDto(person.Id, person.Username, person.DisplayName)).ToArrayAsync(ct);
@@ -264,15 +270,27 @@ internal static class PlannerEndpoints
     };
 
     internal static Task Notify(CommunityDbContext db, Guid[] recipients, Guid id, string kind,
-        DateTimeOffset now, CancellationToken ct) => CommunityModule.CommitSocialRecords(db, social =>
+        DateTimeOffset now, CancellationToken ct) => CommunityModule.CommitSocialRecords(db, async social =>
         {
-            foreach (var recipient in recipients.Distinct())
+            var unique = recipients.Distinct().ToArray();
+            foreach (var recipient in unique)
             {
                 social.Notifications.Add(new InboxNotification
                 {
                     UserId = recipient, Kind = kind, ReferenceId = id, CreatedAt = now
                 });
                 social.Enqueue(recipient, "NotificationCreated", now);
+            }
+            if (kind is "planner-invitation" or "planner-date-confirmed" or "planner-reminder")
+            {
+                var optedIn = await social.PushPreferences.Where(preference => preference.Planner && unique.Contains(preference.UserId))
+                    .Select(preference => preference.UserId).ToArrayAsync(ct);
+                foreach (var recipient in optedIn)
+                    social.PushQueue.Add(new PushJob
+                    {
+                        UserId = recipient, Category = kind == "planner-reminder" ? "plan-remind" : "planner",
+                        PlannerEventId = id, CreatedAt = now, NextAttemptAt = now
+                    });
             }
         }, ct);
 

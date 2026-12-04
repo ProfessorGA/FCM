@@ -159,6 +159,12 @@ def run(args, scratch):
             def sql(statement):
                 return subprocess.run([postgres("psql"), "-XAt", "-v", "ON_ERROR_STOP=1", "-d", restored_db,
                                        "-c", statement], env=env, check=True, capture_output=True, text=True).stdout.strip()
+            assert not alice.get("/notifications/push")["categories"]["planner"]
+            assert not friend.get("/notifications/push")["categories"]["planner"]
+            push_choices = {"friends": True, "groups": True, "messages": False}
+            friend.request("PUT", "/notifications/push/categories", {**push_choices, "planner": True}, (204,))
+            friend.request("PUT", "/notifications/push/categories", push_choices, (204,))
+            assert friend.get("/notifications/push")["categories"]["planner"]
             reminder = alice.post("/planner/events", {"title": "Isolated reminder test", "category": "gaming",
                 "startsAt": (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat(), "guests": [friend_id],
                 "operationId": str(uuid4()), "reminderMinutes": 15}, 201)[1]
@@ -173,6 +179,9 @@ def run(args, scratch):
                 messages_for_plan = [item for item in attendee.get("/notifications")
                                      if item["kind"] == "planner-reminder" and item["referenceId"] == reminder["id"]]
                 assert len(messages_for_plan) == 1, (label, len(messages_for_plan))
+            assert sql(f'''SELECT count(*), count(*) FILTER (WHERE "UserId" = '{UUID(friend_id)}'
+                              AND "Category" = 'plan-remind') FROM social.push_outbox
+                              WHERE "PlannerEventId" = '{event_key}' ''') == "2|1"
             if args.test_media:
                 media_test = runpy.run_path(str(Path(__file__).with_name("smoke-chat-media.py")))["run"]
                 media_test(api(origin), alice, friend, admin, direct["id"], scratch, args.ffmpeg, sql, maintain)
@@ -186,7 +195,7 @@ def run(args, scratch):
                                env=browser_env, check=True)
         print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
         print("Two migration passes produced one 500-coin joining credit per legacy approved account.")
-        print("A second maintenance pass preserved exactly one Planner reminder per eligible attendee.")
+        print("Repeated maintenance preserved one Planner reminder per eligible attendee and queued Web Push only for the opted-in guest.")
     finally:
         for database in reversed(created):
             subprocess.run([postgres("dropdb"), "--force", database], env=env, check=True)

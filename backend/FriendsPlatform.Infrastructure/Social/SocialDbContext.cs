@@ -448,11 +448,13 @@ public sealed class PushPreference
     public bool Groups { get; set; } = true;
     public bool Messages { get; set; }
     public bool Support { get; set; } = true;
+    public bool Planner { get; set; }
 }
 
 public sealed class PushJob
 {
     public Guid? ConversationId { get; set; }
+    public Guid? PlannerEventId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
     public string Category { get; set; } = "";
