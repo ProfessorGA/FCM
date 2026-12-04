@@ -1,12 +1,15 @@
 import { DatePipe } from '@angular/common';
-import { Component, inject, signal } from '@angular/core';
+import { Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, errorMessage, query } from './core';
 
 interface Person { id: string; username: string; displayName: string }
+interface PollChoice { id: string; label: string; votes: number; selected: boolean }
+interface InterestSpace { id: string; owner: Person; title: string; description: string; own: boolean }
 interface Post {
   id: string; author: Person; kind: string; audience: string; body: string; createdAt: string;
   own: boolean; saved: boolean; myReaction: string | null; commentCount: number; reactionCount: number;
+  expiresAt?: string | null; pollClosesAt?: string | null; poll?: PollChoice[];
 }
 interface Comment { id: string; author: Person; body: string; createdAt: string; own: boolean }
 interface Page<T> { items: T[]; nextCursor: string | null }
@@ -23,6 +26,7 @@ export class Explore {
   readonly kinds = [
     { id: 'moment', label: 'Moment' }, { id: 'joke', label: 'Joke' }, { id: 'fact', label: 'Fact' },
     { id: 'mini-blog', label: 'Mini blog' }, { id: 'memory', label: 'Memory' },
+    { id: 'poll', label: 'Poll' }, { id: 'story', label: '24-hour story' },
   ];
   readonly reactions = [
     { id: 'like', label: 'Like' }, { id: 'love', label: 'Love' }, { id: 'laugh', label: 'Laugh' },
@@ -30,6 +34,11 @@ export class Explore {
   readonly items = signal<Post[]>([]);
   readonly nextCursor = signal<string | null>(null);
   readonly savedOnly = signal(false);
+  readonly spaces = signal<InterestSpace[]>([]);
+  readonly spaceId = signal<string | null>(null);
+  readonly space = computed(() => this.spaces().find(item => item.id === this.spaceId()));
+  readonly spaceForm = signal(false);
+  readonly confirmArchive = signal(false);
   readonly busy = signal(false);
   readonly error = signal('');
   readonly message = signal('');
@@ -39,6 +48,9 @@ export class Explore {
   readonly reportPost = signal<string | null>(null);
   readonly deletePost = signal<string | null>(null);
   readonly draft = { body: '', audience: 'friends', kind: 'moment' };
+  pollOptions = ['', ''];
+  readonly spaceDraft = { title: '', description: '' };
+  private spaceOperation?: Operation;
   commentBody = '';
   reportReason = '';
   private draftOperation?: Operation;
@@ -51,6 +63,7 @@ export class Explore {
   setTab(saved: boolean) {
     return this.run(async () => {
       this.savedOnly.set(saved);
+      this.spaceId.set(null);
       this.thread.set(null);
       this.reportPost.set(null);
       this.deletePost.set(null);
@@ -58,19 +71,80 @@ export class Explore {
     });
   }
 
-  refresh(more = false) { return this.run(() => this.load(more ? this.nextCursor() : null)); }
+  refresh(more = false) {
+    return this.run(async () => {
+      if (!more) await this.loadSpaces();
+      if (this.spaceId() && !this.space()) this.spaceId.set(null);
+      await this.load(more ? this.nextCursor() : null);
+    });
+  }
+
+  selectSpace(id: string) {
+    return this.run(async () => {
+      this.spaceId.set(id);
+      this.savedOnly.set(false);
+      this.thread.set(null);
+      this.confirmArchive.set(false);
+      await this.load();
+    });
+  }
+
+  createSpace() {
+    return this.run(async () => {
+      const input = { title: this.spaceDraft.title.trim(), description: this.spaceDraft.description.trim() };
+      this.spaceOperation = this.operation(this.spaceOperation, JSON.stringify(input));
+      const created = await this.api.post<{ id: string }>('/explore/spaces', { ...input, operationId: this.spaceOperation.id });
+      this.spaceForm.set(false);
+      this.spaceDraft.title = this.spaceDraft.description = '';
+      this.spaceOperation = undefined;
+      this.spaceId.set(created.id);
+      this.savedOnly.set(false);
+      this.thread.set(null);
+      await this.loadSpaces();
+      await this.load();
+    });
+  }
+
+  archiveSpace(space: InterestSpace) {
+    return this.run(async () => {
+      await this.api.post('/explore/spaces/' + space.id + '/archive');
+      this.confirmArchive.set(false);
+      this.spaceId.set(null);
+      await this.loadSpaces();
+      await this.load();
+    });
+  }
 
   publish() {
     if (!this.draft.body.trim()) return;
     return this.run(async () => {
-      const input = { ...this.draft, body: this.draft.body.trim() };
+      const options = this.draft.kind === 'poll' ? this.pollOptions.map(option => option.trim()) : undefined;
+      const input = { ...this.draft, body: this.draft.body.trim(), options, spaceId: this.spaceId() };
       this.draftOperation = this.operation(this.draftOperation, JSON.stringify(input));
       await this.api.post('/explore/posts', { ...input, operationId: this.draftOperation.id });
       this.draftOperation = undefined;
       this.draft.body = '';
+      this.pollOptions = ['', ''];
       this.savedOnly.set(false);
       await this.load();
       this.message.set('Posted to Explore.');
+    });
+  }
+
+  addPollChoice() { if (this.pollOptions.length < 5) this.pollOptions.push(''); }
+
+  removePollChoice(index: number) { if (this.pollOptions.length > 2) this.pollOptions.splice(index, 1); }
+
+  isOpen(post: Post) { return !!post.pollClosesAt && new Date(post.pollClosesAt).getTime() > Date.now(); }
+
+  vote(post: Post, choice: PollChoice) {
+    return this.run(async () => {
+      const optionId = choice.selected ? null : choice.id;
+      await this.api.put(this.path(post) + '/vote', { optionId });
+      this.patchPost(post.id, item => ({ ...item, poll: item.poll?.map(option => ({
+        ...option, selected: option.id === optionId,
+        votes: option.votes + Number(option.id === optionId) - Number(option.selected),
+      })) }));
     });
   }
 
@@ -164,10 +238,14 @@ export class Explore {
   }
 
   private async load(before: string | null = null) {
-    const page = await this.api.get<Page<Post>>('/explore/posts' + query({ saved: this.savedOnly() ? 'true' : null, before }));
+    const page = await this.api.get<Page<Post>>('/explore/posts' + query({
+      saved: this.savedOnly() ? 'true' : null, space: this.spaceId(), before,
+    }));
     this.items.update(previous => before ? [...previous, ...page.items.filter(item => !previous.some(old => old.id === item.id))] : page.items);
     this.nextCursor.set(page.nextCursor);
   }
+
+  private async loadSpaces() { this.spaces.set(await this.api.get<InterestSpace[]>('/explore/spaces')); }
 
   private async loadComments(post: Post, before: string | null = null) {
     const page = await this.api.get<Page<Comment>>(this.path(post) + '/comments' + query({ before }));

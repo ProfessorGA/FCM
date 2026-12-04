@@ -12,7 +12,8 @@ namespace FriendsPlatform.Api.Community;
 internal static class CommunityModule
 {
     internal static void AddFcmCommunity(this IServiceCollection services, string connection) =>
-        services.AddDbContext<CommunityDbContext>(options => CommunityDbContext.Configure(options, connection));
+        services.AddDbContext<CommunityDbContext>(options => CommunityDbContext.Configure(options, connection))
+            .AddHostedService<PlannerReminders>();
 
     internal static void MapFcmCommunity(this IEndpointRouteBuilder endpoints)
     {

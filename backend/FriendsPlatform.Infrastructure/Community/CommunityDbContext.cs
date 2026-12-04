@@ -6,11 +6,15 @@ namespace FriendsPlatform.Infrastructure.Community;
 public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
     public DbSet<CommunityPost> Posts => Set<CommunityPost>();
+    public DbSet<InterestSpace> Spaces => Set<InterestSpace>();
     public DbSet<CommunityComment> Comments => Set<CommunityComment>();
     public DbSet<CommunityReaction> Reactions => Set<CommunityReaction>();
     public DbSet<CommunitySave> Saves => Set<CommunitySave>();
+    public DbSet<ExplorePollOption> PollOptions => Set<ExplorePollOption>();
+    public DbSet<ExplorePollVote> PollVotes => Set<ExplorePollVote>();
     public DbSet<PlannerEvent> Events => Set<PlannerEvent>();
     public DbSet<PlannerGuest> Guests => Set<PlannerGuest>();
+    public DbSet<PlannerDateVote> PlannerDateVotes => Set<PlannerDateVote>();
     public DbSet<RoadmapItem> Roadmap => Set<RoadmapItem>();
     public DbSet<RoadmapVote> RoadmapVotes => Set<RoadmapVote>();
     public DbSet<CommunityPerson> People => Set<CommunityPerson>();
@@ -44,9 +48,18 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
             entry.HasIndex(post => new { post.AuthorId, post.OperationId }).IsUnique();
             entry.HasIndex(post => new { post.CreatedAt, post.Id });
             entry.HasIndex(post => new { post.AuthorId, post.CreatedAt, post.Id });
+            entry.HasIndex(post => post.ExpiresAt).HasFilter("\"ExpiresAt\" IS NOT NULL");
+            entry.HasIndex(post => new { post.SpaceId, post.CreatedAt, post.Id });
+            entry.HasOne<InterestSpace>().WithMany().HasForeignKey(post => post.SpaceId).OnDelete(DeleteBehavior.Restrict);
             entry.Property(post => post.Kind).HasMaxLength(12);
             entry.Property(post => post.Audience).HasMaxLength(12);
             entry.Property(post => post.InitialAudience).HasMaxLength(12);
+        });
+        model.Entity<InterestSpace>(entry =>
+        {
+            entry.ToTable("interest_spaces");
+            entry.HasIndex(space => new { space.OwnerId, space.OperationId }).IsUnique();
+            entry.HasIndex(space => new { space.OwnerId, space.CreatedAt });
         });
         model.Entity<CommunityComment>(entry =>
         {
@@ -71,12 +84,26 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
             entry.HasKey(save => new { save.PostId, save.UserId });
             entry.HasIndex(save => save.UserId);
         });
+        model.Entity<ExplorePollOption>(entry =>
+        {
+            entry.ToTable("poll_options");
+            entry.HasIndex(option => new { option.PostId, option.Order }).IsUnique();
+            entry.HasOne<CommunityPost>().WithMany().HasForeignKey(option => option.PostId);
+        });
+        model.Entity<ExplorePollVote>(entry =>
+        {
+            entry.ToTable("poll_votes");
+            entry.HasKey(vote => new { vote.PostId, vote.UserId });
+            entry.HasIndex(vote => vote.UserId);
+            entry.HasOne<ExplorePollOption>().WithMany().HasForeignKey(vote => vote.OptionId);
+        });
         model.Entity<PlannerEvent>(entry =>
         {
             entry.ToTable("planner_events");
             entry.HasIndex(plan => new { plan.OwnerId, plan.OperationId }).IsUnique();
             entry.HasIndex(plan => new { plan.StartsAt, plan.Id });
             entry.HasIndex(plan => new { plan.OwnerId, plan.StartsAt });
+            entry.HasIndex(plan => plan.ReminderAt).HasFilter("\"ReminderAt\" IS NOT NULL AND \"ReminderSentAt\" IS NULL");
             entry.Property(plan => plan.Category).HasMaxLength(12);
         });
         model.Entity<PlannerGuest>(entry =>
@@ -86,6 +113,13 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
             entry.HasKey(guest => new { guest.EventId, guest.UserId });
             entry.HasIndex(guest => guest.UserId);
             entry.Property(guest => guest.Status).HasMaxLength(12);
+        });
+        model.Entity<PlannerDateVote>(entry =>
+        {
+            entry.ToTable("planner_date_votes");
+            entry.HasKey(vote => new { vote.EventId, vote.UserId });
+            entry.HasIndex(vote => vote.UserId);
+            entry.HasOne<PlannerGuest>().WithMany().HasForeignKey(vote => new { vote.EventId, vote.UserId });
         });
         model.Entity<RoadmapItem>(entry =>
         {
@@ -119,11 +153,24 @@ public sealed class CommunityPost
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid AuthorId { get; set; }
     public Guid OperationId { get; set; }
+    public Guid? SpaceId { get; set; }
     public string Kind { get; set; } = "";
     public string Audience { get; set; } = "";
     public string InitialAudience { get; set; } = "";
     public byte[] Body { get; set; } = [];
     public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ExpiresAt { get; set; }
+}
+
+public sealed class InterestSpace
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid OwnerId { get; set; }
+    public Guid OperationId { get; set; }
+    public byte[] Title { get; set; } = [];
+    public byte[] Description { get; set; } = [];
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ArchivedAt { get; set; }
 }
 
 public sealed class CommunityComment
@@ -149,6 +196,21 @@ public sealed class CommunitySave
     public Guid UserId { get; set; }
 }
 
+public sealed class ExplorePollOption
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid PostId { get; set; }
+    public int Order { get; set; }
+    public byte[] Label { get; set; } = [];
+}
+
+public sealed class ExplorePollVote
+{
+    public Guid PostId { get; set; }
+    public Guid UserId { get; set; }
+    public Guid OptionId { get; set; }
+}
+
 public sealed class PlannerEvent
 {
     public Guid Id { get; set; } = Guid.NewGuid();
@@ -160,6 +222,12 @@ public sealed class PlannerEvent
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset StartsAt { get; set; }
     public DateTimeOffset? CancelledAt { get; set; }
+    public DateTimeOffset? InitialStartsAt { get; set; }
+    public DateTimeOffset[] ProposedDates { get; set; } = [];
+    public DateTimeOffset? DateDecidedAt { get; set; }
+    public int? ReminderMinutes { get; set; }
+    public DateTimeOffset? ReminderAt { get; set; }
+    public DateTimeOffset? ReminderSentAt { get; set; }
 }
 
 public sealed class PlannerGuest
@@ -168,6 +236,13 @@ public sealed class PlannerGuest
     public Guid UserId { get; set; }
     public string Status { get; set; } = "invited";
     public DateTimeOffset? RespondedAt { get; set; }
+}
+
+public sealed class PlannerDateVote
+{
+    public Guid EventId { get; set; }
+    public Guid UserId { get; set; }
+    public DateTimeOffset Date { get; set; }
 }
 
 public sealed class CommunityPerson

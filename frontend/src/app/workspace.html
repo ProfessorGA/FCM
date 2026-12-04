@@ -116,6 +116,9 @@
               @if ((item.kind === 'support-reply' || item.kind === 'support-resolved') && item.referenceId) {
                 <a class="button" routerLink="/app/support" [queryParams]="{ ticket: item.referenceId }">Open ticket</a>
               }
+              @if (item.kind.startsWith('planner-') && item.referenceId) {
+                <a class="button" routerLink="/app/planner" [queryParams]="{ event: item.referenceId }">Open plan</a>
+              }
               @if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }
             </div>
           } @empty { @if (!realtime.unreadChats().total) { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> } }

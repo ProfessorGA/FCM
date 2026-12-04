@@ -67,9 +67,82 @@ public sealed partial class IdentityHttpTests
         Assert.Empty(readerExport.GetProperty("plannerEvents").EnumerateArray());
         Assert.Equal("Synthetic friend reply", Assert.Single(readerExport.GetProperty("exploreComments").EnumerateArray()).GetProperty("body").GetString());
         Assert.Equal("going", Assert.Single(readerExport.GetProperty("plannerResponses").EnumerateArray()).GetProperty("status").GetString());
+
+        var poll = new { body = "Which game should we try?", kind = "poll", audience = "friends",
+            operationId = Guid.NewGuid(), options = new[] { "Chess", "Draw and Guess" } };
+        var pollId = (await Request(author, "/explore/posts", HttpMethod.Post, poll, HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        await Request(author, "/explore/posts", HttpMethod.Post, poll with { options = new[] { "Chess", "chess" } }, HttpStatusCode.BadRequest);
+        await Request(author, "/explore/posts", HttpMethod.Post, poll with { options = new[] { "Chess", "Sudoku" } }, HttpStatusCode.Conflict);
+        async Task<System.Text.Json.JsonElement[]> Choices() =>
+            (await Request(friend, "/explore/posts")).GetProperty("items").EnumerateArray()
+                .Single(entry => entry.GetProperty("id").GetGuid() == pollId).GetProperty("poll").EnumerateArray().ToArray();
+        var choices = await Choices();
+        Assert.Equal("Chess", choices[0].GetProperty("label").GetString());
+        var vote = new { optionId = choices[0].GetProperty("id").GetGuid() };
+        await Request(outsider, $"/explore/posts/{pollId}/vote", HttpMethod.Put, vote, HttpStatusCode.NotFound);
+        await Request(friend, $"/explore/posts/{pollId}/vote", HttpMethod.Put, new { optionId = Guid.NewGuid() }, HttpStatusCode.BadRequest);
+        await Request(friend, $"/explore/posts/{pollId}/vote", HttpMethod.Put, vote, HttpStatusCode.NoContent);
+        await Request(friend, $"/explore/posts/{pollId}/vote", HttpMethod.Put, vote, HttpStatusCode.NoContent);
+        choices = await Choices();
+        Assert.Equal(1, choices[0].GetProperty("votes").GetInt32());
+        Assert.True(choices[0].GetProperty("selected").GetBoolean());
+        await Request(friend, $"/explore/posts/{pollId}/vote", HttpMethod.Put,
+            new { optionId = choices[1].GetProperty("id").GetGuid() }, HttpStatusCode.NoContent);
+        choices = await Choices();
+        Assert.Equal(0, choices[0].GetProperty("votes").GetInt32());
+        Assert.True(choices[1].GetProperty("selected").GetBoolean());
+
+        var storyId = (await Request(author, "/explore/posts", HttpMethod.Post,
+            new { body = "Timed fixture story", kind = "story", audience = "friends", operationId = Guid.NewGuid() },
+            HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        var stories = (await Request(friend, "/explore/posts")).GetProperty("items").EnumerateArray();
+        Assert.NotEmpty(stories.Single(entry => entry.GetProperty("id").GetGuid() == storyId).GetProperty("expiresAt").GetString()!);
+        var communityOptions = new DbContextOptionsBuilder<CommunityDbContext>().UseNpgsql(TestSetting("DB")).Options;
+        await using var communityDb = new CommunityDbContext(communityOptions);
+        await communityDb.Posts.Where(entry => entry.Id == storyId)
+            .ExecuteUpdateAsync(set => set.SetProperty(entry => entry.ExpiresAt, DateTimeOffset.UtcNow.AddMinutes(-1)));
+        await Request(friend, $"/explore/posts/{storyId}/comments", expected: HttpStatusCode.NotFound);
+
+        var possibleDates = new { title = "A date to decide", details = "Fixture only", category = "gaming",
+            startsAt = DateTimeOffset.UtcNow.AddDays(2), otherDates = new[] { DateTimeOffset.UtcNow.AddDays(3) },
+            guests = new[] { reader.Id }, operationId = Guid.NewGuid() };
+        var datePoll = (await Request(author, "/planner/events", HttpMethod.Post, possibleDates, HttpStatusCode.Created))
+            .GetProperty("id").GetGuid();
+        var pollDetails = await Request(friend, $"/planner/events/{datePoll}");
+        Assert.True(pollDetails.GetProperty("event").GetProperty("awaitingDate").GetBoolean());
+        var proposed = pollDetails.GetProperty("dateOptions").EnumerateArray().First().GetProperty("date").GetDateTimeOffset();
+        await Request(friend, $"/planner/events/{datePoll}/rsvp", HttpMethod.Put, new { status = "going" }, HttpStatusCode.Conflict);
+        await Request(outsider, $"/planner/events/{datePoll}/date-vote", HttpMethod.Put, new { date = proposed }, HttpStatusCode.NotFound);
+        await Request(friend, $"/planner/events/{datePoll}/choose-date", HttpMethod.Post, new { date = proposed }, HttpStatusCode.NotFound);
+        await Request(friend, $"/planner/events/{datePoll}/date-vote", HttpMethod.Put, new { date = proposed }, HttpStatusCode.NoContent);
+        pollDetails = await Request(author, $"/planner/events/{datePoll}");
+        Assert.Equal(1, pollDetails.GetProperty("dateOptions").EnumerateArray().First().GetProperty("votes").GetInt32());
+        await Request(author, $"/planner/events/{datePoll}/choose-date", HttpMethod.Post, new { date = proposed }, HttpStatusCode.NoContent);
+        var confirmed = (await Request(friend, $"/planner/events/{datePoll}")).GetProperty("event");
+        Assert.False(confirmed.GetProperty("awaitingDate").GetBoolean());
+        Assert.Equal(proposed, confirmed.GetProperty("startsAt").GetDateTimeOffset());
+        await Request(author, "/planner/events", HttpMethod.Post, possibleDates);
+        await Request(friend, $"/planner/events/{datePoll}/date-vote", HttpMethod.Put, new { date = proposed }, HttpStatusCode.Conflict);
+        Assert.Contains((await Request(friend, "/notifications")).EnumerateArray(), entry =>
+            entry.GetProperty("kind").GetString() == "planner-date-confirmed" && entry.GetProperty("referenceId").GetGuid() == datePoll);
+
+        var spaceId = (await Request(author, "/explore/spaces", HttpMethod.Post,
+            new { title = "Board game club", description = "Fixture space", operationId = Guid.NewGuid() },
+            HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        Assert.Contains((await Request(friend, "/explore/spaces")).EnumerateArray(), row => row.GetProperty("id").GetGuid() == spaceId);
+        Assert.Empty((await Request(outsider, "/explore/spaces")).EnumerateArray());
+        await Request(outsider, $"/explore/posts?space={spaceId}", expected: HttpStatusCode.NotFound);
+        var spacePost = (await Request(friend, "/explore/posts", HttpMethod.Post,
+            new { body = "In the fixture space", kind = "moment", audience = "friends", operationId = Guid.NewGuid(), spaceId },
+            HttpStatusCode.Created)).GetProperty("id").GetGuid();
+        Assert.Contains((await Request(author, $"/explore/posts?space={spaceId}")).GetProperty("items").EnumerateArray(),
+            row => row.GetProperty("id").GetGuid() == spacePost);
+        Assert.DoesNotContain((await Request(author, "/explore/posts")).GetProperty("items").EnumerateArray(),
+            row => row.GetProperty("id").GetGuid() == spacePost);
         await Request(author, $"/friends/blocks/{reader.Id}", HttpMethod.Post, expected: HttpStatusCode.NoContent);
         await Request(friend, $"/planner/events/{eventId}", expected: HttpStatusCode.NotFound);
         await Request(friend, $"/explore/posts/{postId}/comments", expected: HttpStatusCode.NotFound);
+        await Request(friend, $"/explore/posts?space={spaceId}", expected: HttpStatusCode.NotFound);
         Assert.Empty((await Request(friend, "/explore/posts?saved=true")).GetProperty("items").EnumerateArray());
 
         var suggestion = new { title = "Synthetic feature idea", details = "Plan next month's game night", operationId = Guid.NewGuid() };
@@ -105,8 +178,6 @@ public sealed partial class IdentityHttpTests
             row.GetProperty("action").GetString() == "roadmap.released" && row.GetProperty("targetId").GetGuid() == itemId);
         await Request(admin, $"/super-admin/privacy/erasure-requests/{request.GetProperty("id").GetGuid()}/decision",
             HttpMethod.Post, new { action = "fulfill", reason = "Verify community erasure in an isolated fixture" }, HttpStatusCode.NoContent);
-        var communityOptions = new DbContextOptionsBuilder<CommunityDbContext>().UseNpgsql(TestSetting("DB")).Options;
-        await using var communityDb = new CommunityDbContext(communityOptions);
         Assert.False(await communityDb.Posts.AnyAsync(p => p.AuthorId == creator.Id));
         Assert.False(await communityDb.Comments.AnyAsync(c => c.PostId == postId));
         Assert.False(await communityDb.Saves.AnyAsync(s => s.PostId == postId));
@@ -114,6 +185,12 @@ public sealed partial class IdentityHttpTests
         Assert.False(await communityDb.Guests.AnyAsync(g => g.EventId == eventId));
         Assert.False(await communityDb.Roadmap.AnyAsync(r => r.Id == itemId));
         Assert.False(await communityDb.RoadmapVotes.AnyAsync(v => v.ItemId == itemId));
+        Assert.False(await communityDb.PollOptions.AnyAsync(option => option.PostId == pollId));
+        Assert.False(await communityDb.PollVotes.AnyAsync(vote => vote.PostId == pollId));
+        Assert.False(await communityDb.Spaces.AnyAsync(space => space.Id == spaceId));
+        var retainedPost = await communityDb.Posts.AsNoTracking().SingleAsync(row => row.Id == spacePost);
+        Assert.Null(retainedPost.SpaceId);
+        Assert.Equal("private", retainedPost.Audience);
         await Request(author, "/auth/session", expected: HttpStatusCode.Unauthorized);
     }
 }

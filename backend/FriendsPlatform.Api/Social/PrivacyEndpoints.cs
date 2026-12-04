@@ -127,11 +127,20 @@ internal static class PrivacyEndpoints
             .OrderBy(r => r.PostId).Take(limit).Select(r => new { r.PostId, r.Kind }).ToArrayAsync(ct);
         var savedPosts = await community.Saves.AsNoTracking().Where(s => s.UserId == own)
             .OrderBy(s => s.PostId).Take(limit).Select(s => s.PostId).ToArrayAsync(ct);
+        var ownPollIds = posts.Where(post => post.Kind == "poll").Select(post => post.Id).ToArray();
+        var pollOptions = await community.PollOptions.AsNoTracking().Where(option => ownPollIds.Contains(option.PostId))
+            .OrderBy(option => option.PostId).ThenBy(option => option.Order).ToArrayAsync(ct);
+        var pollVotes = await community.PollVotes.AsNoTracking().Where(vote => vote.UserId == own).OrderBy(vote => vote.PostId)
+            .Take(limit).Select(vote => new { vote.PostId, vote.OptionId }).ToArrayAsync(ct);
+        var spaces = await community.Spaces.AsNoTracking().Where(space => space.OwnerId == own)
+            .OrderByDescending(space => space.CreatedAt).ThenByDescending(space => space.Id).Take(limit).ToArrayAsync(ct);
         var plans = await community.Events.AsNoTracking().Where(e => e.OwnerId == own)
             .OrderByDescending(e => e.CreatedAt).ThenByDescending(e => e.Id).Take(limit).ToArrayAsync(ct);
         var responses = await community.Guests.AsNoTracking().Where(g => g.UserId == own)
             .OrderByDescending(g => g.RespondedAt).ThenBy(g => g.EventId).Take(limit)
             .Select(g => new { g.EventId, g.Status, g.RespondedAt }).ToArrayAsync(ct);
+        var dateVotes = await community.PlannerDateVotes.AsNoTracking().Where(vote => vote.UserId == own)
+            .OrderBy(vote => vote.EventId).Take(limit).Select(vote => new { vote.EventId, vote.Date }).ToArrayAsync(ct);
         var suggestions = await community.Roadmap.AsNoTracking().Where(r => r.AuthorId == own)
             .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Take(limit).ToArrayAsync(ct);
         var roadmapVotes = await community.RoadmapVotes.AsNoTracking().Where(r => r.UserId == own)
@@ -162,9 +171,13 @@ internal static class PrivacyEndpoints
             ExplorePosts = posts.Select(p => new { p.Id, p.Kind, p.Audience, p.CreatedAt, Body = protection.Decrypt(p.Body, p.Id) }),
             ExploreComments = comments.Select(c => new { c.Id, c.PostId, c.CreatedAt, Body = protection.Decrypt(c.Body, c.Id) }),
             ExploreReactions = reactions, SavedExplorePostIds = savedPosts,
-            PlannerEvents = plans.Select(p => new { p.Id, p.Category, p.CreatedAt, p.StartsAt, p.CancelledAt,
+            ExplorePollOptions = pollOptions.Select(option => new { option.PostId, option.Id, Label = protection.Decrypt(option.Label, option.Id) }),
+            ExplorePollVotes = pollVotes,
+            ExploreSpaces = spaces.Select(space => new { space.Id, space.CreatedAt, space.ArchivedAt,
+                Title = protection.Decrypt(space.Title, space.Id), Description = protection.Decrypt(space.Description, space.Id) }),
+            PlannerEvents = plans.Select(p => new { p.Id, p.Category, p.CreatedAt, p.StartsAt, p.CancelledAt, p.ProposedDates, p.DateDecidedAt,
                 Title = protection.Decrypt(p.Title, p.Id), Details = protection.Decrypt(p.Details, p.Id) }),
-            PlannerResponses = responses,
+            PlannerResponses = responses, PlannerDateVotes = dateVotes,
             RoadmapSuggestions = suggestions.Select(r => new { r.Id, r.Status, r.CreatedAt, r.ReleasedAt,
                 Title = protection.Decrypt(r.Title, r.Id), Details = protection.Decrypt(r.Details, r.Id) }),
             RoadmapVoteIds = roadmapVotes,
@@ -384,8 +397,14 @@ internal static class PrivacyEndpoints
         await community.Comments.Where(c => c.AuthorId == owner).ExecuteDeleteAsync(ct);
         await community.Reactions.Where(r => r.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Saves.Where(s => s.UserId == owner).ExecuteDeleteAsync(ct);
+        await community.PollVotes.Where(v => v.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Guests.Where(g => g.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Posts.Where(p => p.AuthorId == owner).ExecuteDeleteAsync(ct);
+        var ownedSpaces = community.Spaces.Where(space => space.OwnerId == owner).Select(space => space.Id);
+        await community.Posts.Where(post => post.SpaceId != null && ownedSpaces.Contains(post.SpaceId.Value))
+            .ExecuteUpdateAsync(update => update.SetProperty(post => post.SpaceId, (Guid?)null)
+                .SetProperty(post => post.Audience, "private").SetProperty(post => post.InitialAudience, "private"), ct);
+        await community.Spaces.Where(space => space.OwnerId == owner).ExecuteDeleteAsync(ct);
         await community.Events.Where(e => e.OwnerId == owner).ExecuteDeleteAsync(ct);
         await community.RoadmapVotes.Where(v => v.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Roadmap.Where(r => r.AuthorId == owner).ExecuteDeleteAsync(ct);

@@ -165,10 +165,23 @@ try {
     const nav = phone.getByRole('navigation', { name: 'Quick navigation' });
     await nav.getByRole('link', { name: 'Explore', exact: true }).click();
     await phone.getByRole('heading', { name: 'Explore', exact: true }).waitFor();
+    await phone.getByRole('button', { name: 'Create space', exact: true }).click();
+    await phone.getByLabel('Name', { exact: true }).fill('Weekend ideas');
+    await phone.getByRole('button', { name: 'Create and open', exact: true }).click();
+    await phone.getByRole('heading', { name: 'Post in Weekend ideas', exact: true }).waitFor();
+    await phone.getByLabel('Post type', { exact: true }).selectOption('poll');
+    await phone.getByLabel('Post text', { exact: true }).fill('Where should we meet?');
+    await phone.getByLabel('Choice 1', { exact: true }).fill('The park');
+    await phone.getByLabel('Choice 2', { exact: true }).fill('The library');
+    await phone.getByRole('button', { name: 'Publish', exact: true }).click();
+    await phone.getByRole('button', { name: 'The park · 0 votes', exact: true }).click();
+    await phone.getByRole('button', { name: 'The park · 1 vote', exact: true, pressed: true }).waitFor();
+    await phone.getByRole('button', { name: 'Feed', exact: true }).click();
+    await phone.getByText('Where should we meet?', { exact: true }).waitFor({ state: 'hidden' });
     await nav.getByRole('link', { name: 'Games', exact: true }).click();
     await phone.getByText('Draw and Guess', { exact: true }).waitFor();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    console.log('Playwright Chromium verified V2 signup, restricted chat, email verification, approval, roadmap and mobile navigation.');
+    console.log('Playwright Chromium verified V2 signup, restricted chat, email verification, approval, roadmap, mobile navigation and voting inside an interest space.');
     if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
       await mobile.grantPermissions(['camera', 'microphone'], { origin });
       await phone.goto(origin + '/app/chats/' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);

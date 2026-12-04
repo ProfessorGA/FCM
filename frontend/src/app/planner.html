@@ -18,6 +18,19 @@
           </select></label>
           <label>Start date and time (your local time)<input type="datetime-local" name="start" [(ngModel)]="draft.localTime" required></label>
         </div>
+        @for (date of otherDates; track $index) {
+          <div class="row"><label class="grow">Alternative date {{$index + 1}}<input type="datetime-local" [name]="'option-' + $index" [(ngModel)]="otherDates[$index]" required></label>
+            <button type="button" class="button" (click)="removeDate($index)">Remove option</button></div>
+        }
+        @if (otherDates.length < 4) { <div><button type="button" class="button" (click)="addDate()">Add date option</button></div> }
+        @if (otherDates.length) { <p class="muted">Invited friends can vote. You can confirm the date after reviewing the results.</p> }
+        <label>In-app reminder
+          <select name="reminder" [(ngModel)]="reminder">
+            <option [ngValue]="0">None</option><option [ngValue]="15">15 minutes before</option>
+            <option [ngValue]="30">30 minutes before</option><option [ngValue]="60">1 hour before</option>
+            <option [ngValue]="1440">1 day before</option>
+          </select>
+        </label>
         <label>Details<textarea name="details" [(ngModel)]="draft.details" maxlength="2000" rows="3"></textarea></label>
         <fieldset class="stack-tight community-invitations">
           <legend>Invite friends ({{invited().length}} of 20)</legend>
@@ -39,11 +52,37 @@
       <div class="row row-spaced"><h2 id="planner-detail">{{plan.title}}</h2>
         <button type="button" class="button" [disabled]="busy()" (click)="close()">Close details</button></div>
       <div class="row">
-        <time [attr.datetime]="plan.startsAt">{{plan.startsAt | date:'medium'}}</time>
+        @if (!plan.awaitingDate) { <time [attr.datetime]="plan.startsAt">{{plan.startsAt | date:'medium'}}</time> }
         <span class="pill">{{countdown(plan)}}</span>
       </div>
       <p class="muted">{{category(plan.category)}} · Planned by {{plan.owner.displayName}}</p>
+      @if (plan.reminderMinutes) { <p class="muted">In-app reminder {{plan.reminderMinutes === 1440 ? '1 day' : plan.reminderMinutes + ' min'}} before.</p> }
       @if (plan.details) { <p class="community-body">{{plan.details}}</p> }
+      @if (plan.awaitingDate && !plan.cancelledAt && detail.dateOptions?.length) {
+        <section class="stack-tight">
+          <h3>Proposed dates</h3>
+          @for (option of detail.dateOptions; track option.date) {
+            <div class="row row-spaced">
+              <span>{{option.date | date:'medium'}} · {{option.votes}} {{option.votes === 1 ? 'vote' : 'votes'}}</span>
+              @if (plan.own) {
+                @if (confirmingDate() === option.date) {
+                  <div class="row">
+                    <button type="button" class="button button-primary" [disabled]="busy()" (click)="chooseDate(plan, option.date)">Confirm date</button>
+                    <button type="button" class="button" (click)="confirmingDate.set(null)">Back</button>
+                  </div>
+                } @else {
+                  <button type="button" class="button" [disabled]="busy() || !option.isFuture" (click)="confirmingDate.set(option.date)">Choose date</button>
+                }
+              } @else {
+                <button type="button" class="button" [disabled]="busy() || !option.isFuture"
+                  [attr.aria-pressed]="option.selected" [class.community-selected]="option.selected" (click)="voteForDate(plan, option)">
+                  {{option.selected ? 'Remove vote' : 'Vote'}}
+                </button>
+              }
+            </div>
+          }
+        </section>
+      }
       @if (plan.own) {
         <h3>Invited friends</h3>
         <div class="divider-list">
@@ -51,7 +90,7 @@
             <div class="list-row row-spaced"><strong>{{guest.person.displayName}}</strong><span class="pill">{{replyLabel(guest.status)}}</span></div>
           } @empty { <p class="muted">No available invitees.</p> }
         </div>
-        @if (canRespond(plan)) {
+        @if (canCancel(plan)) {
           @if (confirmCancel()) {
             <div class="notice stack-tight"><p>Cancel this plan and notify invited friends?</p>
               <div class="row"><button type="button" class="button button-danger" [disabled]="busy()" (click)="cancel(plan)">Confirm cancellation</button>
@@ -84,7 +123,7 @@
       <article class="card stack-tight community-entry">
         <div class="row row-spaced">
           <div><h2>{{plan.title}}</h2>
-            <p class="muted"><time [attr.datetime]="plan.startsAt">{{plan.startsAt | date:'medium'}}</time> · {{category(plan.category)}}</p></div>
+            <p class="muted">@if (!plan.awaitingDate) { <time [attr.datetime]="plan.startsAt">{{plan.startsAt | date:'medium'}}</time> · }{{category(plan.category)}}</p></div>
           <span class="pill">{{countdown(plan)}}</span>
         </div>
         <div class="row"><button type="button" class="button" [disabled]="busy()" (click)="open(plan.id)">View plan</button>

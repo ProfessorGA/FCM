@@ -8,9 +8,15 @@ interface Person { id: string; username: string; displayName: string }
 interface Plan {
   id: string; title: string; details: string; owner: Person; category: string; startsAt: string; cancelledAt: string | null;
   own: boolean; rsvp: string | null;
+  awaitingDate?: boolean;
+  reminderMinutes?: number;
 }
 interface Plans { items: Plan[]; nextCursor: string | null }
-interface PlanDetail { event: Plan; attendees: { person: Person; status: string; respondedAt: string | null }[] }
+interface DateOption { date: string; votes: number; selected: boolean; isFuture: boolean }
+interface PlanDetail {
+  event: Plan; attendees: { person: Person; status: string; respondedAt: string | null }[];
+  dateOptions?: DateOption[];
+}
 
 @Component({
   selector: 'fcm-planner',
@@ -38,7 +44,10 @@ export class Planner {
   readonly invited = signal<string[]>([]);
   readonly selected = signal<PlanDetail | null>(null);
   readonly confirmCancel = signal(false);
+  readonly confirmingDate = signal<string | null>(null);
   readonly draft = { title: '', details: '', category: 'lunch', localTime: '' };
+  otherDates: string[] = [];
+  reminder = 0;
   readonly now = signal(Date.now());
   private pending?: { input: string; id: string };
 
@@ -48,7 +57,7 @@ export class Planner {
     void this.run(async () => {
       await this.load();
       const event = this.route.snapshot.queryParamMap.get('event');
-      if (event && /^[da-f]{8}(?:-[da-f]{4}){3}-[da-f]{12}$/i.test(event)) await this.detail(event);
+      if (event && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(event)) await this.detail(event);
     });
   }
 
@@ -57,6 +66,7 @@ export class Planner {
 
   countdown(plan: Plan) {
     if (plan.cancelledAt) return 'Cancelled';
+    if (plan.awaitingDate) return Date.parse(plan.startsAt) > this.now() ? 'Date poll open' : 'Date poll closed';
     const minutes = Math.ceil((Date.parse(plan.startsAt) - this.now()) / 60_000);
     if (minutes <= 0) return 'Started';
     if (minutes < 60) return 'In ' + minutes + ' min';
@@ -65,7 +75,11 @@ export class Planner {
     return 'In ' + days + (days === 1 ? ' day' : ' days');
   }
 
-  canRespond(plan: Plan) { return !plan.cancelledAt && Date.parse(plan.startsAt) > this.now(); }
+  canCancel(plan: Plan) { return !plan.cancelledAt && Date.parse(plan.startsAt) > this.now(); }
+  canRespond(plan: Plan) { return !plan.awaitingDate && this.canCancel(plan); }
+
+  addDate() { if (this.otherDates.length < 4) this.otherDates.push(''); }
+  removeDate(index: number) { this.otherDates.splice(index, 1); }
 
   switchWindow(past: boolean) {
     return this.run(async () => {
@@ -94,15 +108,22 @@ export class Planner {
 
   create() {
     const startsAt = new Date(this.draft.localTime);
-    if (!Number.isFinite(startsAt.getTime())) { this.error.set('Choose a valid local start date and time.'); return; }
+    const alternatives = this.otherDates.map(value => new Date(value));
+    if ([startsAt, ...alternatives].some(date => !Number.isFinite(date.getTime()))) {
+      this.error.set('Choose a valid date and time for each option.');
+      return;
+    }
     return this.run(async () => {
       const body = { title: this.draft.title.trim(), details: this.draft.details.trim(),
-        category: this.draft.category, startsAt: startsAt.toISOString(), guests: this.invited().slice().sort() };
+        category: this.draft.category, startsAt: startsAt.toISOString(), guests: this.invited().slice().sort(),
+        otherDates: alternatives.map(date => date.toISOString()), reminderMinutes: this.reminder || null };
       const input = JSON.stringify(body);
       this.pending = this.pending?.input === input ? this.pending : { input, id: crypto.randomUUID() };
       const result = await this.api.post<{ id: string }>('/planner/events', { ...body, operationId: this.pending.id });
       this.pending = undefined;
       this.draft.title = this.draft.details = this.draft.localTime = '';
+      this.otherDates = [];
+      this.reminder = 0;
       this.composing.set(false);
       this.invited.set([]);
       this.older.set(false);
@@ -144,6 +165,23 @@ export class Planner {
     });
   }
 
+  voteForDate(plan: Plan, option: DateOption) {
+    return this.run(async () => {
+      await this.api.put('/planner/events/' + plan.id + '/date-vote', { date: option.selected ? null : option.date });
+      await this.detail(plan.id);
+      this.feedback.set('Date vote saved.');
+    });
+  }
+
+  chooseDate(plan: Plan, date: string) {
+    return this.run(async () => {
+      await this.api.post('/planner/events/' + plan.id + '/choose-date', { date });
+      await this.detail(plan.id);
+      await this.load();
+      this.feedback.set('Date confirmed. Invitations have been updated.');
+    });
+  }
+
   private async load(before: string | null = null) {
     const page = await this.api.get<Plans>('/planner/events' + query({ past: this.older() ? 'true' : null, before }));
     this.items.update(items => before ? [...items, ...page.items.filter(row => !items.some(item => item.id === row.id))] : page.items);
@@ -153,6 +191,7 @@ export class Planner {
   private async detail(id: string) {
     this.selected.set(await this.api.get<PlanDetail>('/planner/events/' + id));
     this.confirmCancel.set(false);
+    this.confirmingDate.set(null);
   }
 
   private async run(work: () => Promise<void>) {

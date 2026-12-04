@@ -140,6 +140,9 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("InitialAudience")
                         .IsRequired()
                         .HasMaxLength(12)
@@ -153,7 +156,13 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("SpaceId")
+                        .HasColumnType("uuid");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt")
+                        .HasFilter("\"ExpiresAt\" IS NOT NULL");
 
                     b.HasIndex("AuthorId", "OperationId")
                         .IsUnique();
@@ -161,6 +170,8 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.HasIndex("CreatedAt", "Id");
 
                     b.HasIndex("AuthorId", "CreatedAt", "Id");
+
+                    b.HasIndex("SpaceId", "CreatedAt", "Id");
 
                     b.ToTable("posts", "community");
                 });
@@ -200,6 +211,104 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.ToTable("saves", "community");
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePollOption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Label")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int>("Order")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("PostId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PostId", "Order")
+                        .IsUnique();
+
+                    b.ToTable("poll_options", "community");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePollVote", b =>
+                {
+                    b.Property<Guid>("PostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OptionId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("PostId", "UserId");
+
+                    b.HasIndex("OptionId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("poll_votes", "community");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.InterestSpace", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("Description")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Title")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerId", "CreatedAt");
+
+                    b.HasIndex("OwnerId", "OperationId")
+                        .IsUnique();
+
+                    b.ToTable("interest_spaces", "community");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.PlannerDateVote", b =>
+                {
+                    b.Property<Guid>("EventId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("Date")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("EventId", "UserId");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("planner_date_votes", "community");
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.PlannerEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -217,15 +326,34 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateTimeOffset?>("DateDecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<byte[]>("Details")
                         .IsRequired()
                         .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset?>("InitialStartsAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("OwnerId")
                         .HasColumnType("uuid");
+
+                    b.PrimitiveCollection<DateTimeOffset[]>("ProposedDates")
+                        .IsRequired()
+                        .HasColumnType("timestamp with time zone[]");
+
+                    b.Property<DateTimeOffset?>("ReminderAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("ReminderMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("ReminderSentAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset>("StartsAt")
                         .HasColumnType("timestamp with time zone");
@@ -235,6 +363,9 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                         .HasColumnType("bytea");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ReminderAt")
+                        .HasFilter("\"ReminderAt\" IS NOT NULL AND \"ReminderSentAt\" IS NULL");
 
                     b.HasIndex("OwnerId", "OperationId")
                         .IsUnique();
@@ -334,6 +465,14 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.CommunityPost", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.InterestSpace", null)
+                        .WithMany()
+                        .HasForeignKey("SpaceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.CommunityReaction", b =>
                 {
                     b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
@@ -348,6 +487,33 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
                         .WithMany()
                         .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePollOption", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
+                        .WithMany()
+                        .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePollVote", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.ExplorePollOption", null)
+                        .WithMany()
+                        .HasForeignKey("OptionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.PlannerDateVote", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.PlannerGuest", null)
+                        .WithMany()
+                        .HasForeignKey("EventId", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

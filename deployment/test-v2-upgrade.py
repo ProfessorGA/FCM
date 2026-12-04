@@ -3,6 +3,7 @@
 import argparse
 import base64
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import runpy
@@ -11,7 +12,7 @@ import subprocess
 import tempfile
 import time
 from urllib.error import URLError
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 @contextmanager
@@ -152,14 +153,29 @@ def run(args, scratch):
             assert any(item["id"] == message["id"] and item["body"] == body for item in saved)
             assert alice.get(route)["state"]["board"] == move["state"]["board"]
             assert alice.get("/wallet")["balance"] == friend.get("/wallet")["balance"] == 500
+            def maintain():
+                subprocess.run(["dotnet", str(args.target_api), "--maintenance"], cwd=args.target_api.parent,
+                               env=env, check=True, capture_output=True)
+            def sql(statement):
+                return subprocess.run([postgres("psql"), "-XAt", "-v", "ON_ERROR_STOP=1", "-d", restored_db,
+                                       "-c", statement], env=env, check=True, capture_output=True, text=True).stdout.strip()
+            reminder = alice.post("/planner/events", {"title": "Isolated reminder test", "category": "gaming",
+                "startsAt": (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat(), "guests": [friend_id],
+                "operationId": str(uuid4()), "reminderMinutes": 15}, 201)[1]
+            friend.request("PUT", f"/planner/events/{reminder['id']}/rsvp", {"status": "going"}, (204,))
+            event_key = UUID(reminder["id"])
+            assert sql(f"""SELECT ("ReminderAt" > NOW() AND EXTRACT(EPOCH FROM ("StartsAt" - "ReminderAt")) = 900)
+                          FROM community.planner_events WHERE "Id" = '{event_key}'""") == "t"
+            sql(f"""UPDATE community.planner_events SET "ReminderAt" = NOW() - INTERVAL '1 second' WHERE "Id" = '{event_key}'""")
+            maintain()
+            maintain()
+            for label, attendee in (("organizer", alice), ("guest", friend)):
+                messages_for_plan = [item for item in attendee.get("/notifications")
+                                     if item["kind"] == "planner-reminder" and item["referenceId"] == reminder["id"]]
+                assert len(messages_for_plan) == 1, (label, len(messages_for_plan))
             if args.test_media:
                 media_test = runpy.run_path(str(Path(__file__).with_name("smoke-chat-media.py")))["run"]
-                def sql(statement):
-                    return subprocess.run([postgres("psql"), "-XAt", "-v", "ON_ERROR_STOP=1", "-d", restored_db,
-                                           "-c", statement], env=env, check=True, capture_output=True, text=True).stdout.strip()
-                media_test(api(origin), alice, friend, admin, direct["id"], scratch, args.ffmpeg, sql,
-                           lambda: subprocess.run(["dotnet", str(args.target_api), "--maintenance"], cwd=args.target_api.parent,
-                                                  env=env, check=True, capture_output=True))
+                media_test(api(origin), alice, friend, admin, direct["id"], scratch, args.ffmpeg, sql, maintain)
             if args.browser_assets:
                 browser_env = dict(os.environ, FCM_BROWSER_API=origin, FCM_BROWSER_MAIL=env["Identity__Email__PickupPath"],
                                    FCM_BROWSER_ADMIN_PASSWORD=admin_password, FCM_BROWSER_ASSETS=str(args.browser_assets),
@@ -170,6 +186,7 @@ def run(args, scratch):
                                env=browser_env, check=True)
         print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
         print("Two migration passes produced one 500-coin joining credit per legacy approved account.")
+        print("A second maintenance pass preserved exactly one Planner reminder per eligible attendee.")
     finally:
         for database in reversed(created):
             subprocess.run([postgres("dropdb"), "--force", database], env=env, check=True)

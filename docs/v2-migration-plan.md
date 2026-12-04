@@ -33,3 +33,5 @@ To also run the Playwright smoke, build the Angular frontend and pass `--browser
 Add `--test-media` to exercise attachment uploads against the restored fixture. FFmpeg and FFprobe must be on the executable path or supplied via `--ffmpeg` and `--ffprobe`. The harness verifies all three formats, quota reservations, invalid uploads, duplicate retries, wallet debits, encrypted history, ranged access and expiry. Playwright also exercises photo preparation and voice capture with a simulated device when both browser assets and media tests are enabled.
 
 Add `--test-presence` alongside the browser assets to verify that two authenticated WebSocket connections contribute one union of observed intervals. The smoke verifies the separate consent setting, the account export, and collection stopping after consent is withdrawn.
+
+The upgrade harness also schedules a Planner reminder and runs maintenance twice to verify one in-app notification per eligible attendee. On a sleeping host, reminders are processed when the API or maintenance process next runs.

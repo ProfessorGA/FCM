@@ -160,6 +160,8 @@ if (maintenanceOnly)
 {
     await using var scope = app.Services.CreateAsyncScope();
     await SocialMaintenance.Run(scope.ServiceProvider, CancellationToken.None);
+    await using var plannerScope = app.Services.CreateAsyncScope();
+    await PlannerReminders.Deliver(plannerScope.ServiceProvider, CancellationToken.None);
     await scope.ServiceProvider.GetRequiredService<GameRoomService>().MaintainAsync(CancellationToken.None);
     return;
 }

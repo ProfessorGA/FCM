@@ -2,23 +2,67 @@
   <header class="page-head"><h1>Explore</h1><p>Share moments with friends and revisit posts you save.</p></header>
   @if (error()) { <p class="notice error" role="alert">{{error()}}</p> }
   @if (message()) { <p class="notice positive" role="status">{{message()}}</p> }
+  <section class="card stack-tight" aria-labelledby="spaces-heading">
+    <div class="row row-spaced"><h2 id="spaces-heading">Interest spaces</h2>
+      <button type="button" class="button" [disabled]="busy()" (click)="spaceForm.set(!spaceForm())">{{spaceForm() ? 'Close' : 'Create space'}}</button></div>
+    @if (spaceForm()) {
+      <form class="form-stack" #spaceFields="ngForm" (ngSubmit)="createSpace()">
+        <label>Name<input name="name" [(ngModel)]="spaceDraft.title" minlength="3" maxlength="80" required></label>
+        <label>Description<textarea name="description" [(ngModel)]="spaceDraft.description" maxlength="500" rows="2"></textarea></label>
+        <p class="muted">Your friends can open the space.</p>
+        <div><button type="submit" class="button button-primary" [disabled]="spaceFields.invalid || busy()">Create and open</button></div>
+      </form>
+    }
+    <div class="row community-actions">
+      @for (available of spaces(); track available.id) {
+        <button type="button" class="button" [attr.aria-pressed]="spaceId() === available.id" [disabled]="busy()"
+          [class.community-selected]="spaceId() === available.id" (click)="selectSpace(available.id)">{{available.title}}</button>
+      } @empty { <p class="muted">Your spaces and your friends’ spaces will appear here.</p> }
+    </div>
+    @if (space(); as current) {
+      @if (current.description) { <p class="muted">{{current.description}}</p> }
+      @if (current.own) {
+        @if (confirmArchive()) {
+          <div class="notice stack-tight"><p>Archive this space and hide its posts?</p><div class="row">
+            <button class="button button-danger" type="button" [disabled]="busy()" (click)="archiveSpace(current)">Confirm archive</button>
+            <button class="button" type="button" (click)="confirmArchive.set(false)">Cancel</button>
+          </div></div>
+        } @else {
+          <div><button type="button" class="button button-quiet" (click)="confirmArchive.set(true)">Archive space</button></div>
+        }
+      }
+    }
+  </section>
   <section class="card stack" aria-labelledby="post-heading">
-    <h2 id="post-heading">New post</h2>
+    <h2 id="post-heading">{{space() ? 'Post in ' + space()?.title : 'New post'}}</h2>
     <form class="form-stack" #compose="ngForm" (ngSubmit)="publish()">
       <div class="community-fields">
-        <label>Post type<select name="kind" [(ngModel)]="draft.kind">
+        <div class="field"><label for="explore-post-kind">Post type</label><select id="explore-post-kind" name="kind" [(ngModel)]="draft.kind">
           @for (kind of kinds; track kind.id) { <option [value]="kind.id">{{kind.label}}</option> }
-        </select></label>
-        <label>Audience<select name="audience" [(ngModel)]="draft.audience">
+        </select></div>
+        <div class="field"><label for="explore-post-audience">Audience</label><select id="explore-post-audience" name="audience" [(ngModel)]="draft.audience">
           <option value="friends">Friends</option><option value="private">Only me</option>
-        </select></label>
+        </select></div>
       </div>
       <label>Post text<textarea name="body" [(ngModel)]="draft.body" maxlength="3000" rows="3" required></textarea></label>
+      @if (draft.kind === 'story') { <p class="muted">Stories are visible for 24 hours.</p> }
+      @if (draft.kind === 'poll') {
+        <fieldset class="stack-tight">
+          <legend>Poll choices</legend>
+          @for (choice of pollOptions; track $index) {
+            <div class="row">
+              <label class="grow">Choice {{$index + 1}}<input [name]="'choice-' + $index" [(ngModel)]="pollOptions[$index]" maxlength="100" required></label>
+              @if (pollOptions.length > 2) { <button type="button" class="button" (click)="removePollChoice($index)">Remove</button> }
+            </div>
+          }
+          @if (pollOptions.length < 5) { <div><button type="button" class="button" (click)="addPollChoice()">Add choice</button></div> }
+        </fieldset>
+      }
       <div class="row"><button type="submit" class="button button-primary" [disabled]="compose.invalid || busy()">Publish</button></div>
     </form>
   </section>
   <nav class="tabs" aria-label="Explore views">
-    <button type="button" [attr.aria-pressed]="!savedOnly()" [class.active]="!savedOnly()" [disabled]="busy()" (click)="setTab(false)">Feed</button>
+    <button type="button" [attr.aria-pressed]="!savedOnly() && !spaceId()" [class.active]="!savedOnly() && !spaceId()" [disabled]="busy()" (click)="setTab(false)">Feed</button>
     <button type="button" [attr.aria-pressed]="savedOnly()" [class.active]="savedOnly()" [disabled]="busy()" (click)="setTab(true)">Saved posts</button>
     <button type="button" [disabled]="busy()" (click)="refresh()">Refresh</button>
   </nav>
@@ -31,6 +75,16 @@
           <span class="pill">{{kindLabel(post.kind)}}</span>
         </div>
         <p class="community-body">{{post.body}}</p>
+        @if (post.expiresAt) { <p class="muted">Visible until {{post.expiresAt | date:'medium'}}</p> }
+        @if (post.poll?.length) {
+          <div class="stack-tight" aria-label="Poll choices">
+            @for (choice of post.poll; track choice.id) {
+              <button class="button" type="button" [disabled]="busy() || !isOpen(post)" [attr.aria-pressed]="choice.selected"
+                [class.community-selected]="choice.selected" (click)="vote(post, choice)">{{choice.label}} · {{choice.votes}} {{choice.votes === 1 ? 'vote' : 'votes'}}</button>
+            }
+            <p class="muted">{{isOpen(post) ? 'Closes ' + (post.pollClosesAt | date:'medium') : 'Poll closed'}}</p>
+          </div>
+        }
         <div class="row">
           @for (reaction of reactions; track reaction.id) {
             <button type="button" class="button button-quiet" [attr.aria-pressed]="post.myReaction === reaction.id"
