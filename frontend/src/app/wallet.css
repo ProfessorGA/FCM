@@ -15,3 +15,4 @@
 .challenge-answers { border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px 12px; }
 .challenge-answers label { min-height: 44px; }
 .challenge-answers input { width: auto; min-height: auto; }
+.challenge-ranking { margin-top: 16px; }

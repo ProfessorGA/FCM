@@ -8,6 +8,7 @@ public sealed partial class WalletDbContext
     public DbSet<CosmeticPurchase> Purchases => Set<CosmeticPurchase>();
     public DbSet<ChallengeAttempt> ChallengeAttempts => Set<ChallengeAttempt>();
     public DbSet<ExperienceEvent> ExperienceEvents => Set<ExperienceEvent>();
+    public DbSet<ChallengeRankingPreference> ChallengeRankingPreferences => Set<ChallengeRankingPreference>();
 
     private static void ConfigureEngagement(ModelBuilder model)
     {
@@ -45,6 +46,12 @@ public sealed partial class WalletDbContext
             e.ToTable("xp_events", table => table.HasCheckConstraint("positive_xp_points", "\"Points\" > 0"));
             e.HasOne<CoinWallet>().WithMany().HasForeignKey(row => row.AccountId).OnDelete(DeleteBehavior.Restrict);
             e.HasIndex(row => new { row.AccountId, row.Day }).IsUnique();
+        });
+        model.Entity<ChallengeRankingPreference>(e =>
+        {
+            e.ToTable("challenge_ranking_preferences");
+            e.HasKey(row => row.AccountId);
+            e.HasOne<CoinWallet>().WithMany().HasForeignKey(row => row.AccountId).OnDelete(DeleteBehavior.Cascade);
         });
     }
 }
@@ -88,4 +95,10 @@ public sealed class ExperienceEvent
     public DateOnly Day { get; set; }
     public int Points { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class ChallengeRankingPreference
+{
+    public Guid AccountId { get; set; }
+    public DateTimeOffset JoinedAt { get; set; }
 }

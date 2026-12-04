@@ -262,6 +262,34 @@ public sealed class WalletTests
                 w.AttemptChallengeAsync(first.Id, challenge.Day, challenge.Id, 2, Guid.NewGuid(), ct)))).Status);
             await Use(w => w.AttemptChallengeAsync(second.Id, challenge.Day, challenge.Id, 2, Guid.NewGuid(), ct));
 
+            var progress = new WalletService(wallet, clock, zone);
+            var privateProgress = await progress.ChallengeProgressAsync(first.Id, "week", ct);
+            Assert.False(privateProgress.Participating);
+            Assert.Empty(privateProgress.Rankings);
+            Assert.Equal(challenge.Day, privateProgress.Achievements[0].EarnedOn);
+            Assert.Null(privateProgress.Achievements[1].EarnedOn);
+            await progress.SetChallengeRankingAsync(first.Id, true, ct);
+            Assert.Equal(first.Id, Assert.Single((await progress.ChallengeProgressAsync(first.Id, "week", ct)).Rankings).AccountId);
+            await progress.SetChallengeRankingAsync(second.Id, true, ct);
+            await progress.SetChallengeRankingAsync(second.Id, true, ct);
+            var weekly = await progress.ChallengeProgressAsync(first.Id, "week", ct);
+            Assert.Equal(new DateOnly(2026, 12, 7), weekly.WindowStart);
+            Assert.Equal(2, weekly.Rankings.Count);
+            Assert.All(weekly.Rankings, member => Assert.Equal(15, member.Experience));
+            clock.Now = clock.Now.AddDays(7);
+            Assert.Empty((await progress.ChallengeProgressAsync(first.Id, "week", ct)).Rankings);
+            Assert.Equal(2, (await progress.ChallengeProgressAsync(first.Id, "month", ct)).Rankings.Count);
+            clock.Now = clock.Now.AddDays(-7);
+            var block = new UserBlock { OwnerId = second.Id, BlockedId = first.Id, CreatedAt = clock.Now };
+            social.Blocks.Add(block);
+            await social.SaveChangesAsync(ct);
+            Assert.Equal(first.Id, Assert.Single((await progress.ChallengeProgressAsync(first.Id, "week", ct)).Rankings).AccountId);
+            social.Blocks.Remove(block);
+            await social.SaveChangesAsync(ct);
+            await progress.SetChallengeRankingAsync(second.Id, false, ct);
+            Assert.Equal(first.Id, Assert.Single((await progress.ChallengeProgressAsync(first.Id, "week", ct)).Rankings).AccountId);
+            await progress.SetChallengeRankingAsync(second.Id, true, ct);
+
             clock.Now = clock.Now.AddDays(1);
             var nextChallenge = await Use(w => w.DailyChallengeAsync(first.Id, ct));
             Assert.Equal("puzzle-sequence", nextChallenge.Id);
@@ -290,6 +318,7 @@ public sealed class WalletTests
             Assert.False(await wallet.Purchases.AnyAsync(p => p.AccountId == second.Id, ct));
             Assert.False(await wallet.ChallengeAttempts.AnyAsync(c => c.AccountId == second.Id, ct));
             Assert.False(await wallet.ExperienceEvents.AnyAsync(x => x.AccountId == second.Id, ct));
+            Assert.False(await wallet.ChallengeRankingPreferences.AnyAsync(x => x.AccountId == second.Id, ct));
             Assert.Equal("canceled", await wallet.Requests.Where(r => r.Id == pending.Id).Select(r => r.State).SingleAsync(ct));
             Assert.Single(await wallet.Entries.Where(e => e.AccountId == second.Id && e.Kind == "account-erasure").ToArrayAsync(ct));
             Assert.True((await Use(w => w.AuditAsync(ct))).Reconciled);

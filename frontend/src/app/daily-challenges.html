@@ -32,8 +32,46 @@
       <h2 id="challenge-progress">Your progress</h2>
       <p class="coin-total">{{today.experience | number}} XP</p>
       <p>One correct answer earns {{today.rewardCoins}} coins and {{today.rewardXp}} XP.</p>
+      @if (progress(); as activity) {
+        <h3>Achievements</h3>
+        <ul class="stack-tight">
+          @for (milestone of activity.achievements; track milestone.target) {
+            <li><strong>{{milestone.label}}</strong>
+              @if (milestone.earnedOn) {
+                <span class="muted"> · Earned {{milestone.earnedOn | date:'mediumDate'}}</span>
+              } @else {
+                <span class="muted"> · Solve {{milestone.target}} {{milestone.target === 1 ? 'challenge' : 'challenges'}}</span>
+              }
+            </li>
+          }
+        </ul>
+      }
       <div><a class="button" routerLink="/app/wallet">View wallet</a></div>
     </section>
   </div>
+  @if (progress(); as activity) {
+    <section class="card stack-tight challenge-ranking" aria-labelledby="challenge-leaderboard">
+      <h2 id="challenge-leaderboard">Friends leaderboard</h2>
+      <p>Your name, username and challenge XP for the current week or month are visible to friends who also join. You can leave at any time.</p>
+      @if (activity.participating) {
+        <nav class="tabs" aria-label="Ranking period">
+          <button type="button" (click)="changePeriod('week')" [disabled]="busy()"
+                  [class.active]="activity.period === 'week'" [attr.aria-pressed]="activity.period === 'week'">This week</button>
+          <button type="button" (click)="changePeriod('month')" [disabled]="busy()"
+                  [class.active]="activity.period === 'month'" [attr.aria-pressed]="activity.period === 'month'">This month</button>
+        </nav>
+        <p class="muted">Top 25 since {{activity.windowStart | date:'mediumDate'}}.</p>
+        <ol class="stack-tight" aria-live="polite">
+          @for (friend of activity.rankings; track friend.accountId) {
+            <li><strong>{{friend.displayName}}</strong> <span class="muted">&#64;{{friend.username}} · {{friend.experience | number}} XP</span></li>
+          }
+        </ol>
+        @if (!activity.rankings.length) { <p class="muted">Solve a challenge to appear on the leaderboard.</p> }
+        <div><button type="button" class="button" [disabled]="busy()" (click)="toggleLeaderboard(false)">Leave leaderboard</button></div>
+      } @else {
+        <div><button type="button" class="button button-primary" [disabled]="busy()" (click)="toggleLeaderboard(true)">Join leaderboard</button></div>
+      }
+    </section>
+  }
 } @else if (busy()) { <p role="status" class="muted">Loading challenge…</p> }
 @else { <button type="button" class="button" (click)="refresh()">Try again</button> }

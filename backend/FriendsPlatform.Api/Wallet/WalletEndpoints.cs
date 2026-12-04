@@ -73,6 +73,14 @@ public static class WalletEndpoints
             .RequireRateLimiting("social-write");
         main.MapGet("/challenges/today", async (ClaimsPrincipal actor, WalletService wallet, CancellationToken ct) =>
             Results.Ok(await wallet.DailyChallengeAsync(Owner(actor), ct)));
+        main.MapGet("/challenges/progress", async (ClaimsPrincipal actor, string? period, WalletService wallet, CancellationToken ct) =>
+            Results.Ok(await wallet.ChallengeProgressAsync(Owner(actor), period, ct)));
+        main.MapPut("/challenges/leaderboard", async (ClaimsPrincipal actor, ChallengeRankingInput input,
+            WalletService wallet, CancellationToken ct) =>
+        {
+            await wallet.SetChallengeRankingAsync(Owner(actor), input.Participating, ct);
+            return Results.NoContent();
+        }).RequireRateLimiting("social-write");
         main.MapPost("/challenges/attempts", async (ClaimsPrincipal actor, ChallengeInput input, WalletService wallet,
             SocialDelivery delivery, CancellationToken ct) =>
         {
@@ -193,6 +201,7 @@ public static class WalletEndpoints
     private sealed record PurchaseInput(string? ItemId, int ExpectedCoins, Guid OperationId);
     private sealed record FrameInput(string? ItemId);
     private sealed record ChallengeInput(DateOnly Day, string? ChallengeId, int Choice, Guid OperationId);
+    private sealed record ChallengeRankingInput(bool Participating);
 
     private sealed class WalletErrors : IEndpointFilter
     {

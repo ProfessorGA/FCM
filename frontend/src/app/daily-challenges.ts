@@ -11,6 +11,13 @@ interface DailyChallenge {
   rewardCoins: number; rewardXp: number; experience: number; nextDayAt: string;
 }
 interface AttemptReceipt { day: string; challengeId: string; number: number; correct: boolean; coins: number; experience: number }
+interface ChallengeProgress {
+  participating: boolean;
+  period: 'week' | 'month';
+  windowStart: string;
+  achievements: { label: string; target: number; earnedOn: string | null }[];
+  rankings: { accountId: string; username: string; displayName: string; experience: number }[];
+}
 
 @Component({
   selector: 'fcm-daily-challenges',
@@ -24,12 +31,27 @@ export class DailyChallengesPage {
   readonly busy = signal(false);
   readonly error = signal('');
   readonly receipt = signal<AttemptReceipt | null>(null);
+  readonly progress = signal<ChallengeProgress | null>(null);
   choice: number | null = null;
   private request: { key: string; id: string } | null = null;
 
   constructor() { void this.refresh(); }
 
-  refresh() { return this.run(() => this.load()); }
+  refresh() { return this.run(async () => {
+    await this.load();
+    await this.loadProgress(this.progress()?.period ?? 'week');
+  }); }
+
+  changePeriod(period: ChallengeProgress['period']) { return this.run(() => this.loadProgress(period)); }
+
+  toggleLeaderboard(participating: boolean) {
+    return this.run(async () => {
+      await this.api.put('/wallet/challenges/leaderboard', { participating });
+      const current = this.progress();
+      if (current) this.progress.set({ ...current, participating, rankings: [] });
+      await this.loadProgress(current?.period ?? 'week');
+    });
+  }
 
   async answer() {
     const challenge = this.challenge();
@@ -50,6 +72,7 @@ export class DailyChallengesPage {
       this.choice = null;
       this.request = null;
       await this.load();
+      if (this.receipt()?.correct) await this.loadProgress(this.progress()?.period ?? 'week');
     });
   }
 
@@ -61,6 +84,10 @@ export class DailyChallengesPage {
       this.receipt.set(null);
     }
     this.challenge.set(today);
+  }
+
+  private async loadProgress(period: ChallengeProgress['period']) {
+    this.progress.set(await this.api.get<ChallengeProgress>('/wallet/challenges/progress?period=' + period));
   }
 
   private async run(work: () => Promise<void>) {

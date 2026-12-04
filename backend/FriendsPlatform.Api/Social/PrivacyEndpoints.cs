@@ -119,6 +119,8 @@ internal static class PrivacyEndpoints
             .ToArrayAsync(ct);
         var experience = await walletDb.ExperienceEvents.AsNoTracking().Where(e => e.AccountId == own)
             .OrderByDescending(e => e.Day).Take(limit).Select(e => new { e.Day, e.Points }).ToArrayAsync(ct);
+        var challengeRankingJoinedAt = await walletDb.ChallengeRankingPreferences.AsNoTracking().Where(p => p.AccountId == own)
+            .Select(p => (DateTimeOffset?)p.JoinedAt).SingleOrDefaultAsync(ct);
         var posts = await community.Posts.AsNoTracking().Where(p => p.AuthorId == own)
             .OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id).Take(limit).ToArrayAsync(ct);
         var comments = await community.Comments.AsNoTracking().Where(c => c.AuthorId == own)
@@ -167,7 +169,7 @@ internal static class PrivacyEndpoints
                 Body = protection.Decrypt(message.Body, message.Id)
             }),
             Wallet = wallet, WalletLedger = walletLedger, DailyCoinClaims = dailyClaims,
-            CosmeticPurchases = cosmeticPurchases, ChallengeAttempts = challengeAttempts, Experience = experience,
+            CosmeticPurchases = cosmeticPurchases, ChallengeAttempts = challengeAttempts, Experience = experience, ChallengeRankingJoinedAt = challengeRankingJoinedAt,
             ExplorePosts = posts.Select(p => new { p.Id, p.Kind, p.Audience, p.CreatedAt, Body = protection.Decrypt(p.Body, p.Id) }),
             ExploreComments = comments.Select(c => new { c.Id, c.PostId, c.CreatedAt, Body = protection.Decrypt(c.Body, c.Id) }),
             ExploreReactions = reactions, SavedExplorePostIds = savedPosts,

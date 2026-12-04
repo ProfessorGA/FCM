@@ -178,10 +178,17 @@ try {
     await phone.getByRole('button', { name: 'The park · 1 vote', exact: true, pressed: true }).waitFor();
     await phone.getByRole('button', { name: 'Feed', exact: true }).click();
     await phone.getByText('Where should we meet?', { exact: true }).waitFor({ state: 'hidden' });
+    await phone.goto(origin + '/app/challenges');
+    await phone.getByRole('heading', { name: 'Daily challenge', exact: true }).waitFor();
+    await phone.getByRole('button', { name: 'Join leaderboard', exact: true }).click();
+    await phone.getByRole('button', { name: 'This month', exact: true }).click();
+    await phone.getByRole('button', { name: 'This month', exact: true, pressed: true }).waitFor();
+    await phone.getByRole('button', { name: 'Leave leaderboard', exact: true }).click();
+    await phone.getByRole('button', { name: 'Join leaderboard', exact: true }).waitFor();
     await nav.getByRole('link', { name: 'Games', exact: true }).click();
     await phone.getByText('Draw and Guess', { exact: true }).waitFor();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    console.log('Playwright Chromium verified V2 signup, restricted chat, email verification, approval, roadmap, mobile navigation and voting inside an interest space.');
+    console.log('Playwright Chromium verified V2 signup, restricted chat, email verification, approval, roadmap, interest-space voting and leaderboard controls.');
     if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
       await mobile.grantPermissions(['camera', 'microphone'], { origin });
       await phone.goto(origin + '/app/chats/' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);

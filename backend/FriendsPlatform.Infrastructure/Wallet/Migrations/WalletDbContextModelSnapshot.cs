@@ -72,6 +72,19 @@ namespace FriendsPlatform.Infrastructure.Wallet.Migrations
                         });
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Wallet.ChallengeRankingPreference", b =>
+                {
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("JoinedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("AccountId");
+
+                    b.ToTable("challenge_ranking_preferences", "wallet");
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Wallet.CoinRequest", b =>
                 {
                     b.Property<Guid>("Id")
@@ -461,6 +474,15 @@ namespace FriendsPlatform.Infrastructure.Wallet.Migrations
                         .WithMany()
                         .HasForeignKey("AccountId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Wallet.ChallengeRankingPreference", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Wallet.CoinWallet", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 
