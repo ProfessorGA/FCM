@@ -37,14 +37,24 @@
     <h2 id="post-heading">{{space() ? 'Post in ' + space()?.title : 'New post'}}</h2>
     <form class="form-stack" #compose="ngForm" (ngSubmit)="publish()">
       <div class="community-fields">
-        <div class="field"><label for="explore-post-kind">Post type</label><select id="explore-post-kind" name="kind" [(ngModel)]="draft.kind">
-          @for (kind of kinds; track kind.id) { <option [value]="kind.id">{{kind.label}}</option> }
+        <div class="field"><label for="explore-post-kind">Post type</label><select id="explore-post-kind" name="kind" [ngModel]="draft.kind" [disabled]="busy()" (ngModelChange)="changeKind($event)">
+          @for (kind of kinds; track kind.id) {
+            @if (kind.id !== 'photo' || photoCapability()?.enabled) { <option [value]="kind.id">{{kind.label}}</option> }
+          }
         </select></div>
         <div class="field"><label for="explore-post-audience">Audience</label><select id="explore-post-audience" name="audience" [(ngModel)]="draft.audience">
           <option value="friends">Friends</option><option value="private">Only me</option>
         </select></div>
       </div>
-      <label>Post text<textarea name="body" [(ngModel)]="draft.body" maxlength="3000" rows="3" required></textarea></label>
+      <label>{{draft.kind === 'photo' ? 'Caption or photo description' : 'Post text'}}<textarea name="body" [(ngModel)]="draft.body" maxlength="3000" rows="3" required></textarea></label>
+      @if (draft.kind === 'photo') {
+        <label>Choose a photo<input type="file" accept="image/*" [disabled]="busy()" (change)="choosePhoto($any($event.target))"></label>
+        @if (photoDraft(); as photo) {
+          <img class="explore-photo" [src]="photo.url" alt="Photo preview">
+          <p class="muted">{{photo.quote.coins}} coins. The photo expires in {{photoCapability()?.retentionHours}} hours.</p>
+          <div><button type="button" class="button" [disabled]="busy()" (click)="discardPhoto()">Remove photo</button></div>
+        }
+      }
       @if (draft.kind === 'story') { <p class="muted">Stories are visible for 24 hours.</p> }
       @if (draft.kind === 'poll') {
         <fieldset class="stack-tight">
@@ -58,7 +68,7 @@
           @if (pollOptions.length < 5) { <div><button type="button" class="button" (click)="addPollChoice()">Add choice</button></div> }
         </fieldset>
       }
-      <div class="row"><button type="submit" class="button button-primary" [disabled]="compose.invalid || busy()">Publish</button></div>
+      <div class="row"><button type="submit" class="button button-primary" [disabled]="compose.invalid || busy() || (draft.kind === 'photo' && !photoDraft())">Publish</button></div>
     </form>
   </section>
   <nav class="tabs" aria-label="Explore views">
@@ -75,6 +85,11 @@
           <span class="pill">{{kindLabel(post.kind)}}</span>
         </div>
         <p class="community-body">{{post.body}}</p>
+        @if (post.photoExpiresAt) {
+          @if (photoExpired(post)) { <p class="muted">Photo expired</p> }
+          @else if (unavailablePhotos().has(post.id)) { <p class="muted">Photo unavailable</p> }
+          @else { <img class="explore-photo" [src]="photoUrl(post)" alt="Photo shared in Explore" (error)="markPhotoUnavailable(post.id)" loading="lazy"> }
+        }
         @if (post.expiresAt) { <p class="muted">Visible until {{post.expiresAt | date:'medium'}}</p> }
         @if (post.poll?.length) {
           <div class="stack-tight" aria-label="Poll choices">

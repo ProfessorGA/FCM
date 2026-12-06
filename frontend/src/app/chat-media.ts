@@ -2,6 +2,7 @@ import { Component, DestroyRef, effect, ElementRef, inject, input, output, signa
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { Api, errorMessage } from './core';
+import { maximumPhotoInput, preparePhoto } from './prepare-photo';
 
 type MediaKind = 'photo' | 'audio' | 'video';
 interface Draft { kind: MediaKind; data: Blob; url: string; id: string; version: string; coins: number }
@@ -60,7 +61,7 @@ export class ChatMedia {
   async photo(input: HTMLInputElement) {
     const file = input.files?.[0];
     input.value = '';
-    if (!file || this.busy() || file.size > 20_000_000) {
+    if (!file || this.busy() || file.size > maximumPhotoInput) {
       if (file) this.problem.set('Choose a photo of at most 20 MB to prepare.');
       return;
     }
@@ -68,26 +69,8 @@ export class ChatMedia {
     this.busy.set(true);
     this.problem.set('');
     try {
-      const picture = await createImageBitmap(file);
-      try {
-        const canvas = document.createElement('canvas');
-        const scale = Math.min(1, 1600 / Math.max(picture.width, picture.height));
-        canvas.width = Math.max(1, Math.round(picture.width * scale));
-        canvas.height = Math.max(1, Math.round(picture.height * scale));
-        const context = canvas.getContext('2d');
-        if (!context) throw new Error('Photo preparation is unavailable.');
-        context.fillStyle = '#ffffff';
-        context.fillRect(0, 0, canvas.width, canvas.height);
-        context.drawImage(picture, 0, 0, canvas.width, canvas.height);
-        for (const quality of [0.85, 0.68, 0.50, 0.32]) {
-          const data = await new Promise<Blob | null>(done => canvas.toBlob(done, 'image/jpeg', quality));
-          if (data && data.size <= limit.photo) {
-            await this.preview('photo', data, generation);
-            return;
-          }
-        }
-        throw new Error('Choose a smaller photo.');
-      } finally { picture.close(); }
+      const data = await preparePhoto(file);
+      await this.preview('photo', data, generation);
     } catch (error) {
       if (generation === this.generation)
         this.problem.set(errorMessage(error, 'This photo could not be prepared.'));

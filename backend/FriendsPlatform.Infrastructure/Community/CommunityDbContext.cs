@@ -6,6 +6,8 @@ namespace FriendsPlatform.Infrastructure.Community;
 public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
 {
     public DbSet<CommunityPost> Posts => Set<CommunityPost>();
+    public DbSet<ExplorePhoto> Photos => Set<ExplorePhoto>();
+    public DbSet<ExplorePhotoUpload> PhotoUploads => Set<ExplorePhotoUpload>();
     public DbSet<InterestSpace> Spaces => Set<InterestSpace>();
     public DbSet<CommunityComment> Comments => Set<CommunityComment>();
     public DbSet<CommunityReaction> Reactions => Set<CommunityReaction>();
@@ -27,6 +29,7 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
     protected override void OnModelCreating(ModelBuilder model)
     {
         model.HasDefaultSchema("community");
+        ExploreMediaModels.Configure(model);
         model.Entity<CommunityPerson>(entry =>
         {
             entry.ToTable("users", "public", table => table.ExcludeFromMigrations());
@@ -150,6 +153,7 @@ public sealed class CommunityDbContextFactory : IDesignTimeDbContextFactory<Comm
 
 public sealed class CommunityPost
 {
+    public DateTimeOffset? PhotoExpiresAt { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid AuthorId { get; set; }
     public Guid OperationId { get; set; }

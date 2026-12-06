@@ -1,7 +1,9 @@
 import { DatePipe } from '@angular/common';
-import { Component, computed, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
+import { Component, computed, DestroyRef, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Api, errorMessage, query } from './core';
+import { maximumPhotoInput, preparePhoto } from './prepare-photo';
 
 interface Person { id: string; username: string; displayName: string }
 interface PollChoice { id: string; label: string; votes: number; selected: boolean }
@@ -9,11 +11,14 @@ interface InterestSpace { id: string; owner: Person; title: string; description:
 interface Post {
   id: string; author: Person; kind: string; audience: string; body: string; createdAt: string;
   own: boolean; saved: boolean; myReaction: string | null; commentCount: number; reactionCount: number;
-  expiresAt?: string | null; pollClosesAt?: string | null; poll?: PollChoice[];
+  expiresAt?: string | null; photoExpiresAt?: string | null; pollClosesAt?: string | null; poll?: PollChoice[];
 }
 interface Comment { id: string; author: Person; body: string; createdAt: string; own: boolean }
 interface Page<T> { items: T[]; nextCursor: string | null }
 interface Operation { input: string; id: string }
+interface PhotoQuote { version: string; coins: number }
+interface PhotoDraft { data: Blob; url: string; localId: string; quote: PhotoQuote }
+interface PhotoReservation { uploadId: string; committed: boolean }
 
 @Component({
   selector: 'fcm-explore',
@@ -26,7 +31,7 @@ export class Explore {
   readonly kinds = [
     { id: 'moment', label: 'Moment' }, { id: 'joke', label: 'Joke' }, { id: 'fact', label: 'Fact' },
     { id: 'mini-blog', label: 'Mini blog' }, { id: 'memory', label: 'Memory' },
-    { id: 'poll', label: 'Poll' }, { id: 'story', label: '24-hour story' },
+    { id: 'poll', label: 'Poll' }, { id: 'story', label: '24-hour story' }, { id: 'photo', label: 'Photo' },
   ];
   readonly reactions = [
     { id: 'like', label: 'Like' }, { id: 'love', label: 'Love' }, { id: 'laugh', label: 'Laugh' },
@@ -48,15 +53,28 @@ export class Explore {
   readonly reportPost = signal<string | null>(null);
   readonly deletePost = signal<string | null>(null);
   readonly draft = { body: '', audience: 'friends', kind: 'moment' };
+  readonly photoCapability = signal<{ enabled: boolean; retentionHours: number } | null>(null);
+  readonly photoDraft = signal<PhotoDraft | null>(null);
+  readonly unavailablePhotos = signal<ReadonlySet<string>>(new Set());
   pollOptions = ['', ''];
   readonly spaceDraft = { title: '', description: '' };
   private spaceOperation?: Operation;
   commentBody = '';
   reportReason = '';
   private draftOperation?: Operation;
+  private photoReservation?: { uploadId: string; operationId: string };
   private commentOperation?: Operation;
+  private destroyed = false;
 
-  constructor() { void this.refresh(); }
+  constructor() {
+    void this.refresh();
+    void this.api.get<{ enabled: boolean; retentionHours: number }>('/explore/photos')
+      .then(features => this.photoCapability.set(features), () => undefined);
+    inject(DestroyRef).onDestroy(() => {
+      this.destroyed = true;
+      this.releasePhoto();
+    });
+  }
 
   kindLabel(kind: string) { return this.kinds.find(item => item.id === kind)?.label ?? kind; }
 
@@ -120,8 +138,11 @@ export class Explore {
     return this.run(async () => {
       const options = this.draft.kind === 'poll' ? this.pollOptions.map(option => option.trim()) : undefined;
       const input = { ...this.draft, body: this.draft.body.trim(), options, spaceId: this.spaceId() };
-      this.draftOperation = this.operation(this.draftOperation, JSON.stringify(input));
-      await this.api.post('/explore/posts', { ...input, operationId: this.draftOperation.id });
+      if (input.kind === 'photo') await this.publishPhoto(input.body, input.audience, input.spaceId);
+      else {
+        this.draftOperation = this.operation(this.draftOperation, JSON.stringify(input));
+        await this.api.post('/explore/posts', { ...input, operationId: this.draftOperation.id });
+      }
       this.draftOperation = undefined;
       this.draft.body = '';
       this.pollOptions = ['', ''];
@@ -129,6 +150,70 @@ export class Explore {
       await this.load();
       this.message.set('Posted to Explore.');
     });
+  }
+
+  changeKind(kind: string) {
+    this.draft.kind = kind;
+    if (kind !== 'photo') this.discardPhoto();
+  }
+
+  choosePhoto(input: HTMLInputElement) {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || this.busy()) return;
+    if (file.size > maximumPhotoInput) { this.error.set('Choose a photo of at most 20 MB to prepare.'); return; }
+    return this.run(async () => {
+      const data = await preparePhoto(file);
+      const quote = await this.api.post<PhotoQuote>('/wallet/quote', { feature: 'photo' });
+      if (this.destroyed) return;
+      this.discardPhoto();
+      this.photoDraft.set({ data, url: URL.createObjectURL(data), localId: crypto.randomUUID(), quote });
+    });
+  }
+
+  discardPhoto() {
+    this.cancelPhotoReservation();
+    this.releasePhoto();
+  }
+
+  photoUrl(post: Post) { return this.api.origin + '/api/v1' + this.path(post) + '/photo'; }
+  photoExpired(post: Post) { return !!post.photoExpiresAt && Date.parse(post.photoExpiresAt) <= Date.now(); }
+  markPhotoUnavailable(id: string) { this.unavailablePhotos.update(current => new Set([...current, id])); }
+
+  private async publishPhoto(caption: string, audience: string, spaceId: string | null) {
+    const photo = this.photoDraft();
+    if (!photo) throw new Error('Choose a photo to publish.');
+    const input = { caption, audience, spaceId, bytes: photo.data.size, quoteVersion: photo.quote.version };
+    this.draftOperation = this.operation(this.draftOperation, JSON.stringify({ ...input, photo: photo.localId }));
+    if (this.photoReservation?.operationId !== this.draftOperation.id) this.cancelPhotoReservation();
+    try {
+      const response = await this.api.post<PhotoReservation>('/explore/photo-uploads', { ...input, operationId: this.draftOperation.id });
+      if (!response.committed) {
+        this.photoReservation = { uploadId: response.uploadId, operationId: this.draftOperation.id };
+        await this.api.put('/explore/photo-uploads/' + response.uploadId, photo.data);
+      }
+      this.photoReservation = undefined;
+      this.releasePhoto();
+    } catch (error) {
+      if (error instanceof HttpErrorResponse && error.status === 409 && error.error?.title?.startsWith('The price changed.')) {
+        const quote = await this.api.post<PhotoQuote>('/wallet/quote', { feature: 'photo' });
+        this.cancelPhotoReservation();
+        if (!this.destroyed) this.photoDraft.set({ ...photo, quote });
+      }
+      throw error;
+    }
+  }
+
+  private releasePhoto() {
+    const photo = this.photoDraft();
+    if (photo) URL.revokeObjectURL(photo.url);
+    this.photoDraft.set(null);
+  }
+
+  private cancelPhotoReservation() {
+    const reservation = this.photoReservation;
+    this.photoReservation = undefined;
+    if (reservation) void this.api.delete('/explore/photo-uploads/' + reservation.uploadId).catch(() => undefined);
   }
 
   addPollChoice() { if (this.pollOptions.length < 5) this.pollOptions.push(''); }

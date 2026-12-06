@@ -156,6 +156,9 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.Property<Guid>("OperationId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("PhotoExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<Guid?>("SpaceId")
                         .HasColumnType("uuid");
 
@@ -209,6 +212,85 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("saves", "community");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePhoto", b =>
+                {
+                    b.Property<Guid>("PostId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Bytes")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<byte[]>("Payload")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.HasKey("PostId");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("OwnerId");
+
+                    b.ToTable("explore_photos", "community", t =>
+                        {
+                            t.HasCheckConstraint("explore_photo_size", "\"Bytes\" BETWEEN 1 AND 1000000");
+                        });
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePhotoUpload", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Audience")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<int>("Bytes")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Caption")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("QuoteVersion")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("SpaceId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiresAt");
+
+                    b.HasIndex("OwnerId", "OperationId")
+                        .IsUnique();
+
+                    b.ToTable("explore_photo_reservations", "community", t =>
+                        {
+                            t.HasCheckConstraint("explore_photo_upload_size", "\"Bytes\" BETWEEN 1 AND 1000000");
+                        });
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePollOption", b =>
@@ -487,6 +569,15 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
                         .WithMany()
                         .HasForeignKey("PostId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.ExplorePhoto", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
+                        .WithOne()
+                        .HasForeignKey("FriendsPlatform.Infrastructure.Community.ExplorePhoto", "PostId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

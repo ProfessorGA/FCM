@@ -31,6 +31,8 @@ def run(anonymous, alice, friend, staff, conversation, scratch, ffmpeg, sql, mai
     quote = alice.post("/wallet/quote", {"feature": "photo"}, 200)[1]
     alice.post(path, {"kind": "photo", "bytes": 80, "operationId": str(uuid4()),
                       "quoteVersion": quote["version"]}, 409)
+    alice.post("/explore/photo-uploads", {"bytes": 80, "operationId": str(uuid4()), "quoteVersion": quote["version"],
+                      "caption": "Cross-feature quota fixture", "audience": "friends"}, 409)
     alice.request("DELETE", f"{path}/{large['uploadId']}", expected=(204,))
 
     malformed = b"\xff\xd8\xff" + b"broken JPEG"
@@ -91,3 +93,37 @@ def run(anonymous, alice, friend, staff, conversation, scratch, ffmpeg, sql, mai
     captions = [m["body"] for m in friend.get(f"/conversations/{conversation}/messages")["items"] if m["id"] == str(expired)]
     assert captions == ["An isolated attachment"]
     print("Media smoke verified quotas, forged input rejection, atomic charges, retries, private byte ranges, expiry and deletion.")
+
+    data = (scratch / "test.jpg").read_bytes()
+    operation = {"bytes": len(data), "operationId": str(uuid4()), "quoteVersion": quote["version"],
+                 "caption": "An isolated Explore photo", "audience": "friends"}
+    upload = alice.post("/explore/photo-uploads", operation, 200)[1]
+    identifier = UUID(upload["uploadId"])
+    upload_route = f"/explore/photo-uploads/{identifier}"
+    post = f"/explore/posts/{identifier}"
+    content = f"{post}/photo"
+    assert raw(friend, upload_route, "PUT", data)[0] == 404
+    assert raw(alice, upload_route, "PUT", b"X" * len(data))[0] == 400
+    assert alice.get("/wallet")["balance"] == total
+    status, _, response = raw(alice, upload_route, "PUT", data)
+    assert status == 200, response.decode(errors="replace")
+    assert raw(alice, upload_route, "PUT", data)[0] == 200
+    assert alice.post("/explore/photo-uploads", operation, 200)[1]["committed"]
+    assert alice.get("/wallet")["balance"] == total - quote["coins"]
+    assert raw(friend, content)[0] == 200
+    assert "no-store" in raw(friend, content)[1]["Cache-Control"]
+    assert raw(anonymous, content)[0] == 401
+    assert raw(staff, content)[0] == 403
+    alice.request("PATCH", f"{post}/audience", {"audience": "private"}, (204,))
+    assert raw(friend, content)[0] == 404
+    assert raw(alice, content)[0] == 200
+    sql(f"""UPDATE community.explore_photos SET "ExpiresAt" = NOW() - INTERVAL '1 minute' WHERE "PostId" = '{identifier}';
+            UPDATE community.posts SET "PhotoExpiresAt" = NOW() - INTERVAL '1 minute' WHERE "Id" = '{identifier}';""")
+    assert raw(alice, content)[0] == 404
+    maintain()
+    assert sql(f"""SELECT count(*) FROM community.explore_photos WHERE "PostId" = '{identifier}'""") == "0"
+    assert any(item["id"] == str(identifier) and item["body"] == operation["caption"] for item in alice.get("/explore/posts")["items"])
+    alice.request("DELETE", post, expected=(204,))
+    alice.post("/explore/photo-uploads", operation, 409)
+    assert alice.get("/wallet")["balance"] == total - quote["coins"]
+    print("Explore photo smoke verified shared quotas, one debit, audience changes, expiry and replay after deletion.")

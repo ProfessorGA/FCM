@@ -211,12 +211,27 @@ try {
       await thread.getByText('An isolated browser photo', { exact: true }).waitFor();
       await phone.getByRole('button', { name: 'Add attachment', exact: true }).click();
       await phone.getByRole('button', { name: 'Record voice', exact: true }).click();
-      await phone.getByText('Recording 1 s', { exact: true }).waitFor();
+      await phone.getByText('Recording 2 s', { exact: true }).waitFor();
       await phone.getByRole('button', { name: 'Stop recording', exact: true }).click();
       await phone.getByLabel('Caption', { exact: true }).fill('An isolated browser recording');
+      const recordingUpload = phone.waitForResponse(response => response.request().method() === 'PUT' &&
+        /\/conversations\/[^/]+\/attachments\/[^/]+$/.test(response.url()));
       await phone.getByRole('button', { name: 'Send for 50 coins' }).click();
+      const uploaded = await recordingUpload;
+      assert.equal(uploaded.status(), 200, await uploaded.text());
       await thread.getByText('An isolated browser recording', { exact: true }).waitFor();
-      console.log('Playwright Chromium verified photo preparation and voice recording with a simulated capture device.');
+      await phone.goto(origin + '/app/explore');
+      await phone.getByRole('combobox', { name: 'Post type', exact: true }).selectOption('photo');
+      await phone.getByLabel('Choose a photo', { exact: true }).setInputFiles({
+        name: 'explore-test.png', mimeType: 'image/png', buffer: Buffer.from(image),
+      });
+      await phone.getByRole('img', { name: 'Photo preview', exact: true }).waitFor();
+      await phone.getByLabel('Caption or photo description', { exact: true }).fill('An isolated browser Explore photo');
+      await phone.getByRole('button', { name: 'Publish', exact: true }).click();
+      const published = phone.getByRole('article').filter({ hasText: 'An isolated browser Explore photo' });
+      await published.getByRole('img', { name: 'Photo shared in Explore', exact: true }).waitFor();
+      await phone.waitForFunction(() => [...document.images].some(image => image.alt === 'Photo shared in Explore' && image.naturalWidth > 0));
+      console.log('Playwright Chromium verified chat and Explore photos plus voice recording with a simulated capture device.');
     }
     if (fixture.FCM_BROWSER_TEST_PRESENCE === 'true') await verifyPresence(mobile, phone);
   } finally { await browser.close(); }

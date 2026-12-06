@@ -31,7 +31,7 @@ internal static class ExploreEndpoints
         write.MapDelete("/posts/{id:guid}/comments/{commentId:guid}", DeleteComment);
     }
 
-    private static IQueryable<CommunityPost> VisiblePosts(CommunityDbContext db, Guid viewer)
+    internal static IQueryable<CommunityPost> VisiblePosts(CommunityDbContext db, Guid viewer)
     {
         var friends = CommunityModule.Friends(db, viewer).Select(person => person.Id);
         var now = SocialModule.Now;
@@ -41,7 +41,7 @@ internal static class ExploreEndpoints
             (post.SpaceId == null || spaces.Any(space => space.Id == post.SpaceId)));
     }
 
-    private static IQueryable<InterestSpace> VisibleSpaces(CommunityDbContext db, Guid viewer)
+    internal static IQueryable<InterestSpace> VisibleSpaces(CommunityDbContext db, Guid viewer)
     {
         var friends = CommunityModule.Friends(db, viewer).Select(person => person.Id);
         return db.Spaces.Where(space => space.ArchivedAt == null &&
@@ -139,7 +139,7 @@ internal static class ExploreEndpoints
             {
                 row.Post.Id, row.Author, row.Post.Kind, row.Post.Audience, row.Post.CreatedAt, row.Post.SpaceId, row.Saved,
                 row.MyReaction, row.ReactionCount, row.CommentCount, Own = row.Post.AuthorId == viewer,
-                Body = protection.Decrypt(row.Post.Body, row.Post.Id), row.Post.ExpiresAt,
+                Body = protection.Decrypt(row.Post.Body, row.Post.Id), row.Post.ExpiresAt, row.Post.PhotoExpiresAt,
                 PollClosesAt = row.Post.Kind == "poll" ? row.Post.CreatedAt.AddDays(7) : (DateTimeOffset?)null,
                 Poll = choices[row.Post.Id].Select(choice => new
                 {
@@ -178,8 +178,11 @@ internal static class ExploreEndpoints
         }
 
         var now = SocialModule.Now;
+        if (await db.PhotoUploads.AnyAsync(upload => upload.OwnerId == viewer && upload.OperationId == input.OperationId &&
+                (upload.CompletedAt != null || upload.ExpiresAt > now), ct))
+            return SocialModule.Conflict("This request ID was used for a photo upload.");
         var cutoff = now.AddDays(-1);
-        if (await db.Posts.CountAsync(post => post.AuthorId == viewer && post.CreatedAt >= cutoff, ct) >= 20)
+        if (!await CanPublish(db, viewer, cutoff, ct))
             return Results.Problem("You can publish twenty posts per day.", statusCode: 429);
         var entry = new CommunityPost
         {
@@ -196,6 +199,13 @@ internal static class ExploreEndpoints
             db.PollOptions.Add(option);
         }
         return Results.Created($"/api/v1/explore/posts/{entry.Id:D}/comments", new { entry.Id });
+    }
+
+    internal static async Task<bool> CanPublish(CommunityDbContext db, Guid owner, DateTimeOffset cutoff, CancellationToken ct)
+    {
+        var ordinaryPosts = await db.Posts.CountAsync(post => post.AuthorId == owner && post.Kind != "photo" && post.CreatedAt >= cutoff, ct);
+        var publishedPhotos = await db.PhotoUploads.CountAsync(upload => upload.OwnerId == owner && upload.CompletedAt >= cutoff, ct);
+        return ordinaryPosts + publishedPhotos < 20;
     }
 
     private static async Task<IResult> Vote(ClaimsPrincipal actor, CommunityDbContext db, Guid id, VoteInput input, CancellationToken ct)

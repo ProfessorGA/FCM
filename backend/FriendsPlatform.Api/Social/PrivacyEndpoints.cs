@@ -170,7 +170,7 @@ internal static class PrivacyEndpoints
             }),
             Wallet = wallet, WalletLedger = walletLedger, DailyCoinClaims = dailyClaims,
             CosmeticPurchases = cosmeticPurchases, ChallengeAttempts = challengeAttempts, Experience = experience, ChallengeRankingJoinedAt = challengeRankingJoinedAt,
-            ExplorePosts = posts.Select(p => new { p.Id, p.Kind, p.Audience, p.CreatedAt, Body = protection.Decrypt(p.Body, p.Id) }),
+            ExplorePosts = posts.Select(p => new { p.Id, p.Kind, p.Audience, p.CreatedAt, p.PhotoExpiresAt, Body = protection.Decrypt(p.Body, p.Id) }),
             ExploreComments = comments.Select(c => new { c.Id, c.PostId, c.CreatedAt, Body = protection.Decrypt(c.Body, c.Id) }),
             ExploreReactions = reactions, SavedExplorePostIds = savedPosts,
             ExplorePollOptions = pollOptions.Select(option => new { option.PostId, option.Id, Label = protection.Decrypt(option.Label, option.Id) }),
@@ -402,6 +402,7 @@ internal static class PrivacyEndpoints
         await community.PollVotes.Where(v => v.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Guests.Where(g => g.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Posts.Where(p => p.AuthorId == owner).ExecuteDeleteAsync(ct);
+        await community.PhotoUploads.Where(upload => upload.OwnerId == owner).ExecuteDeleteAsync(ct);
         var ownedSpaces = community.Spaces.Where(space => space.OwnerId == owner).Select(space => space.Id);
         await community.Posts.Where(post => post.SpaceId != null && ownedSpaces.Contains(post.SpaceId.Value))
             .ExecuteUpdateAsync(update => update.SetProperty(post => post.SpaceId, (Guid?)null)

@@ -21,6 +21,8 @@ The Identity, Social, Games, Wallet and Community contexts each maintain their o
 
 On 3 December 2026, the test harness created records using the Release build of V1 commit `afbe8ac`, streamed a PostgreSQL dump into encryption, and restored the archive to a second disposable database. Two consecutive V2 migration runs preserved account IDs, live browser sessions, profile settings, a friendship, the original encrypted chat message, and a saved game board. Each restored approved account received one 500-coin joining credit. Both databases used local synthetic records. Production recovery and a browser service-worker upgrade still require operator verification.
 
+On 6 December 2026, the same encrypted backup and upgrade checks passed from `401670c`, the backend commit Render reported live at the time. The restored fixture also passed the chat and Explore photo tests and Chromium smoke.
+
 Build the V1 and V2 API projects in separate worktrees, then run the harness with the two Release DLL paths, PostgreSQL binaries, a disposable PostgreSQL server on loopback, and GnuPG. The test creates fresh databases with random names and removes them when it finishes.
 
 ```sh
@@ -30,7 +32,7 @@ python deployment/test-v2-upgrade.py --baseline-api /path/to/v1/FriendsPlatform.
 
 To also run the Playwright smoke, build the Angular frontend and pass `--browser-assets frontend/dist/fcm/browser`. Install Playwright locally with a Chromium browser, or set `FCM_PLAYWRIGHT_MODULE` to the installed Playwright `index.mjs` and `FCM_CHROMIUM_PATH` to the installed Chrome or Chromium executable. The smoke uses a local HTTP frontend on port 4297 and verifies registration, restricted chat access, email pickup, approval, the roadmap, and navigation at a phone-sized viewport. Physical camera, microphone, installed PWA and Web Push checks remain separate.
 
-Add `--test-media` to exercise attachment uploads against the restored fixture. FFmpeg and FFprobe must be on the executable path or supplied via `--ffmpeg` and `--ffprobe`. The harness verifies all three formats, quota reservations, invalid uploads, duplicate retries, wallet debits, encrypted history, ranged access and expiry. Playwright also exercises photo preparation and voice capture with a simulated device when both browser assets and media tests are enabled.
+Add `--test-media` to exercise attachment uploads against the restored fixture. FFmpeg and FFprobe must be on the executable path or supplied via `--ffmpeg` and `--ffprobe`. The harness verifies all three formats, shared chat and Explore quotas, invalid uploads, duplicate retries, wallet debits, encrypted history, ranged access and expiry. Playwright exercises both photo flows and simulated microphone capture when browser assets and media tests are enabled.
 
 Add `--test-presence` alongside the browser assets to verify that two authenticated WebSocket connections contribute one union of observed intervals. The smoke verifies the separate consent setting, the account export, and collection stopping after consent is withdrawn.
 

@@ -15,7 +15,7 @@ internal static class SocialMaintenance
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await SocialModule.LockWritesAsync(db, ct);
         var now = SocialModule.Now;
-        await ChatMediaEndpoints.Cleanup(db, now, ct);
+        await MediaStorage.Cleanup(db, now, ct);
         var community = services.GetRequiredService<CommunityDbContext>();
         community.Database.SetDbConnection(db.Database.GetDbConnection());
         await community.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);

@@ -51,11 +51,11 @@ internal static class ChatMediaEndpoints
         var price = await wallet.QuoteAsync(input.Kind!, null, ct);
         if (price.Version != input.QuoteVersion)
             return SocialModule.Conflict("The price changed. Review the updated quote and try again.");
-        await Cleanup(db, now, ct);
-        if (await db.ChatUploads.CountAsync(upload => upload.OwnerId == owner, ct) >= 4)
+        await MediaStorage.Cleanup(db, now, ct);
+        if ((await MediaStorage.Measure(db, owner, ct)).Pending >= 4)
             return SocialModule.Conflict("Finish or cancel your pending uploads first.");
-        if (!await HasCapacity(db, owner, input.Bytes, policy, ct))
-            return StorageFull();
+        if (!await MediaStorage.HasCapacity(db, owner, input.Bytes, policy, ct))
+            return MediaStorage.StorageFull();
 
         var reservation = new ChatUpload
         {
@@ -93,8 +93,8 @@ internal static class ChatMediaEndpoints
             message.ClientOperationId == reservation.OperationId, ct))
             return SocialModule.Conflict("This operation ID belongs to a different message.");
         if (media.Bytes.Length > reservation.Bytes &&
-            !await HasCapacity(db, owner, media.Bytes.Length - reservation.Bytes, policy, ct))
-            return StorageFull();
+            !await MediaStorage.HasCapacity(db, owner, media.Bytes.Length - reservation.Bytes, policy, ct))
+            return MediaStorage.StorageFull();
         try
         {
             await payments.ChargeAttachmentAsync(db, owner, reservation.Id, reservation.Kind, reservation.QuoteVersion, ct);
@@ -142,26 +142,6 @@ internal static class ChatMediaEndpoints
         return Results.File(protection.DecryptBytes(item.Payload, id), item.ContentType, enableRangeProcessing: true);
     }
 
-    internal static async Task Cleanup(SocialDbContext db, DateTimeOffset now, CancellationToken ct)
-    {
-        await db.ChatUploads.Where(upload => upload.ExpiresAt <= now).OrderBy(upload => upload.ExpiresAt)
-            .Take(80).ExecuteDeleteAsync(ct);
-        await db.ChatAttachments.Where(data => data.ExpiresAt <= now).OrderBy(data => data.ExpiresAt)
-            .Take(80).ExecuteDeleteAsync(ct);
-    }
-
-    private static async Task<bool> HasCapacity(SocialDbContext db, Guid owner, int bytes, ChatMediaPolicy policy, CancellationToken ct)
-    {
-        var paid = await db.ChatAttachments.SumAsync(item => (long)item.Bytes, ct);
-        var reserved = await db.ChatUploads.SumAsync(item => (long)item.Bytes, ct);
-        if (paid + reserved + bytes > policy.GlobalLimit) return false;
-        var owned = await db.ChatAttachments.Where(item => item.OwnerId == owner).SumAsync(item => (long)item.Bytes, ct);
-        var ownerReservations = await db.ChatUploads.Where(item => item.OwnerId == owner).SumAsync(item => (long)item.Bytes, ct);
-        if (owned + ownerReservations + bytes > policy.AccountLimit) return false;
-        var current = await db.Database.SqlQuery<long>($"""SELECT pg_database_size(current_database()) AS "Value" """).SingleAsync(ct);
-        return current + reserved + bytes + 100_000_000 < policy.StorageBudget;
-    }
-
     private static async Task<Conversation?> WritableRoom(SocialDbContext db, Guid id, Guid owner, CancellationToken ct)
     {
         if (!await db.ActiveMembers(id).AnyAsync(member => member.UserId == owner, ct)) return null;
@@ -172,7 +152,6 @@ internal static class ChatMediaEndpoints
 
     private static IResult Reservation(Guid id) => Results.Ok(new { UploadId = id, Committed = false });
     private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Attachments are unavailable.");
-    private static IResult StorageFull() => Results.Problem(statusCode: 409, title: "Attachment storage is full.");
     private sealed record UploadInput(string? Kind, int Bytes, Guid OperationId, Guid QuoteVersion, string? Caption);
 
     private sealed class Prepare(ChatMediaPolicy policy, SocialDbContext db) : IEndpointFilter

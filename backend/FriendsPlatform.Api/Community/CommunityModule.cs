@@ -28,7 +28,9 @@ internal static class CommunityModule
                     return Results.Forbid();
                 return await next(invocation);
             });
-        ExploreEndpoints.Map(main.MapGroup("/explore").WithTags("Explore"));
+        var explore = main.MapGroup("/explore").WithTags("Explore");
+        ExploreEndpoints.Map(explore);
+        ExploreMediaEndpoints.Map(explore, endpoints);
         PlannerEndpoints.Map(main.MapGroup("/planner").WithTags("Planner"));
         RoadmapEndpoints.Map(main.MapGroup("/roadmap").WithTags("Roadmap"),
             endpoints.MapGroup("/api/v1/super-admin/roadmap").WithTags("Roadmap")

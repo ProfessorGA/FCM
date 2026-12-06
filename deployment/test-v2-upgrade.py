@@ -185,7 +185,9 @@ def run(args, scratch):
             if args.test_media:
                 media_test = runpy.run_path(str(Path(__file__).with_name("smoke-chat-media.py")))["run"]
                 media_test(api(origin), alice, friend, admin, direct["id"], scratch, args.ffmpeg, sql, maintain)
-            if args.browser_assets:
+        if args.browser_assets:
+            # HTTP and browser checks share fixture accounts. Start a new host so both run at the real rate limits.
+            with api_process(args.target_api, env, origin, scratch / "v2-browser.log"):
                 browser_env = dict(os.environ, FCM_BROWSER_API=origin, FCM_BROWSER_MAIL=env["Identity__Email__PickupPath"],
                                    FCM_BROWSER_ADMIN_PASSWORD=admin_password, FCM_BROWSER_ASSETS=str(args.browser_assets),
                                    FCM_BROWSER_LEGACY_PASSWORD=password, FCM_BROWSER_LEGACY_CONVERSATION=direct["id"],

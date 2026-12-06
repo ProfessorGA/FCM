@@ -1,5 +1,6 @@
 .community-layout { display: grid; gap: 1rem; max-width: 55rem; margin-inline: auto; }
 .community-fields { display: grid; gap: 0.75rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.explore-photo { width: auto; max-width: 100%; max-height: 400px; object-fit: contain; border-radius: 12px; justify-self: start; }
 .community-entry .row { flex-wrap: wrap; }
 .community-entry .row p { margin: 0; }
 .community-body { white-space: pre-wrap; overflow-wrap: anywhere; }

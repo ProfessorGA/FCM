@@ -63,8 +63,7 @@ internal static class SocialAdminEndpoints
         }
 
         var now = SocialModule.Now;
-        long? storedMedia = accessible ? await db.ChatAttachments.SumAsync(item => (long)item.Bytes, ct) : null;
-        long? reservedMedia = accessible ? await db.ChatUploads.SumAsync(item => (long)item.Bytes, ct) : null;
+        var usage = accessible ? await MediaStorage.Measure(db, null, ct) : null;
         return Results.Ok(new
         {
             Database = accessible ? "reachable" : "unavailable",
@@ -72,9 +71,9 @@ internal static class SocialAdminEndpoints
             StorageBudgetBytes = configuration.GetValue<long?>("Database:StorageBudgetBytes"),
             Attachments = new
             {
-                media.Enabled, StoredBytes = storedMedia, ReservedBytes = reservedMedia, LimitBytes = media.GlobalLimit,
-                CapacityWarning = media.Enabled && (storedMedia + reservedMedia >= media.GlobalLimit * 4 / 5 ||
-                    size + reservedMedia + 100_000_000 >= media.StorageBudget)
+                media.Enabled, StoredBytes = usage?.Stored, ReservedBytes = usage?.Reserved, LimitBytes = media.GlobalLimit,
+                CapacityWarning = media.Enabled && (usage is null || size is null || usage.Stored + usage.Reserved >= media.GlobalLimit * 4 / 5 ||
+                    size + usage.Reserved + MediaStorage.Headroom >= media.StorageBudget)
             },
             PendingDeliveryEvents = accessible ? await db.DeliveryEvents.CountAsync(e => e.DeliveredAt == null, ct) : (int?)null,
             PendingPush = accessible ? await db.PushQueue.CountAsync(p => p.SentAt == null && p.CreatedAt > now.AddDays(-1), ct) : (int?)null,
