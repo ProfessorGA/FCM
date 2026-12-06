@@ -233,6 +233,41 @@ try {
       await phone.waitForFunction(() => [...document.images].some(image => image.alt === 'Photo shared in Explore' && image.naturalWidth > 0));
       console.log('Playwright Chromium verified chat and Explore photos plus voice recording with a simulated capture device.');
     }
+    await phone.goto(origin + '/app/studio');
+    await phone.getByLabel('Board name', { exact: true }).fill('A shared browser drawing');
+    await phone.getByLabel('Invite a friend', { exact: true }).selectOption({ index: 1 });
+    await phone.getByRole('button', { name: 'Create board and invite', exact: true }).click();
+    const ownerCanvas = phone.getByLabel('Shared drawing canvas', { exact: true });
+    await ownerCanvas.waitFor();
+
+    const guest = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    const guestPage = await guest.newPage();
+    await signIn(guestPage, 'fixturefriend', fixture.FCM_BROWSER_LEGACY_PASSWORD);
+    await guestPage.waitForURL(url => url.pathname.startsWith('/app'));
+    await guestPage.goto(origin + '/app/studio');
+    await guestPage.getByRole('button', { name: /A shared browser drawing/ }).click();
+    const joining = guestPage.waitForResponse(response => response.request().method() === 'POST' &&
+      /\/studio\/boards\/[^/]+\/join$/.test(response.url()));
+    await guestPage.getByRole('button', { name: 'Join board', exact: true }).click();
+    const joined = await joining;
+    assert.equal(joined.status(), 204, await joined.text());
+    const refreshed = await guest.request.get(joined.url().replace(/\/join$/, ''));
+    assert.equal(refreshed.status(), 200, await refreshed.text());
+    assert.equal((await refreshed.json()).invited, false);
+    await guestPage.getByLabel('Shared drawing canvas', { exact: true }).waitFor({ timeout: 10_000 }).catch(async error => {
+      throw new Error('Shared canvas did not open after joining. ' + (await guestPage.getByRole('alert').allTextContents()).join(' '), { cause: error });
+    });
+    await guestPage.locator('.sidebar-foot').getByText('Connected', { exact: true }).waitFor();
+    await ownerCanvas.press('Space');
+    await ownerCanvas.press('ArrowRight');
+    await ownerCanvas.press('Space');
+    await guestPage.waitForFunction(() => {
+      const canvas = document.querySelector('canvas[aria-label="Shared drawing canvas"]');
+      const ink = canvas?.getContext('2d')?.getImageData(344, 255, 1, 1).data;
+      return ink && ink[0] < 90 && ink[1] < 90 && ink[2] < 120;
+    });
+    console.log('Playwright Chromium verified an invited friend receiving a keyboard-drawn stroke in real time.');
+    await guest.close();
     if (fixture.FCM_BROWSER_TEST_PRESENCE === 'true') await verifyPresence(mobile, phone);
   } finally { await browser.close(); }
 } finally { server.close(); }

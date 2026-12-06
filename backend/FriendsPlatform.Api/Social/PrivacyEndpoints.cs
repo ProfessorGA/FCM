@@ -121,6 +121,11 @@ internal static class PrivacyEndpoints
             .OrderByDescending(e => e.Day).Take(limit).Select(e => new { e.Day, e.Points }).ToArrayAsync(ct);
         var challengeRankingJoinedAt = await walletDb.ChallengeRankingPreferences.AsNoTracking().Where(p => p.AccountId == own)
             .Select(p => (DateTimeOffset?)p.JoinedAt).SingleOrDefaultAsync(ct);
+        var studioBoards = await community.StudioBoards.AsNoTracking().Where(board => board.ClosedAt == null &&
+                (board.OwnerId == own || board.GuestId == own)).OrderByDescending(board => board.UpdatedAt)
+            .Take(limit).ToArrayAsync(ct);
+        var studioStrokes = await community.StudioStrokes.AsNoTracking().Where(stroke => stroke.AuthorId == own)
+            .OrderByDescending(stroke => stroke.CreatedAt).ThenByDescending(stroke => stroke.Sequence).Take(limit).ToArrayAsync(ct);
         var posts = await community.Posts.AsNoTracking().Where(p => p.AuthorId == own)
             .OrderByDescending(p => p.CreatedAt).ThenByDescending(p => p.Id).Take(limit).ToArrayAsync(ct);
         var comments = await community.Comments.AsNoTracking().Where(c => c.AuthorId == own)
@@ -170,6 +175,10 @@ internal static class PrivacyEndpoints
             }),
             Wallet = wallet, WalletLedger = walletLedger, DailyCoinClaims = dailyClaims,
             CosmeticPurchases = cosmeticPurchases, ChallengeAttempts = challengeAttempts, Experience = experience, ChallengeRankingJoinedAt = challengeRankingJoinedAt,
+            StudioBoards = studioBoards.Select(board => new { board.Id, board.CreatedAt, board.UpdatedAt, board.AcceptedAt,
+                Title = protection.Decrypt(board.Title, board.Id) }),
+            StudioStrokes = studioStrokes.Select(stroke => new { stroke.BoardId, stroke.Sequence, stroke.CreatedAt,
+                Ink = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(protection.Decrypt(stroke.Ink, stroke.Id)) }),
             ExplorePosts = posts.Select(p => new { p.Id, p.Kind, p.Audience, p.CreatedAt, p.PhotoExpiresAt, Body = protection.Decrypt(p.Body, p.Id) }),
             ExploreComments = comments.Select(c => new { c.Id, c.PostId, c.CreatedAt, Body = protection.Decrypt(c.Body, c.Id) }),
             ExploreReactions = reactions, SavedExplorePostIds = savedPosts,
@@ -403,6 +412,15 @@ internal static class PrivacyEndpoints
         await community.Guests.Where(g => g.UserId == owner).ExecuteDeleteAsync(ct);
         await community.Posts.Where(p => p.AuthorId == owner).ExecuteDeleteAsync(ct);
         await community.PhotoUploads.Where(upload => upload.OwnerId == owner).ExecuteDeleteAsync(ct);
+        await community.StudioStrokes.Where(stroke => stroke.AuthorId == owner).ExecuteDeleteAsync(ct);
+        await community.StudioBoards.Where(board => board.ClosedAt != null && (board.OwnerId == owner || board.GuestId == owner) ||
+            board.OwnerId == owner && (board.GuestId == null || board.AcceptedAt == null) || board.GuestId == owner && board.OwnerId == null)
+            .ExecuteDeleteAsync(ct);
+        await community.StudioBoards.Where(board => board.OwnerId == owner)
+            .ExecuteUpdateAsync(update => update.SetProperty(board => board.OwnerId, (Guid?)null)
+                .SetProperty(board => board.Title, Array.Empty<byte>()), ct);
+        await community.StudioBoards.Where(board => board.GuestId == owner)
+            .ExecuteUpdateAsync(update => update.SetProperty(board => board.GuestId, (Guid?)null), ct);
         var ownedSpaces = community.Spaces.Where(space => space.OwnerId == owner).Select(space => space.Id);
         await community.Posts.Where(post => post.SpaceId != null && ownedSpaces.Contains(post.SpaceId.Value))
             .ExecuteUpdateAsync(update => update.SetProperty(post => post.SpaceId, (Guid?)null)

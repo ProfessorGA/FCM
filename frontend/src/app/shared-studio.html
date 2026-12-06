@@ -1,0 +1,61 @@
+<section #shared class="stack" aria-labelledby="shared-studio-title">
+  <div><h2 id="shared-studio-title">Draw with a friend</h2><p class="muted">Invite a friend to a shared board. Both of you can draw and download the picture.</p></div>
+  @if (problem()) { <p class="notice error" role="alert">{{problem()}}</p> }
+  <div class="grid-two shared-layout">
+    <section class="card stack" aria-labelledby="boards-heading">
+      <div class="row row-spaced"><h3 id="boards-heading">Shared boards</h3><button class="button" type="button" (click)="refresh()" [disabled]="loading() || saving()">Refresh canvas</button></div>
+      <ul class="shared-list stack-tight">
+        @for (item of boards(); track item.id) {
+          <li><button class="button" type="button" [attr.aria-pressed]="item.id === board()?.id" [disabled]="loading() || saving() || queued() > 0"
+                  (click)="open(item.id)">{{item.title}}
+            @if (item.invited) { <span>Invitation</span> } @else if (item.peer) { <span class="muted">{{item.peer.displayName}}</span> }
+          </button></li>
+        } @empty { <li class="muted">Shared boards and invitations will appear here.</li> }
+      </ul>
+      @if (friends().length) {
+        <form class="form-stack" #createForm="ngForm" (ngSubmit)="create()">
+          <label>Board name<input name="boardName" [(ngModel)]="title" minlength="3" maxlength="80" required></label>
+          <div class="field"><label for="studio-friend">Invite a friend</label><select id="studio-friend" name="friend" [(ngModel)]="guestId" required>
+            <option value="">Choose a friend</option>
+            @for (friend of friends(); track friend.id) { <option [value]="friend.id">{{friend.displayName}} (&#64;{{friend.username}})</option> }
+          </select></div>
+          <div><button class="button button-primary" type="submit" [disabled]="createForm.invalid || loading() || saving() || queued() > 0">Create board and invite</button></div>
+        </form>
+      }
+    </section>
+    @if (board(); as active) {
+      <section class="card stack" aria-labelledby="active-board-heading">
+        <h3 id="active-board-heading">{{active.title}}</h3>
+        @if (active.invited) {
+          <p>Join to open the canvas and draw together.</p>
+          <button class="button button-primary" type="button" (click)="join(active)" [disabled]="loading()">Join board</button>
+        } @else {
+          @if (active.readOnly) { <p class="notice">This canvas is full. Download the drawing or start a new board.</p> }
+          <canvas #canvas class="shared-canvas" width="680" height="510" tabindex="0" aria-label="Shared drawing canvas" [attr.aria-describedby]="active.readOnly ? null : 'canvas-help'"
+                  (pointerdown)="start($event)" (pointermove)="move($event)" (pointerup)="stop($event)" (pointercancel)="stop($event)"
+                  (lostpointercapture)="stop($event)" (keydown)="handleKey($event)" (blur)="finishKeyboardStroke()"></canvas>
+          @if (!active.readOnly) {
+            <p class="muted" id="canvas-help">Draw with your pointer or touch. Use the arrow keys to move the cursor and Space to start or finish a stroke.</p>
+            <div class="row"><label>Brush color <input type="color" [ngModel]="color" (ngModelChange)="color = $event"></label>
+              <label>Brush width <input type="range" min="2" max="48" [(ngModel)]="width"></label></div>
+          }
+          <div class="row"><button class="button" type="button" (click)="download()">Download shared PNG</button></div>
+          @if (queued()) {
+            <p class="muted" role="status">{{queued()}} {{queued() === 1 ? 'stroke' : 'strokes'}} waiting to sync</p>
+            @if (problem()) {
+              <div class="row"><button class="button" type="button" (click)="send()" [disabled]="saving()">Retry strokes</button>
+                <button class="button" type="button" (click)="discard()" [disabled]="saving()">Discard unsynced strokes</button></div>
+            }
+          }
+        }
+        @if (confirmClose()) {
+          <p>{{active.own ? 'Close this board and remove the shared drawing?' : 'Leave this board?'}}</p>
+          <div class="row"><button class="button button-danger" type="button" (click)="close(active)" [disabled]="loading() || saving() || queued() > 0">Confirm</button>
+            <button class="button" type="button" (click)="confirmClose.set(false)">Cancel</button></div>
+        } @else {
+          <div><button class="button button-quiet" type="button" (click)="confirmClose.set(true)" [disabled]="queued() > 0">{{active.own ? 'Close board' : 'Leave board'}}</button></div>
+        }
+      </section>
+    }
+  </div>
+</section>

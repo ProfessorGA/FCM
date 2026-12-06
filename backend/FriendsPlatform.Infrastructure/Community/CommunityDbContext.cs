@@ -19,6 +19,8 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
     public DbSet<PlannerDateVote> PlannerDateVotes => Set<PlannerDateVote>();
     public DbSet<RoadmapItem> Roadmap => Set<RoadmapItem>();
     public DbSet<RoadmapVote> RoadmapVotes => Set<RoadmapVote>();
+    public DbSet<StudioBoard> StudioBoards => Set<StudioBoard>();
+    public DbSet<StudioStroke> StudioStrokes => Set<StudioStroke>();
     public DbSet<CommunityPerson> People => Set<CommunityPerson>();
     public DbSet<CommunityFriend> Friends => Set<CommunityFriend>();
     public DbSet<CommunityBlock> Blocks => Set<CommunityBlock>();
@@ -30,6 +32,7 @@ public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> opti
     {
         model.HasDefaultSchema("community");
         ExploreMediaModels.Configure(model);
+        StudioModels.Configure(model);
         model.Entity<CommunityPerson>(entry =>
         {
             entry.ToTable("users", "public", table => table.ExcludeFromMigrations());

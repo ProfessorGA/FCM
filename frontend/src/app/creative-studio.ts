@@ -1,6 +1,7 @@
 import { AfterViewInit, Component, ElementRef, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { SessionStore } from './core';
+import { SharedStudio } from './shared-studio';
 
 type DesignKind = 'Drawing' | 'Sticker' | 'Avatar' | 'Greeting card' | 'Meme';
 interface SavedDesign { id: string; name: string; image: string }
@@ -8,7 +9,7 @@ const stockColors = ['#272340', '#53d1be', '#e9bc65', '#f08b9a', '#a68cec', '#eb
 
 @Component({
   selector: 'fcm-creative-studio',
-  imports: [FormsModule],
+  imports: [FormsModule, SharedStudio],
   template: `
     <header class="page-head"><h1>Creative Studio</h1><p>Draw or design something, then save a copy on this device.</p></header>
     <div class="grid-two studio-layout">
@@ -53,6 +54,7 @@ const stockColors = ['#272340', '#53d1be', '#e9bc65', '#f08b9a', '#a68cec', '#eb
         </ul>
       } @else { <p class="muted">Save a design to add it here.</p> }
     </section>
+    <fcm-shared-studio/>
   `,
   styles: `
     canvas { width: 100%; height: auto; border-radius: 12px; touch-action: none; }

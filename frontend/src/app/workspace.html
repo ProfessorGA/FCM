@@ -119,6 +119,9 @@
               @if (item.kind.startsWith('planner-') && item.referenceId) {
                 <a class="button" routerLink="/app/planner" [queryParams]="{ event: item.referenceId }">Open plan</a>
               }
+              @if (item.kind === 'studio-invitation' && item.referenceId) {
+                <a class="button" routerLink="/app/studio" [queryParams]="{ board: item.referenceId }">Open board invitation</a>
+              }
               @if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }
             </div>
           } @empty { @if (!realtime.unreadChats().total) { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> } }

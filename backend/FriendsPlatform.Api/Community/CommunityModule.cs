@@ -32,6 +32,7 @@ internal static class CommunityModule
         ExploreEndpoints.Map(explore);
         ExploreMediaEndpoints.Map(explore, endpoints);
         PlannerEndpoints.Map(main.MapGroup("/planner").WithTags("Planner"));
+        StudioEndpoints.Map(main.MapGroup("/studio").WithTags("Creative Studio"));
         RoadmapEndpoints.Map(main.MapGroup("/roadmap").WithTags("Roadmap"),
             endpoints.MapGroup("/api/v1/super-admin/roadmap").WithTags("Roadmap")
                 .RequireAuthorization(FcmIdentityPolicies.Super)

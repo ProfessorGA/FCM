@@ -7,6 +7,7 @@ const events = [
   'MessageCreated', 'MessageUpdated', 'MessageDeleted', 'ReactionChanged', 'TypingChanged',
   'ReadReceiptUpdated', 'PresenceChanged', 'GameInvitationReceived', 'GameStateChanged',
   'PlayerReconnected', 'NotificationCreated', 'SessionRevoked', 'ActivityChanged', 'ConversationChanged',
+  'StudioBoardChanged',
 ];
 
 export interface RealtimeEvent { name: string; payload: unknown; received: number }

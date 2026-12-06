@@ -538,6 +538,90 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.ToTable("roadmap_votes", "community");
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.StudioBoard", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("AcceptedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("GuestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Title")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GuestId", "ClosedAt");
+
+                    b.HasIndex("OwnerId", "ClosedAt");
+
+                    b.HasIndex("OwnerId", "OperationId")
+                        .IsUnique();
+
+                    b.ToTable("studio_boards", "community");
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.StudioStroke", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AuthorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BoardId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<byte[]>("Ink")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuthorId");
+
+                    b.HasIndex("BoardId", "Sequence")
+                        .IsUnique();
+
+                    b.HasIndex("BoardId", "AuthorId", "OperationId")
+                        .IsUnique();
+
+                    b.ToTable("studio_strokes", "community");
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.CommunityComment", b =>
                 {
                     b.HasOne("FriendsPlatform.Infrastructure.Community.CommunityPost", null)
@@ -623,6 +707,15 @@ namespace FriendsPlatform.Infrastructure.Community.Migrations
                     b.HasOne("FriendsPlatform.Infrastructure.Community.RoadmapItem", null)
                         .WithMany()
                         .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Community.StudioStroke", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Community.StudioBoard", null)
+                        .WithMany()
+                        .HasForeignKey("BoardId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

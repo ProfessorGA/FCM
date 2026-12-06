@@ -139,10 +139,32 @@ public sealed partial class IdentityHttpTests
             row => row.GetProperty("id").GetGuid() == spacePost);
         Assert.DoesNotContain((await Request(author, "/explore/posts")).GetProperty("items").EnumerateArray(),
             row => row.GetProperty("id").GetGuid() == spacePost);
+
+        var newBoard = new { title = "An isolated shared drawing", guestId = reader.Id, operationId = Guid.NewGuid() };
+        var createdBoard = await Request(author, "/studio/boards", HttpMethod.Post, newBoard, HttpStatusCode.Created);
+        var boardId = createdBoard.GetProperty("id").GetGuid();
+        var boardPath = $"/studio/boards/{boardId:D}";
+        Assert.Equal(boardId, (await Request(author, "/studio/boards", HttpMethod.Post, newBoard)).GetProperty("id").GetGuid());
+        await Request(outsider, boardPath, expected: HttpStatusCode.NotFound);
+        var ink = new { color = "#123456", width = 8, points = new[] { new { x = 100, y = 200 }, new { x = 300, y = 450 } } };
+        var authorStroke = new[] { new { operationId = Guid.NewGuid(), ink } };
+        Assert.True((await Request(friend, boardPath)).GetProperty("invited").GetBoolean());
+        await Request(friend, boardPath + "/strokes", HttpMethod.Post, authorStroke, HttpStatusCode.Forbidden);
+        await Request(friend, boardPath + "/join", HttpMethod.Post, expected: HttpStatusCode.NoContent);
+        var guestStroke = new[] { new { operationId = Guid.NewGuid(), ink = ink with { color = "#654321" } } };
+        await Task.WhenAll(Request(author, boardPath + "/strokes", HttpMethod.Post, authorStroke),
+            Request(friend, boardPath + "/strokes", HttpMethod.Post, guestStroke));
+        await Request(author, boardPath + "/strokes", HttpMethod.Post, authorStroke);
+        var drawn = (await Request(friend, boardPath)).GetProperty("strokes").EnumerateArray().ToArray();
+        Assert.Equal(new[] { 1, 2 }, drawn.Select(stroke => stroke.GetProperty("sequence").GetInt32()));
+        Assert.Single((await Request(friend, boardPath + "?after=1")).GetProperty("strokes").EnumerateArray());
+        var exportedDrawings = await Request(author, "/privacy/export");
+        Assert.Single(exportedDrawings.GetProperty("studioStrokes").EnumerateArray());
         await Request(author, $"/friends/blocks/{reader.Id}", HttpMethod.Post, expected: HttpStatusCode.NoContent);
         await Request(friend, $"/planner/events/{eventId}", expected: HttpStatusCode.NotFound);
         await Request(friend, $"/explore/posts/{postId}/comments", expected: HttpStatusCode.NotFound);
         await Request(friend, $"/explore/posts?space={spaceId}", expected: HttpStatusCode.NotFound);
+        await Request(friend, boardPath, expected: HttpStatusCode.NotFound);
         Assert.Empty((await Request(friend, "/explore/posts?saved=true")).GetProperty("items").EnumerateArray());
 
         var suggestion = new { title = "Synthetic feature idea", details = "Plan next month's game night", operationId = Guid.NewGuid() };
@@ -191,6 +213,10 @@ public sealed partial class IdentityHttpTests
         var retainedPost = await communityDb.Posts.AsNoTracking().SingleAsync(row => row.Id == spacePost);
         Assert.Null(retainedPost.SpaceId);
         Assert.Equal("private", retainedPost.Audience);
+        var retainedBoard = await Request(friend, boardPath);
+        Assert.Equal("Shared drawing", retainedBoard.GetProperty("title").GetString());
+        Assert.Equal("#654321", Assert.Single(retainedBoard.GetProperty("strokes").EnumerateArray())
+            .GetProperty("ink").GetProperty("color").GetString());
         await Request(author, "/auth/session", expected: HttpStatusCode.Unauthorized);
     }
 }

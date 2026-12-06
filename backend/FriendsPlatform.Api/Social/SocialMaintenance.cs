@@ -28,6 +28,7 @@ internal static class SocialMaintenance
             .ExecuteUpdateAsync(update => update.SetProperty(m => m.Body, Array.Empty<byte>())
                 .SetProperty(m => m.DeletedAt, m => m.ExpiresAt), ct);
         var cutoff = now.AddDays(-30);
+        await community.StudioBoards.Where(board => board.ClosedAt <= cutoff).OrderBy(board => board.ClosedAt).Take(100).ExecuteDeleteAsync(ct);
         var old = await db.Activity.Where(a => a.CreatedAt < cutoff)
             .OrderBy(a => a.CreatedAt).Take(1000).ToArrayAsync(ct);
         foreach (var month in old.GroupBy(a => new { Month = new DateOnly(a.CreatedAt.Year, a.CreatedAt.Month, 1), a.Kind }))
