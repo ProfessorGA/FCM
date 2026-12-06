@@ -1,11 +1,13 @@
 using System.Security.Claims;
 using FriendsPlatform.Api.Identity;
 using FriendsPlatform.Api.Realtime;
+using FriendsPlatform.Api.Social;
 using FriendsPlatform.Domain.Games;
 using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace FriendsPlatform.Api.Games;
 
@@ -65,7 +67,7 @@ public static class GameRoutes
         routes.MapPost("/{id:guid}/resume-ticket", async (Guid id, HttpContext context, GameRoomService rooms, CancellationToken ct) =>
             Results.Ok(await rooms.CreateResumeTicketAsync(Player(context.User), id, ct)));
         routes.MapPost("/{id:guid}/invitations", async (Guid id, InviteToGameRoom request, HttpContext context, GameRoomService rooms,
-            IdentityDbContext accounts, SocialDbContext social, GameSignals signals, CancellationToken ct) =>
+            IdentityDbContext accounts, SocialDbContext social, GamesDbContext gamesDb, CancellationToken ct) =>
         {
             var player = Player(context.User);
             var username = request.Username?.Trim().ToUpperInvariant();
@@ -77,10 +79,13 @@ public static class GameRoutes
                     || account.Mode == "demo" && account.Status == "approved"), ct) ?? throw InviteUnavailable();
             if (await social.Blocks.AnyAsync(row => row.OwnerId == player.OwnerId && row.BlockedId == recipient.OwnerId
                 || row.OwnerId == recipient.OwnerId && row.BlockedId == player.OwnerId, ct)) throw InviteUnavailable();
+            var transaction = social.Database.CurrentTransaction ?? throw new InvalidOperationException("Invitation transaction missing.");
+            gamesDb.Database.SetDbConnection(social.Database.GetDbConnection());
+            await gamesDb.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
             var invite = await rooms.InviteAsync(player, id, recipient.Id, ct);
-            await signals.InviteAsync(recipient.Id, invite, ct);
+            await GameInvitationNotices.RecordAsync(social, recipient, invite, ct);
             return Results.Ok(invite);
-        });
+        }).AddEndpointFilter<SocialWrite>().RequireRateLimiting("social-write");
 
         var admin = app.MapGroup("/api/v1/admin/games").WithTags("Game oversight").RequireAuthorization(FcmIdentityPolicies.Admin);
         admin.MapGet("/overview", async (GameRoomService rooms, CancellationToken ct) => Results.Ok(await rooms.OverviewAsync(ct)));
@@ -146,15 +151,4 @@ public sealed class GameSignals(RealtimeAudience realtime, ILogger<GameSignals> 
         }
     }
 
-    public async Task InviteAsync(Guid recipient, GameInviteView invite, CancellationToken ct)
-    {
-        try
-        {
-            await realtime.SendAsync([recipient], "GameInvitationReceived", new { Version = 1, invite.Id }, ct);
-        }
-        catch (Exception error) when (error is not OperationCanceledException)
-        {
-            logger.LogWarning(error, "Realtime delivery of a committed game invitation failed.");
-        }
-    }
 }

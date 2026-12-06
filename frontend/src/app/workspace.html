@@ -126,6 +126,7 @@
                 <a class="button" routerLink="/app/wallet">Open wallet</a>
               }
               @if (item.kind === 'challenge-reward') { <a class="button" routerLink="/app/challenges">Open challenges</a> }
+              @if (item.kind === 'game-invitation') { <a class="button" routerLink="/app/invitations">Open invitations</a> }
               @if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }
             </div>
           } @empty { @if (!realtime.unreadChats().total) { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> } }
@@ -255,6 +256,12 @@
               }
               @if (push.categories.challenges !== undefined) {
                 <label class="check-label"><input type="checkbox" name="challengesPush" [(ngModel)]="push.categories.challenges"><span>Challenge rewards</span></label>
+              }
+              @if (push.categories.account !== undefined) {
+                <label class="check-label"><input type="checkbox" name="accountPush" [(ngModel)]="push.categories.account"><span>Account decisions</span></label>
+              }
+              @if (push.categories.gameInvites !== undefined) {
+                <label class="check-label"><input type="checkbox" name="gamesPush" [(ngModel)]="push.categories.gameInvites"><span>Game invitations</span></label>
               }
             }
             <label class="check-label"><input type="checkbox" name="previews" [(ngModel)]="current.notificationPreviews"><span>Allow sender or content in previews where available</span></label>

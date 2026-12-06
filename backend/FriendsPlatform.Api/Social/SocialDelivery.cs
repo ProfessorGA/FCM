@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using FriendsPlatform.Api.Realtime;
 using FriendsPlatform.Infrastructure.Community;
+using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.EntityFrameworkCore;
@@ -59,7 +60,10 @@ internal sealed class SocialDelivery(
                 try
                 {
                     // Authenticated HTTP supplies bodies. The realtime audience checks the live session and membership.
-                    await realtime.SendAsync([item.UserId], item.Kind, new { Version = 1, item.Sequence, item.ConversationId }, ct,
+                    object payload = item.Kind == "GameInvitationReceived"
+                        ? new { Version = 1, Id = item.ReferenceId, item.Sequence }
+                        : new { Version = 1, item.Sequence, item.ConversationId };
+                    await realtime.SendAsync([item.UserId], item.Kind, payload, ct,
                         conversationId: item.ConversationId);
                     item.DeliveredAt = now;
                     metrics.RecordDelivery("realtime-dispatch", item.CreatedAt, true);
@@ -75,7 +79,7 @@ internal sealed class SocialDelivery(
             }
             await db.SaveChangesAsync(ct);
             await push.DispatchAsync(db, scope.ServiceProvider.GetRequiredService<IdentityDbContext>(),
-                scope.ServiceProvider.GetRequiredService<CommunityDbContext>(), protection, ct);
+                scope.ServiceProvider.GetRequiredService<CommunityDbContext>(), scope.ServiceProvider.GetRequiredService<GamesDbContext>(), protection, ct);
             if (items.Length < batch)
                 return;
         }

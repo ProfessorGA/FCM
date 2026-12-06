@@ -28,6 +28,12 @@ public sealed partial class IdentityHttpTests
         await Request(member, "/conversations", expected: HttpStatusCode.Forbidden);
         await Request(member, "/games", expected: HttpStatusCode.Forbidden);
         await Request(member, "/notifications", expected: HttpStatusCode.Forbidden);
+        const string push = "/notifications/push";
+        var limitedPush = (await Request(member, push)).GetProperty("categories");
+        Assert.Equal(new[] { "account", "support" }, limitedPush.EnumerateObject().Select(property => property.Name).Order());
+        await Request(member, push + "/categories", HttpMethod.Put,
+            new { account = true, support = false, friends = false, wallet = true, gameInvites = true }, HttpStatusCode.NoContent);
+        await Request(member, push + "/test", HttpMethod.Post, expected: HttpStatusCode.Forbidden);
         await Request(member, "/presence", expected: HttpStatusCode.Forbidden);
         await Request(member, "/sessions", expected: HttpStatusCode.Forbidden);
         await Request(member, "/auth/demo", HttpMethod.Post,
@@ -60,11 +66,18 @@ public sealed partial class IdentityHttpTests
         var approved = await Request(member, "/auth/session");
         Assert.Equal("main", approved.GetProperty("mode").GetString());
         Assert.Equal(login.GetProperty("sessionId").GetGuid(), approved.GetProperty("sessionId").GetGuid());
+        var approvedPush = (await Request(member, push)).GetProperty("categories");
+        Assert.True(approvedPush.GetProperty("account").GetBoolean());
+        Assert.False(approvedPush.GetProperty("support").GetBoolean());
+        Assert.True(approvedPush.GetProperty("friends").GetBoolean());
+        Assert.False(approvedPush.GetProperty("wallet").GetBoolean());
+        Assert.False(approvedPush.GetProperty("gameInvites").GetBoolean());
         await Request(member, "/games");
         Assert.Empty((await Request(member, "/presence")).EnumerateArray());
         await Login(demo, username + "demo", password);
         await Request(demo, "/games");
         await Request(demo, "/conversations", expected: HttpStatusCode.Forbidden);
+        await Request(demo, push, expected: HttpStatusCode.Forbidden);
 
         const string rejectionReason = "Fixture decision for appeal verification";
         await Request(admin, $"/admin/users/{userId}", HttpMethod.Patch, new { status = "rejected", reason = rejectionReason });
@@ -74,6 +87,9 @@ public sealed partial class IdentityHttpTests
         var rejected = await Request(member, "/auth/account-status");
         Assert.Equal(rejectionReason, rejected.GetProperty("decision").GetProperty("reason").GetString());
         await Request(member, "/games", expected: HttpStatusCode.Forbidden);
+        var socialOptions = new DbContextOptionsBuilder<SocialDbContext>().UseNpgsql(TestSetting("DB")).Options;
+        await using var social = new SocialDbContext(socialOptions);
+        Assert.Equal(2, await social.PushQueue.CountAsync(job => job.UserId == userId && job.Category == "account"));
     }
 
     [IdentityHttpFact(v2: true)]

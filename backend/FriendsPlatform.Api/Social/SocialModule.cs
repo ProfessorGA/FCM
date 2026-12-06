@@ -41,7 +41,7 @@ internal static class SocialModule
         ChatEndpoints.Map(chat);
         ChatMediaEndpoints.Map(chat, endpoints);
         WorkspaceEndpoints.Map(main);
-        PushEndpoints.Map(main);
+        PushEndpoints.Map(endpoints);
         SocialAdminEndpoints.Map(endpoints);
         SupportEndpoints.Map(endpoints);
         PrivacyEndpoints.Map(endpoints);
@@ -92,11 +92,13 @@ internal static class SocialModule
         db.Accounts.Where(a => a.Mode == "main"
             && (a.Status == "approved" || a.Status == "pending"));
 
-    internal static void Enqueue(this SocialDbContext db, Guid userId, string kind, DateTimeOffset now, Guid? conversationId = null) =>
+    internal static void Enqueue(this SocialDbContext db, Guid userId, string kind, DateTimeOffset now,
+        Guid? conversationId = null, Guid? referenceId = null) =>
         db.DeliveryEvents.Add(new DeliveryEvent
         {
             UserId = userId,
             ConversationId = conversationId,
+            ReferenceId = referenceId,
             Kind = kind,
             CreatedAt = now,
             NextAttemptAt = now

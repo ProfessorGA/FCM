@@ -65,7 +65,8 @@ def run(args, scratch):
     key = lambda: base64.b64encode(secrets.token_bytes(32)).decode()
     env = dict(os.environ)
     for name in list(env):
-        if name.startswith(("PG", "Identity__", "Social__", "Wallet__", "Media__", "Frontend__", "Database__", "ConnectionStrings__", "ASPNETCORE_")):
+        if name.startswith(("PG", "Identity__", "Social__", "Wallet__", "Media__", "Frontend__", "Database__", "Push__",
+                            "ConnectionStrings__", "ASPNETCORE_")):
             del env[name]
     env.update(
         PGHOST="127.0.0.1", PGPORT=str(args.pg_port), PGUSER=args.pg_user,
@@ -162,10 +163,25 @@ def run(args, scratch):
             assert not alice.get("/notifications/push")["categories"]["planner"]
             assert not friend.get("/notifications/push")["categories"]["planner"]
             push_choices = {"friends": True, "groups": True, "messages": False}
-            friend.request("PUT", "/notifications/push/categories", {**push_choices, "planner": True, "wallet": True, "challenges": True}, (204,))
+            friend.request("PUT", "/notifications/push/categories", {**push_choices, "planner": True, "wallet": True,
+                           "challenges": True, "gameInvites": True}, (204,))
             friend.request("PUT", "/notifications/push/categories", push_choices, (204,))
             categories = friend.get("/notifications/push")["categories"]
-            assert categories["planner"] and categories["wallet"] and categories["challenges"]
+            assert categories["planner"] and categories["wallet"] and categories["challenges"] and categories["gameInvites"]
+            lobby = alice.post("/rooms", {"gameId": "tic-tac-toe"}, 201)[1]
+            invite_path = f"/rooms/{lobby['id']}/invitations"
+            invitation = alice.post(invite_path, {"username": "fixturefriend"}, 200)[1]
+            assert alice.post(invite_path, {"username": "fixturefriend"}, 200)[1]["id"] == invitation["id"]
+            invite_id = UUID(invitation["id"])
+            assert any(row["id"] == invitation["id"] for row in friend.get("/rooms/invitations"))
+            assert len([row for row in friend.get("/notifications") if row["kind"] == "game-invitation"
+                        and row["referenceId"] == invitation["id"]]) == 1
+            assert sql(f'''SELECT count(*) FROM social.push_outbox WHERE "Category" = 'game-invite'
+                            AND "GameInvitationId" = '{invite_id}' AND "UserId" = '{UUID(friend_id)}' ''') == "1"
+            assert sql(f'''SELECT count(*) FROM social.delivery_outbox WHERE "Kind" = 'GameInvitationReceived'
+                            AND "ReferenceId" = '{invite_id}' ''') == "1"
+            friend.request("POST", f"/rooms/invitations/{invite_id}/decline", {}, (204,))
+            assert all(row["id"] != invitation["id"] for row in friend.get("/rooms/invitations"))
             reminder = alice.post("/planner/events", {"title": "Isolated reminder test", "category": "gaming",
                 "startsAt": (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat(), "guests": [friend_id],
                 "operationId": str(uuid4()), "reminderMinutes": 15}, 201)[1]
@@ -199,6 +215,7 @@ def run(args, scratch):
         print("V2 preserved accounts, browser sessions, profile settings, friendship, encrypted message and game board.")
         print("Two migration passes produced one 500-coin joining credit per legacy approved account.")
         print("Repeated maintenance preserved one Planner reminder per eligible attendee and queued Web Push only for the opted-in guest.")
+        print("A game invitation retry preserved one inbox item, realtime event and opt-in push job.")
     finally:
         for database in reversed(created):
             subprocess.run([postgres("dropdb"), "--force", database], env=env, check=True)

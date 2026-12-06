@@ -390,12 +390,18 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("ReferenceId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
                     b.HasKey("Sequence");
 
                     b.HasIndex("CreatedAt");
+
+                    b.HasIndex("ReferenceId")
+                        .HasFilter("\"ReferenceId\" IS NOT NULL");
 
                     b.HasIndex("DeliveredAt", "NextAttemptAt");
 
@@ -870,6 +876,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<Guid?>("GameInvitationId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -892,6 +901,10 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
 
                     b.HasIndex("CreatedAt");
 
+                    b.HasIndex("GameInvitationId")
+                        .IsUnique()
+                        .HasFilter("\"GameInvitationId\" IS NOT NULL");
+
                     b.HasIndex("SentAt", "NextAttemptAt");
 
                     b.HasIndex("UserId", "Category", "CreatedAt");
@@ -905,10 +918,16 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("Account")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("Challenges")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("Friends")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("GameInvites")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("Groups")

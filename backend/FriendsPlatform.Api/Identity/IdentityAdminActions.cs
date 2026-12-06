@@ -157,6 +157,8 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
                     UserId = account.Id, Kind = "account-" + account.Status, ReferenceId = account.Id, CreatedAt = now
                 });
                 social.Enqueue(account.Id, "NotificationCreated", now);
+                if (await social.PushPreferences.AnyAsync(preference => preference.UserId == account.Id && preference.Account, ct))
+                    social.PushQueue.Add(new PushJob { UserId = account.Id, Category = "account", CreatedAt = now, NextAttemptAt = now });
                 await social.SaveChangesAsync(ct);
             }
             await transaction.CommitAsync(ct);

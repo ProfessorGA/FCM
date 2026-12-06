@@ -136,6 +136,14 @@ try {
     await page.getByRole('heading', { name: 'Verify your email', exact: true }).waitFor();
     const restricted = await desktop.request.get(api.origin + '/api/v1/conversations', { headers: jsonHeaders });
     assert.equal(restricted.status(), 403);
+    const pushUrl = api.origin + '/api/v1/notifications/push';
+    const pendingAlerts = await desktop.request.get(pushUrl, { headers: jsonHeaders });
+    assert.equal(pendingAlerts.status(), 200);
+    assert.deepEqual(Object.keys((await pendingAlerts.json()).categories).sort(), ['account', 'support']);
+    const preferences = await desktop.request.put(pushUrl + '/categories', {
+      headers: jsonHeaders, data: { account: true, gameInvites: true },
+    });
+    assert.equal(preferences.status(), 204);
     const session = await (await desktop.request.get(api.origin + '/api/v1/auth/session')).json();
 
     await page.goto(await mailLink(email));
@@ -148,6 +156,10 @@ try {
     const approval = await staff.request.patch(api.origin + '/api/v1/admin/users/' + session.id,
       { headers: jsonHeaders, data: { status: 'approved', reason: 'Isolated Playwright browser acceptance' } });
     assert.equal(approval.status(), 200);
+    const approvedAlerts = await desktop.request.get(pushUrl, { headers: jsonHeaders });
+    const { categories } = await approvedAlerts.json();
+    assert.equal(categories.account, true);
+    assert.equal(categories.gameInvites, false);
 
     await page.goto(origin + '/app/roadmap');
     await page.getByRole('heading', { name: 'What’s Next', exact: true }).waitFor();

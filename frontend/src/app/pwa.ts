@@ -9,8 +9,8 @@ interface InstallEvent extends Event {
 
 export interface PushSettings {
   publicKey: string | null;
-  categories: { friends: boolean; groups: boolean; messages?: boolean; support?: boolean; planner?: boolean;
-    wallet?: boolean; challenges?: boolean };
+  categories: { friends?: boolean; groups?: boolean; messages?: boolean; support?: boolean; planner?: boolean;
+    wallet?: boolean; challenges?: boolean; account?: boolean; gameInvites?: boolean };
 }
 
 @Injectable({ providedIn: 'root' })

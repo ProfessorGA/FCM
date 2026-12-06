@@ -140,6 +140,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
             e.HasIndex(x => x.CreatedAt);
             e.HasIndex(x => new { x.SentAt, x.NextAttemptAt });
             e.HasIndex(x => new { x.UserId, x.Category, x.CreatedAt });
+            e.HasIndex(x => x.GameInvitationId).IsUnique().HasFilter("\"GameInvitationId\" IS NOT NULL");
             e.Property(x => x.Category).HasMaxLength(12);
         });
         model.Entity<DeliveryEvent>(e =>
@@ -148,6 +149,7 @@ public sealed class SocialDbContext(DbContextOptions<SocialDbContext> options) :
             e.HasKey(x => x.Sequence);
             e.Property(x => x.Sequence).UseIdentityAlwaysColumn();
             e.HasIndex(x => new { x.UserId, x.Sequence });
+            e.HasIndex(x => x.ReferenceId).HasFilter("\"ReferenceId\" IS NOT NULL");
             e.HasIndex(x => new { x.DeliveredAt, x.NextAttemptAt });
             e.HasIndex(x => x.CreatedAt);
             e.Property(x => x.Kind).HasMaxLength(32);
@@ -360,6 +362,7 @@ public sealed class InboxNotification
 
 public sealed class DeliveryEvent
 {
+    public Guid? ReferenceId { get; set; }
     public long Sequence { get; set; }
     public Guid UserId { get; set; }
     public Guid? ConversationId { get; set; }
@@ -451,10 +454,13 @@ public sealed class PushPreference
     public bool Planner { get; set; }
     public bool Wallet { get; set; }
     public bool Challenges { get; set; }
+    public bool Account { get; set; }
+    public bool GameInvites { get; set; }
 }
 
 public sealed class PushJob
 {
+    public Guid? GameInvitationId { get; set; }
     public Guid? ConversationId { get; set; }
     public Guid? PlannerEventId { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();

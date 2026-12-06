@@ -3,6 +3,7 @@ import { FormsModule, NgForm } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, errorMessage, SessionStore } from './core';
 import { PublicHeader } from './public';
+import { ReviewNotifications } from './review-notifications';
 
 interface ReviewState {
   status: string;
@@ -13,7 +14,7 @@ interface ReviewState {
 
 @Component({
   selector: 'fcm-account-status',
-  imports: [FormsModule, PublicHeader, RouterLink],
+  imports: [FormsModule, PublicHeader, ReviewNotifications, RouterLink],
   template: `
     <fcm-public-header />
     <main id="main-content" class="auth-page wrap">
@@ -47,6 +48,7 @@ interface ReviewState {
         @if (state()?.status !== 'approved') {
           <a class="button button-primary full" routerLink="/account/support">Contact support</a>
         }
+        @if (state() && state()?.status !== 'approved') { <fcm-review-notifications /> }
         <div class="row">
           <button type="button" class="button" [disabled]="refreshing()" (click)="refresh()">Check status</button>
           <button type="button" class="button" (click)="signOut()">Sign out</button>

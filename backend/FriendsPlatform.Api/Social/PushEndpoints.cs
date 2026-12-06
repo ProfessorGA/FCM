@@ -4,8 +4,10 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using FriendsPlatform.Api.Community;
+using FriendsPlatform.Api.Games;
 using FriendsPlatform.Api.Identity;
 using FriendsPlatform.Infrastructure.Community;
+using FriendsPlatform.Infrastructure.Games;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
 using Microsoft.AspNetCore.WebUtilities;
@@ -16,15 +18,17 @@ namespace FriendsPlatform.Api.Social;
 
 internal static class PushEndpoints
 {
-    internal static void Map(RouteGroupBuilder api)
+    internal static void Map(IEndpointRouteBuilder endpoints)
     {
-        api.MapGet("/notifications/push", Settings);
-        api.MapPut("/notifications/push/categories", SaveSettings);
-        api.MapPost("/notifications/push/subscriptions", Subscribe).RequireRateLimiting("social-write");
-        api.MapPost("/notifications/push/unsubscribe", Unsubscribe);
-        api.MapPost("/notifications/push/test", QueueTest).RequireRateLimiting("social-write");
-        api.MapGet("/notifications/push/test/{id:guid}", TestStatus);
-        api.MapPost("/notifications/push/confirm", Confirm).AllowAnonymous().RequireRateLimiting("social-write");
+        var push = endpoints.MapGroup("/api/v1/notifications/push")
+            .RequireAuthorization(FcmIdentityPolicies.Account).AddEndpointFilter<SocialWrite>();
+        push.MapGet("/", Settings);
+        push.MapPut("/categories", SaveSettings);
+        push.MapPost("/subscriptions", Subscribe).RequireRateLimiting("social-write");
+        push.MapPost("/unsubscribe", Unsubscribe);
+        push.MapPost("/test", QueueTest).RequireAuthorization(FcmIdentityPolicies.Main).RequireRateLimiting("social-write");
+        push.MapGet("/test/{id:guid}", TestStatus).RequireAuthorization(FcmIdentityPolicies.Main);
+        endpoints.MapPost("/api/v1/notifications/push/confirm", Confirm).AllowAnonymous().RequireRateLimiting("social-write");
     }
 
     internal static void MapAdministration(IEndpointRouteBuilder endpoints) =>
@@ -33,18 +37,21 @@ internal static class PushEndpoints
     private static async Task<IResult> Settings(ClaimsPrincipal user, SocialDbContext db, PushDelivery delivery, CancellationToken ct)
     {
         var preference = await db.PushPreferences.FindAsync([user.Identity()], ct);
+        var account = preference?.Account ?? false;
+        var support = preference?.Support ?? true;
+        object categories = user.HasClaim("mode", "limited") ? new { Account = account, Support = support } :
+            new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true, preference?.Messages ?? false,
+                support, preference?.Planner ?? false, preference?.Wallet ?? false, preference?.Challenges ?? false,
+                account, preference?.GameInvites ?? false);
         return Results.Ok(new
         {
             PublicKey = delivery.PublicKey,
             SubscriptionCount = await db.PushSubscriptions.CountAsync(s => s.UserId == user.Identity(), ct),
-            Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true,
-                preference?.Messages ?? false, preference?.Support ?? true, preference?.Planner ?? false,
-                preference?.Wallet ?? false, preference?.Challenges ?? false)
+            Categories = categories
         });
     }
 
-    private static async Task<IResult> QueueTest(ClaimsPrincipal user, SocialDbContext db, PushDelivery push,
-        SocialDelivery delivery, CancellationToken ct)
+    private static async Task<IResult> QueueTest(ClaimsPrincipal user, SocialDbContext db, PushDelivery push, CancellationToken ct)
     {
         if (push.PublicKey is null)
             return Results.Problem(statusCode: 503, title: "The operator has not configured Web Push.");
@@ -53,15 +60,10 @@ internal static class PushEndpoints
             return Results.Problem(statusCode: 409, title: "Enable browser notifications before sending a test.");
 
         var now = SocialModule.Now;
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await SocialModule.LockWritesAsync(db, ct);
         if (await db.PushQueue.AnyAsync(p => p.UserId == own && p.Category == "test" && p.CreatedAt > now.AddMinutes(-1), ct))
             return Results.Problem(statusCode: 429, title: "Wait a minute before sending another test.");
         var job = new PushJob { UserId = own, Category = "test", CreatedAt = now, NextAttemptAt = now };
         db.PushQueue.Add(job);
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        delivery.Wake();
         return Results.Accepted(value: new { job.Id, State = "queued" });
     }
 
@@ -108,13 +110,18 @@ internal static class PushEndpoints
             preference = new PushPreference { UserId = id };
             db.PushPreferences.Add(preference);
         }
-        preference.Friends = input.Friends;
-        preference.Groups = input.Groups;
-        preference.Messages = input.Messages;
+        if (input.Account is bool account) preference.Account = account;
         if (input.Support is bool support) preference.Support = support;
-        if (input.Planner is bool planner) preference.Planner = planner;
-        if (input.Wallet is bool wallet) preference.Wallet = wallet;
-        if (input.Challenges is bool challenges) preference.Challenges = challenges;
+        if (user.HasClaim("mode", "main"))
+        {
+            if (input.Friends is bool friends) preference.Friends = friends;
+            if (input.Groups is bool groups) preference.Groups = groups;
+            if (input.Messages is bool messages) preference.Messages = messages;
+            if (input.Planner is bool planner) preference.Planner = planner;
+            if (input.Wallet is bool wallet) preference.Wallet = wallet;
+            if (input.Challenges is bool challenges) preference.Challenges = challenges;
+            if (input.GameInvites is bool invites) preference.GameInvites = invites;
+        }
         return Results.NoContent();
     }
 
@@ -174,8 +181,8 @@ internal static class PushEndpoints
 
     internal sealed record PushKeys(string? P256dh, string? Auth);
     internal sealed record PushInput(string? Endpoint, PushKeys? Keys);
-    private sealed record PushCategories(bool Friends, bool Groups, bool Messages, bool? Support = null, bool? Planner = null,
-        bool? Wallet = null, bool? Challenges = null);
+    private sealed record PushCategories(bool? Friends, bool? Groups, bool? Messages, bool? Support, bool? Planner,
+        bool? Wallet, bool? Challenges, bool? Account, bool? GameInvites);
     private sealed record EndpointInput(string? Endpoint);
     private sealed record PushReceipt(Guid Id, string? Receipt);
 }
@@ -207,7 +214,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             || host.EndsWith(".notify.windows.com", StringComparison.Ordinal);
     }
 
-    internal async Task DispatchAsync(SocialDbContext db, IdentityDbContext identity, CommunityDbContext community,
+    internal async Task DispatchAsync(SocialDbContext db, IdentityDbContext identity, CommunityDbContext community, GamesDbContext games,
         SocialProtection protection, CancellationToken ct)
     {
         var vapid = Settings;
@@ -238,12 +245,14 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 "planner" or "plan-remind" => preference?.Planner == true,
                 "wallet" => preference?.Wallet == true,
                 "challenges" => preference?.Challenges == true,
+                "account" => preference?.Account == true,
+                "game-invite" => preference?.GameInvites == true,
                 "test" => true,
                 _ => false
             };
             if (allowed)
                 allowed = await identity.Accounts.AsNoTracking().AnyAsync(a => a.Id == job.UserId && a.Mode == "main" &&
-                    (a.Status == "approved" || job.Category == "support" &&
+                    (a.Status == "approved" || (job.Category == "support" || job.Category == "account") &&
                         (a.Status == "pending" || a.Status == "rejected" || a.Status == "reverification")), ct);
             if (allowed && job.ConversationId is Guid conversationId)
                 allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct)
@@ -251,6 +260,9 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             if (allowed && job.Category is ("planner" or "plan-remind"))
                 allowed = job.PlannerEventId is Guid eventId &&
                     await PlannerEndpoints.CanReceivePush(community, job.UserId, eventId, job.Category == "plan-remind", now, ct);
+            if (allowed && job.Category == "game-invite")
+                allowed = job.GameInvitationId is Guid invitationId &&
+                    await GameInvitationNotices.CanDeliverAsync(games, identity, db, invitationId, job.UserId, now, ct);
             if (!allowed)
             {
                 job.SentAt = now;
@@ -274,6 +286,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 "planner" or "plan-remind" when job.PlannerEventId is Guid planId => $"/app/planner?event={planId:D}",
                 "wallet" => "/app/wallet",
                 "challenges" => "/app/challenges",
+                "account" => "/account/status",
+                "game-invite" => "/app/invitations",
                 _ => "/app/notifications"
             };
             var payload = JsonSerializer.Serialize(new
@@ -290,6 +304,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                         "plan-remind" => "You have an upcoming plan.",
                         "wallet" => "You have a wallet update.",
                         "challenges" => "You have a challenge update.",
+                        "account" => "Your account status has been updated.",
+                        "game-invite" => "You have a game invitation.",
                         "test" => "Your FCM browser notification test arrived.",
                         _ => "You have a new notification."
                     },
