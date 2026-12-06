@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using FriendsPlatform.Infrastructure.Community;
 using FriendsPlatform.Infrastructure.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -178,11 +179,25 @@ public sealed partial class IdentityHttpTests
         using var admin = Browser();
         await Login(admin, TestSetting("ADMIN_USERNAME"), TestSetting("ADMIN_PASSWORD"), "/admin/login");
         await Request(admin, "/super-admin/roadmap", expected: HttpStatusCode.Forbidden);
+        const string exportRoute = "/super-admin/users/export";
+        var exportInput = new { q = creator.Username, status = "active" };
+        await Request(admin, exportRoute, HttpMethod.Post, exportInput, HttpStatusCode.Forbidden);
+        await Request(author, exportRoute, HttpMethod.Post, exportInput, HttpStatusCode.Forbidden);
         await Request(admin, "/admin/elevate", HttpMethod.Post, new
         {
             username = TestSetting("SUPER_USERNAME"), password = TestSetting("SUPER_PASSWORD"),
             code = CurrentTotp(TestSetting("SUPER_TOTP"))
         });
+        const string exportedName = "=Fixture display";
+        await db.Accounts.Where(account => account.Id == creator.Id)
+            .ExecuteUpdateAsync(update => update.SetProperty(account => account.DisplayName, exportedName));
+        using var csvResponse = await admin.PostAsJsonAsync("/api/v1" + exportRoute, exportInput);
+        Assert.Equal(HttpStatusCode.OK, csvResponse.StatusCode);
+        Assert.Equal("text/csv", csvResponse.Content.Headers.ContentType?.MediaType);
+        var csv = await csvResponse.Content.ReadAsStringAsync();
+        Assert.Contains($"\"{creator.Username}\",\"'{exportedName}\",\"approved\"", csv);
+        Assert.DoesNotContain(reader.Username, csv);
+        Assert.DoesNotContain(unrelated.Username, csv);
         await Request(admin, $"/super-admin/roadmap/{itemId}", HttpMethod.Patch,
             new { status = "planned", reason = "Include this fixture on the roadmap" }, HttpStatusCode.NoContent);
         await Request(friend, $"/roadmap/{itemId}/vote", HttpMethod.Put, new { vote = true }, HttpStatusCode.NoContent);
@@ -198,6 +213,7 @@ public sealed partial class IdentityHttpTests
         Assert.True(audit.GetProperty("integrity").GetBoolean());
         Assert.Contains(audit.GetProperty("items").EnumerateArray(), row =>
             row.GetProperty("action").GetString() == "roadmap.released" && row.GetProperty("targetId").GetGuid() == itemId);
+        Assert.Contains(audit.GetProperty("items").EnumerateArray(), row => row.GetProperty("action").GetString() == "accounts.exported");
         await Request(admin, $"/super-admin/privacy/erasure-requests/{request.GetProperty("id").GetGuid()}/decision",
             HttpMethod.Post, new { action = "fulfill", reason = "Verify community erasure in an isolated fixture" }, HttpStatusCode.NoContent);
         Assert.False(await communityDb.Posts.AnyAsync(p => p.AuthorId == creator.Id));

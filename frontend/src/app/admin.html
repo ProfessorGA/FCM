@@ -66,6 +66,9 @@
     @case ('users') {
       <section class="card stack">
         <form class="row" (ngSubmit)="search()"><div class="grow"><label class="sr-only" for="admin-search">Search accounts by username</label><input id="admin-search" name="username" placeholder="Search usernames" [(ngModel)]="searchName" maxlength="30"></div><button class="button" type="submit" [disabled]="busy()">Search</button></form>
+        @if (session.current()?.mode === 'super' && can('verification.manage')) {
+          <div><button class="button" type="button" [disabled]="busy()" (click)="downloadDirectory()">Download filtered accounts (CSV)</button></div>
+        }
         <nav class="tabs" aria-label="Account status filters">
           @for (filter of accountFilters; track filter.id) {
             <button type="button" [class.active]="accountFilter() === filter.id" [attr.aria-pressed]="accountFilter() === filter.id"

@@ -54,6 +54,12 @@ export class Api {
   patch<T>(path: string, body: unknown) { return this.request<T>('PATCH', path, body); }
   delete<T>(path: string) { return this.request<T>('DELETE', path); }
 
+  postFile(path: string, body: unknown) {
+    return firstValueFrom(this.http.post(this.origin + '/api/v1' + path, body, {
+      withCredentials: true, responseType: 'blob',
+    }).pipe(timeout(35000)));
+  }
+
   private request<T>(method: string, path: string, body?: unknown): Promise<T> {
     return firstValueFrom(this.http.request<T>(method, this.origin + '/api/v1' + path, {
       body,

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using FriendsPlatform.Api.Social;
 using FriendsPlatform.Infrastructure.Identity;
 using FriendsPlatform.Infrastructure.Social;
@@ -14,13 +16,58 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
     {
         if (!Permitted(context, "verification.manage"))
             return Results.Forbid();
+        if (ValidateDirectoryFilter(q, status) is { } invalid) return invalid;
+        var items = await DirectoryRows(after, q, status).OrderBy(row => row.Id).Take(51).ToArrayAsync(ct);
+        return Results.Ok(new { items = items.Take(50), nextCursor = items.Length > 50 ? items[49].Id : (Guid?)null });
+    }
 
+    public async Task<IResult> ExportDirectoryAsync(AccountDirectoryExport input, HttpContext context,
+        SocialDbContext social, SocialProtection protection, CancellationToken ct)
+    {
+        if (!Permitted(context, "verification.manage")) return Results.Forbid();
+        if (ValidateDirectoryFilter(input.Q, input.Status) is { } invalid) return invalid;
+        const int limit = 500;
+        var items = await DirectoryRows(null, input.Q, input.Status).OrderBy(row => row.Id).Take(limit + 1).ToArrayAsync(ct);
+        if (items.Length > limit)
+            return Results.Problem(statusCode: 409, title: "Narrow the filters to 500 matching accounts or fewer.");
+
+        var csv = new StringBuilder("\uFEFFUsername,Display name,Status,Registered UTC,Email verified UTC,Suspension ends UTC\r\n");
+        foreach (var row in items)
+        {
+            string[] cells = [row.Username, row.DisplayName, row.Status, UtcDate(row.CreatedAt),
+                UtcDate(row.EmailVerifiedAt), UtcDate(row.SuspendedUntil)];
+            csv.AppendJoin(',', cells.Select(SpreadsheetCell)).Append("\r\n");
+        }
         var now = clock.GetUtcNow();
-        var query = db.Accounts.AsNoTracking().Where(a => a.Mode == "main");
+        await OperationsEndpoints.Record(social, protection, context.User, "accounts.exported", null,
+            $"Exported {items.Length} account records. Status filter {input.Status ?? "all"}.", now, ct);
+        return Results.File(Encoding.UTF8.GetBytes(csv.ToString()), "text/csv; charset=utf-8", $"fcm-accounts-{now:yyyyMMdd}.csv");
+    }
+
+    private static string SpreadsheetCell(string value)
+    {
+        var clean = string.Concat(value.Select(character => char.IsControl(character) ? ' ' : character));
+        var first = clean.Normalize(NormalizationForm.FormKC)
+            .FirstOrDefault(character => !char.IsWhiteSpace(character) && char.GetUnicodeCategory(character) != UnicodeCategory.Format);
+        if (first is '=' or '+' or '-' or '@') clean = "'" + clean;
+        return "\"" + clean.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"";
+    }
+
+    private static string UtcDate(DateTimeOffset? value) => value?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) ?? "";
+
+    private static IResult? ValidateDirectoryFilter(string? q, string? status)
+    {
         if (q is { Length: > 30 })
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["q"] = ["Use a username prefix with at most 30 characters."] });
         if (status is not (null or "active" or "pending" or "suspended" or "rejected" or "archived"))
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["status"] = ["Choose a valid account status."] });
+        return null;
+    }
+
+    private IQueryable<DirectoryRow> DirectoryRows(Guid? after, string? q, string? status)
+    {
+        var now = clock.GetUtcNow();
+        var query = db.Accounts.AsNoTracking().Where(a => a.Mode == "main");
         if (!string.IsNullOrWhiteSpace(q))
         {
             var prefix = IdentityActions.Normalize(q.Trim());
@@ -29,23 +76,35 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         if (after is Guid cursor)
             query = query.Where(a => a.Id.CompareTo(cursor) > 0);
         var gate = policy.RequireApproval;
-        var rows = query.Select(a => new
+        var rows = query.Select(a => new DirectoryRow
         {
-            a.Id, a.Username, a.DisplayName, a.EmailVerifiedAt, a.ContactSubmittedAt, a.CreatedAt,
+            Id = a.Id, Username = a.Username, DisplayName = a.DisplayName, EmailVerifiedAt = a.EmailVerifiedAt,
+            ContactSubmittedAt = a.ContactSubmittedAt, CreatedAt = a.CreatedAt,
             RequiresVerifiedEmail = gate,
-            status = a.Status == "suspended" && a.SuspendedUntil <= now ? a.StatusBeforeSuspension ?? "rejected" : a.Status,
-            suspendedUntil = a.SuspendedUntil > now ? a.SuspendedUntil : null
+            Status = a.Status == "suspended" && a.SuspendedUntil <= now ? a.StatusBeforeSuspension ?? "rejected" : a.Status,
+            SuspendedUntil = a.SuspendedUntil > now ? a.SuspendedUntil : null
         });
-        rows = status switch
+        return status switch
         {
-            "active" => rows.Where(row => row.status == "approved"),
-            "pending" => rows.Where(row => row.status == "pending" || row.status == "reverification"),
-            "archived" => rows.Where(row => row.status == "archived" || row.status == "erased"),
+            "active" => rows.Where(row => row.Status == "approved"),
+            "pending" => rows.Where(row => row.Status == "pending" || row.Status == "reverification"),
+            "archived" => rows.Where(row => row.Status == "archived" || row.Status == "erased"),
             null => rows,
-            _ => rows.Where(row => row.status == status)
+            _ => rows.Where(row => row.Status == status)
         };
-        var items = await rows.OrderBy(a => a.Id).Take(51).ToArrayAsync(ct);
-        return Results.Ok(new { items = items.Take(50), nextCursor = items.Length > 50 ? items[49].Id : (Guid?)null });
+    }
+
+    private sealed class DirectoryRow
+    {
+        public Guid Id { get; init; }
+        public string Username { get; init; } = "";
+        public string DisplayName { get; init; } = "";
+        public string Status { get; init; } = "";
+        public DateTimeOffset CreatedAt { get; init; }
+        public DateTimeOffset? EmailVerifiedAt { get; init; }
+        public DateTimeOffset? ContactSubmittedAt { get; init; }
+        public DateTimeOffset? SuspendedUntil { get; init; }
+        public bool RequiresVerifiedEmail { get; init; }
     }
 
     public async Task<IResult> ContactReviewAsync(Guid id, HttpContext context, CancellationToken ct)
@@ -205,3 +264,5 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
 
     private static bool Permitted(HttpContext context, string permission) => context.User.HasClaim("permission", permission);
 }
+
+internal sealed record AccountDirectoryExport(string? Q, string? Status);

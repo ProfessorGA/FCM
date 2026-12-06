@@ -409,6 +409,29 @@ export class Admin {
       await this.loadUsers(more ? this.userCursor() : null);
     });
   }
+
+  async downloadDirectory() {
+    if (this.session.current()?.mode !== 'super' || !this.can('verification.manage')) return;
+    await this.run(async () => {
+      let file: Blob;
+      try {
+        file = await this.api.postFile('/super-admin/users/export', {
+          q: this.searchName.trim() || null, status: this.accountFilter() || null,
+        });
+      } catch (error) {
+        if (!(error instanceof HttpErrorResponse) || error.status !== 409) throw error;
+        this.problem.set('Narrow the filters to 500 matching accounts or fewer.');
+        return;
+      }
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'fcm-accounts-' + new Date().toISOString().slice(0, 10) + '.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      this.feedback.set('Account directory downloaded.');
+    });
+  }
   async moreAdmins() { await this.run(() => this.loadAdminAccounts(this.adminCursor())); }
   openAdminForm(account: AdminAccount | null = null) {
     this.editingAdmin.set(account);

@@ -1,6 +1,8 @@
 using FriendsPlatform.Api.Realtime;
+using FriendsPlatform.Api.Social;
 using System.Threading.RateLimiting;
 using FriendsPlatform.Infrastructure.Identity;
+using FriendsPlatform.Infrastructure.Social;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
@@ -172,6 +174,11 @@ public static class FcmIdentityEndpoints
         admin.MapGet("/users", (Guid? after, string? q, string? status, HttpContext context, IdentityAdminActions actions, CancellationToken ct) =>
             actions.ListAsync(after, q, status, context, ct))
             .RequireAuthorization(FcmIdentityPolicies.Admin);
+        api.MapPost("/super-admin/users/export", (AccountDirectoryExport input, HttpContext context, IdentityAdminActions actions,
+            SocialDbContext social, SocialProtection protection, CancellationToken ct) =>
+            actions.ExportDirectoryAsync(input, context, social, protection, ct))
+            .RequireAuthorization(FcmIdentityPolicies.Super).AddEndpointFilter<SocialWrite>().RequireRateLimiting("social-write")
+            .WithTags("Super Admin");
         admin.MapGet("/users/{id:guid}/contact-review", (Guid id, HttpContext context, IdentityAdminActions actions, CancellationToken ct) =>
             actions.ContactReviewAsync(id, context, ct)).RequireAuthorization(FcmIdentityPolicies.Admin);
         admin.MapPatch("/users/{id:guid}", (Guid id, AdminDecisionInput input, HttpContext context,
