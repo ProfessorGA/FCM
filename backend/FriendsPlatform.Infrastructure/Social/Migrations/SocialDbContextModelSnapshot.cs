@@ -905,6 +905,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("Challenges")
+                        .HasColumnType("boolean");
+
                     b.Property<bool>("Friends")
                         .HasColumnType("boolean");
 
@@ -921,6 +924,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
+
+                    b.Property<bool>("Wallet")
+                        .HasColumnType("boolean");
 
                     b.HasKey("UserId");
 

@@ -35,8 +35,12 @@ public static class WalletEndpoints
         }).RequireRateLimiting("social-write");
         main.MapGet("/ledger", LedgerAsync);
         main.MapGet("/requests", RequestsAsync);
-        main.MapPost("/claim", async (ClaimsPrincipal actor, WalletService wallet, CancellationToken ct) =>
-            Results.Ok(await wallet.ClaimAsync(Owner(actor), ct))).RequireRateLimiting("social-write");
+        main.MapPost("/claim", async (ClaimsPrincipal actor, WalletService wallet, SocialDelivery delivery, CancellationToken ct) =>
+        {
+            var result = await wallet.ClaimAsync(Owner(actor), ct);
+            delivery.Wake();
+            return Results.Ok(result);
+        }).RequireRateLimiting("social-write");
         main.MapPost("/quote", async (QuoteInput input, WalletService wallet, CancellationToken ct) =>
             Results.Ok(await wallet.QuoteAsync(input.Feature ?? "", input.Text, ct))).RequireRateLimiting("social-write");
         main.MapPost("/transfers", async (ClaimsPrincipal actor, TransactionInput input, WalletService wallet,

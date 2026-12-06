@@ -449,6 +449,8 @@ public sealed class PushPreference
     public bool Messages { get; set; }
     public bool Support { get; set; } = true;
     public bool Planner { get; set; }
+    public bool Wallet { get; set; }
+    public bool Challenges { get; set; }
 }
 
 public sealed class PushJob

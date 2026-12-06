@@ -45,7 +45,8 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
             {
                 AccountId = accountId, Day = day, Amount = view.RewardAmount, Level = view.RewardLevel, ClaimedAt = now
             });
-            Record(wallet, Guid.NewGuid(), "daily-reward", view.RewardAmount, now);
+            var claim = Record(wallet, Guid.NewGuid(), "daily-reward", view.RewardAmount, now);
+            await Notify(accountId, "daily-reward", claim.Id, now, ct);
             await db.SaveChangesAsync(ct);
             view = view with { Balance = wallet.Balance, ClaimedToday = true };
         }
@@ -352,13 +353,20 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
         return entry;
     }
 
-    private Task Notify(Guid accountId, string kind, Guid reference, DateTimeOffset now, CancellationToken ct) =>
-        db.Database.ExecuteSqlInterpolatedAsync($"""
+    private Task Notify(Guid accountId, string kind, Guid reference, DateTimeOffset now, CancellationToken ct)
+    {
+        var category = kind == "challenge-reward" ? "challenges" : "wallet";
+        return db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO social.notifications ("Id", "UserId", "ReferenceId", "Kind", "CreatedAt")
             VALUES ({Guid.NewGuid()}, {accountId}, {reference}, {kind}, {now});
             INSERT INTO social.delivery_outbox ("UserId", "Kind", "CreatedAt", "NextAttemptAt", "Attempts")
             VALUES ({accountId}, 'NotificationCreated', {now}, {now}, 0);
+            INSERT INTO social.push_outbox ("Id", "UserId", "Category", "CreatedAt", "NextAttemptAt", "Attempts")
+            SELECT {Guid.NewGuid()}, {accountId}, {category}, {now}, {now}, 0
+            WHERE EXISTS (SELECT 1 FROM social.notification_preferences preference WHERE preference."UserId" = {accountId}
+                AND CASE WHEN {category} = 'challenges' THEN preference."Challenges" ELSE preference."Wallet" END);
             """, ct);
+    }
 
     private static void ValidateOperation(Guid from, Guid to, long amount, Guid operationId)
     {

@@ -162,9 +162,10 @@ def run(args, scratch):
             assert not alice.get("/notifications/push")["categories"]["planner"]
             assert not friend.get("/notifications/push")["categories"]["planner"]
             push_choices = {"friends": True, "groups": True, "messages": False}
-            friend.request("PUT", "/notifications/push/categories", {**push_choices, "planner": True}, (204,))
+            friend.request("PUT", "/notifications/push/categories", {**push_choices, "planner": True, "wallet": True, "challenges": True}, (204,))
             friend.request("PUT", "/notifications/push/categories", push_choices, (204,))
-            assert friend.get("/notifications/push")["categories"]["planner"]
+            categories = friend.get("/notifications/push")["categories"]
+            assert categories["planner"] and categories["wallet"] and categories["challenges"]
             reminder = alice.post("/planner/events", {"title": "Isolated reminder test", "category": "gaming",
                 "startsAt": (datetime.now(timezone.utc) + timedelta(minutes=20)).isoformat(), "guests": [friend_id],
                 "operationId": str(uuid4()), "reminderMinutes": 15}, 201)[1]

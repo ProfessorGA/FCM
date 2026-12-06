@@ -84,11 +84,15 @@ public sealed class WalletTests
             Assert.Equal(2, await wallet.Entries.CountAsync(x => x.Kind == "joining-bonus", ct));
             await Assert.ThrowsAsync<PostgresException>(() => wallet.Entries.Where(x => x.AccountId == first.Id)
                 .ExecuteDeleteAsync(ct));
+            social.PushPreferences.Add(new PushPreference { UserId = first.Id, Wallet = true, Challenges = true });
+            await social.SaveChangesAsync(ct);
 
             var firstClaims = await Task.WhenAll(
                 Use(w => w.ClaimAsync(first.Id, ct)), Use(w => w.ClaimAsync(first.Id, ct)));
             Assert.All(firstClaims, claim => Assert.Equal(510, claim.Balance));
             Assert.Equal(new DateOnly(2026, 12, 2), firstClaims[0].Day);
+            Assert.Equal(1, await social.Notifications.CountAsync(row => row.UserId == first.Id && row.Kind == "daily-reward", ct));
+            Assert.Equal(1, await social.PushQueue.CountAsync(row => row.UserId == first.Id && row.Category == "wallet", ct));
             clock.Now = clock.Now.AddSeconds(30);
             var next = await Use(w => w.ClaimAsync(first.Id, ct));
             Assert.Equal(new DateOnly(2026, 12, 3), next.Day);
@@ -98,6 +102,8 @@ public sealed class WalletTests
             var operation = Guid.NewGuid();
             var sent = await Use(w => w.SendAsync(first.Id, second.Id, 429, operation, ct));
             var replay = await Use(w => w.SendAsync(first.Id, second.Id, 429, operation, ct));
+            Assert.Equal(1, await social.Notifications.CountAsync(row => row.UserId == second.Id && row.Kind == "coin-received", ct));
+            Assert.False(await social.PushQueue.AnyAsync(row => row.UserId == second.Id && row.Category == "wallet", ct));
             Assert.Equal(sent.Id, replay.Id);
             Assert.Equal(100, (await Use(w => w.SummaryAsync(first.Id, ct))).Balance);
             Assert.Equal(929, (await Use(w => w.SummaryAsync(second.Id, ct))).Balance);
@@ -261,6 +267,8 @@ public sealed class WalletTests
             Assert.Equal(409, (await Assert.ThrowsAsync<WalletProblem>(() => Use(w =>
                 w.AttemptChallengeAsync(first.Id, challenge.Day, challenge.Id, 2, Guid.NewGuid(), ct)))).Status);
             await Use(w => w.AttemptChallengeAsync(second.Id, challenge.Day, challenge.Id, 2, Guid.NewGuid(), ct));
+            Assert.Equal(1, await social.PushQueue.CountAsync(row => row.UserId == first.Id && row.Category == "challenges", ct));
+            Assert.False(await social.PushQueue.AnyAsync(row => row.UserId == second.Id && row.Category == "challenges", ct));
 
             var progress = new WalletService(wallet, clock, zone);
             var privateProgress = await progress.ChallengeProgressAsync(first.Id, "week", ct);

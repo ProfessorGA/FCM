@@ -38,7 +38,8 @@ internal static class PushEndpoints
             PublicKey = delivery.PublicKey,
             SubscriptionCount = await db.PushSubscriptions.CountAsync(s => s.UserId == user.Identity(), ct),
             Categories = new PushCategories(preference?.Friends ?? true, preference?.Groups ?? true,
-                preference?.Messages ?? false, preference?.Support ?? true, preference?.Planner ?? false)
+                preference?.Messages ?? false, preference?.Support ?? true, preference?.Planner ?? false,
+                preference?.Wallet ?? false, preference?.Challenges ?? false)
         });
     }
 
@@ -112,6 +113,8 @@ internal static class PushEndpoints
         preference.Messages = input.Messages;
         if (input.Support is bool support) preference.Support = support;
         if (input.Planner is bool planner) preference.Planner = planner;
+        if (input.Wallet is bool wallet) preference.Wallet = wallet;
+        if (input.Challenges is bool challenges) preference.Challenges = challenges;
         return Results.NoContent();
     }
 
@@ -171,7 +174,8 @@ internal static class PushEndpoints
 
     internal sealed record PushKeys(string? P256dh, string? Auth);
     internal sealed record PushInput(string? Endpoint, PushKeys? Keys);
-    private sealed record PushCategories(bool Friends, bool Groups, bool Messages, bool? Support = null, bool? Planner = null);
+    private sealed record PushCategories(bool Friends, bool Groups, bool Messages, bool? Support = null, bool? Planner = null,
+        bool? Wallet = null, bool? Challenges = null);
     private sealed record EndpointInput(string? Endpoint);
     private sealed record PushReceipt(Guid Id, string? Receipt);
 }
@@ -232,6 +236,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 "messages" => preference?.Messages == true,
                 "support" => preference?.Support != false,
                 "planner" or "plan-remind" => preference?.Planner == true,
+                "wallet" => preference?.Wallet == true,
+                "challenges" => preference?.Challenges == true,
                 "test" => true,
                 _ => false
             };
@@ -266,6 +272,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                 "messages" when job.ConversationId is Guid chatId => $"/app/chats/{chatId:D}",
                 "support" => "/account/support",
                 "planner" or "plan-remind" when job.PlannerEventId is Guid planId => $"/app/planner?event={planId:D}",
+                "wallet" => "/app/wallet",
+                "challenges" => "/app/challenges",
                 _ => "/app/notifications"
             };
             var payload = JsonSerializer.Serialize(new
@@ -280,6 +288,8 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                         "support" => "You have an update to a support ticket.",
                         "planner" => "You have a Planner update.",
                         "plan-remind" => "You have an upcoming plan.",
+                        "wallet" => "You have a wallet update.",
+                        "challenges" => "You have a challenge update.",
                         "test" => "Your FCM browser notification test arrived.",
                         _ => "You have a new notification."
                     },

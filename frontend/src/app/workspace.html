@@ -122,6 +122,10 @@
               @if (item.kind === 'studio-invitation' && item.referenceId) {
                 <a class="button" routerLink="/app/studio" [queryParams]="{ board: item.referenceId }">Open board invitation</a>
               }
+              @if (item.kind.startsWith('coin-') || item.kind === 'daily-reward') {
+                <a class="button" routerLink="/app/wallet">Open wallet</a>
+              }
+              @if (item.kind === 'challenge-reward') { <a class="button" routerLink="/app/challenges">Open challenges</a> }
               @if (!item.readAt) { <button class="button button-quiet" type="button" [disabled]="actionPending()" (click)="markRead(item)">Mark read</button> }
             </div>
           } @empty { @if (!realtime.unreadChats().total) { <div class="empty"><lucide-icon [img]="icons.Inbox" /><h2>All caught up</h2><p>New updates will appear here.</p></div> } }
@@ -245,6 +249,12 @@
               }
               @if (push.categories.planner !== undefined) {
                 <label class="check-label"><input type="checkbox" name="plannerPush" [(ngModel)]="push.categories.planner"><span>Planner invitations and reminders</span></label>
+              }
+              @if (push.categories.wallet !== undefined) {
+                <label class="check-label"><input type="checkbox" name="walletPush" [(ngModel)]="push.categories.wallet"><span>Wallet requests, transfers and rewards</span></label>
+              }
+              @if (push.categories.challenges !== undefined) {
+                <label class="check-label"><input type="checkbox" name="challengesPush" [(ngModel)]="push.categories.challenges"><span>Challenge rewards</span></label>
               }
             }
             <label class="check-label"><input type="checkbox" name="previews" [(ngModel)]="current.notificationPreviews"><span>Allow sender or content in previews where available</span></label>
