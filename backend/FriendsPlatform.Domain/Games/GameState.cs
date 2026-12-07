@@ -36,7 +36,7 @@ public static class GameCatalog
         new(Sudoku, "Sudoku", 1, 1, true, "Fill the board with one of each digit from 1 to 9 in every row, column, and box. Choose a difficulty, use notes to track possibilities, or reveal a hint. Play at your own pace."),
         new(TypingChallenge, "Typing Challenge", 2, 10, true, "Everyone sees the same passage when the countdown ends. Type it and submit before time expires. The most correct characters win, with corrected typing speed breaking ties."),
         new(ReactionChallenge, "Reaction Challenge", 2, 10, true, "Wait for the random Go signal, then react once. Early presses are false starts. The fastest valid server-timed response wins."),
-        new(WildCards, "FCM Wild Cards", 2, 10, true, "Match suit or face in either lane. Bridge swaps lane suits, Echo gives another play in the opposite lane, and Prism changes the active suit. Empty your hand to score Sparks. Reach 12 to win."),
+        new(WildCards, "Prism Circuit", 2, 10, true, "Match suit or face in either lane. Bridge swaps lane suits, Echo gives another play in the opposite lane, and Prism changes the active suit. Empty your hand to score Sparks. Reach 12 to win."),
         new(DrawAndGuess, "Draw and Guess", 2, 10, true, "Take turns drawing a secret word. The first correct guess earns two points, and the drawer earns one. Practice drawing three prompts on your own.")
     ];
 

@@ -24,6 +24,7 @@ internal static class SocialModule
         services.AddSingleton<SocialDelivery>();
         services.AddSingleton<SocialWriteGate>();
         services.AddSingleton<ChatMediaPolicy>();
+        services.AddScoped<ActivityTimeline>();
         services.AddSingleton<PushDelivery>();
         services.AddHttpClient("fcm-webpush", client => client.Timeout = TimeSpan.FromSeconds(5))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -123,8 +124,9 @@ internal static class SocialModule
         });
     }
 
-    internal static void Track(this SocialDbContext db, Guid userId, string kind, DateTimeOffset now) =>
-        db.Activity.Add(new ActivityEntry { UserId = userId, Kind = kind, CreatedAt = now });
+    internal static void Track(this SocialDbContext db, Guid userId, string kind, DateTimeOffset now,
+        Guid? peerId = null, Guid? conversationId = null) =>
+        db.Activity.Add(new ActivityEntry { UserId = userId, Kind = kind, CreatedAt = now, PeerId = peerId, ConversationId = conversationId });
 
     internal static async Task<long> LockWritesAsync(SocialDbContext db, CancellationToken ct) =>
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(171396208, 3)", ct);

@@ -296,6 +296,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             var payload = JsonSerializer.Serialize(new
             {
                 fcmReceipt = new { id = job.Id, receipt },
+                fcmChatBadge = job.Category == "messages",
                 notification = new
                 {
                     title = "Friends Platform",

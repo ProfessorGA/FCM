@@ -221,8 +221,8 @@
             </div>
           }
           @if (active.status === 'playing') {
-            <div class="turn-bar row row-spaced">
-            <strong role="status">{{ active.state?.typing ? 'Typing round' : active.state?.reaction ? 'Reaction round' : active.turnSlot === active.mySlot ? 'Your turn' : playerName(active, active.turnSlot) + ' is playing' }}</strong>
+            <div class="turn-bar row row-spaced" [class.turn-active]="active.turnSlot === active.mySlot">
+              <strong role="status">{{ active.state?.typing ? 'Typing round' : active.state?.reaction ? 'Reaction round' : active.turnSlot === active.mySlot ? 'Your turn' : playerName(active, active.turnSlot) + ' is playing' }}</strong>
               @if (secondsLeft() !== null) {
                 <span class="pill timer" [class.low]="(secondsLeft() ?? 0) < 10" aria-label="Seconds remaining">{{ secondsLeft() }} s</span>
               }
@@ -263,7 +263,8 @@
             }
             @if (state.wildCards; as cards) {
               <fcm-wild-cards [round]="cards" [canPlay]="myTurn()" [complete]="active.status === 'complete'"
-                [players]="active.players" [score]="state.scores" (commitMove)="play($event.action, $event.index, $event.text)" />
+                [turnSlot]="active.turnSlot" [players]="active.players" [score]="state.scores"
+                (commitMove)="play($event.action, $event.index, $event.text)" />
             }
             @if (state.drawing; as board) {
               <fcm-drawing-game [board]="board" [canAct]="myTurn()" [seat]="active.mySlot" [solo]="active.solo"

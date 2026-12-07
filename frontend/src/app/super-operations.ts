@@ -166,6 +166,8 @@ export class GroupModeration {
 interface SettingsView {
   defaultGroupRetentionHours: number | null;
   guestAnalyticsEnabled: boolean;
+  chatUploadsPaused: boolean;
+  chatUploadStorageConfigured: boolean;
   updatedAt: string | null;
 }
 
@@ -184,6 +186,7 @@ export class PlatformSettings {
   temporary = false;
   retention: number | null = null;
   guestAnalytics = false;
+  chatUploadsPaused = false;
   reason = '';
 
   constructor() { void this.load(); }
@@ -206,6 +209,7 @@ export class PlatformSettings {
       const saved = await this.api.put<SettingsView>('/super-admin/settings', {
         defaultGroupRetentionHours: this.temporary ? this.retention : null,
         guestAnalyticsEnabled: this.guestAnalytics,
+        chatUploadsPaused: this.chatUploadsPaused,
         reason: this.reason.trim(),
       });
       this.apply(saved);
@@ -227,5 +231,6 @@ export class PlatformSettings {
     this.retention = settings.defaultGroupRetentionHours;
     this.temporary = this.retention !== null;
     this.guestAnalytics = settings.guestAnalyticsEnabled;
+    this.chatUploadsPaused = settings.chatUploadsPaused === true;
   }
 }

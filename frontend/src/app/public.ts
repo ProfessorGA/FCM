@@ -117,6 +117,7 @@ export class AuthPage {
   email = '';
   phone = '';
   consentAccepted = false;
+  shareLocation = true;
   duration = '60';
   customMinutes = 90;
   factorCode = '';
@@ -147,7 +148,7 @@ export class AuthPage {
       }>('/auth/passkeys/sign-in/options', { durationMinutes });
       const credential = await getPasskey(publicKey, signal);
       if (signal.aborted) return;
-      const active = await this.session.loginWithPasskey(challengeId, credential);
+      const active = await this.session.loginWithPasskey(challengeId, credential, undefined, this.shareLocation);
       if (!signal.aborted) await this.enter(active);
     } catch (error) {
       if (!signal.aborted) this.problem.set(passkeyError(error));
@@ -168,7 +169,7 @@ export class AuthPage {
         case 'admin': {
           const duration = this.durationMinutes();
           const active = await this.session.login(this.username.trim(), this.password, duration, this.kind === 'admin',
-            this.factorCode.trim() || undefined);
+            this.factorCode.trim() || undefined, undefined, this.shareLocation);
           await this.enter(active);
           break;
         }

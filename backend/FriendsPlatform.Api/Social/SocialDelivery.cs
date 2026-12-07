@@ -60,9 +60,12 @@ internal sealed class SocialDelivery(
                 try
                 {
                     // Authenticated HTTP supplies bodies. The realtime audience checks the live session and membership.
-                    object payload = item.Kind == "GameInvitationReceived"
-                        ? new { Version = 1, Id = item.ReferenceId, item.Sequence }
-                        : new { Version = 1, item.Sequence, item.ConversationId };
+                    object payload = item.Kind switch
+                    {
+                        "GameInvitationReceived" => new { Version = 1, Id = item.ReferenceId, item.Sequence },
+                        "MessageCreated" => new { Version = 1, item.Sequence, item.ConversationId, MessageId = item.ReferenceId },
+                        _ => new { Version = 1, item.Sequence, item.ConversationId }
+                    };
                     await realtime.SendAsync([item.UserId], item.Kind, payload, ct,
                         conversationId: item.ConversationId);
                     item.DeliveredAt = now;

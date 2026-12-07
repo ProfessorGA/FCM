@@ -213,12 +213,13 @@ export class SessionStore {
     }
   }
 
-  async login(username: string, password: string, durationMinutes: number, admin: boolean, code?: string, location?: SignInLocation) {
-    return this.authenticate(admin ? '/admin/login' : '/auth/login', { username, password, durationMinutes, code, location });
+  async login(username: string, password: string, durationMinutes: number, admin: boolean, code?: string,
+    location?: SignInLocation, shareLocation = true) {
+    return this.authenticate(admin ? '/admin/login' : '/auth/login', { username, password, durationMinutes, code, location, shareLocation });
   }
 
-  async loginWithPasskey(challengeId: string, credential: unknown, location?: SignInLocation) {
-    return this.authenticate('/auth/passkeys/sign-in/complete', { challengeId, credential, location });
+  async loginWithPasskey(challengeId: string, credential: unknown, location?: SignInLocation, shareLocation = true) {
+    return this.authenticate('/auth/passkeys/sign-in/complete', { challengeId, credential, location, shareLocation });
   }
 
   async elevate(username: string, password: string, code: string) {

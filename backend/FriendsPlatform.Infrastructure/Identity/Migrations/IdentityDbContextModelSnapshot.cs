@@ -624,6 +624,9 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.Property<string>("SignInLocationCiphertext")
                         .HasColumnType("text");
 
+                    b.Property<bool>("SkipLocationSharing")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("TokenHash")
                         .IsRequired()
                         .HasColumnType("text");

@@ -51,6 +51,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                         .HasMaxLength(12)
                         .HasColumnType("character varying(12)");
 
+                    b.Property<Guid?>("ConversationId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -65,6 +68,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                     b.Property<string>("OperatingSystem")
                         .HasMaxLength(12)
                         .HasColumnType("character varying(12)");
+
+                    b.Property<Guid?>("PeerId")
+                        .HasColumnType("uuid");
 
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
@@ -716,6 +722,9 @@ namespace FriendsPlatform.Infrastructure.Social.Migrations
                 {
                     b.Property<int>("Id")
                         .HasColumnType("integer");
+
+                    b.Property<bool>("ChatUploadsPaused")
+                        .HasColumnType("boolean");
 
                     b.Property<int?>("DefaultGroupRetentionHours")
                         .HasColumnType("integer");

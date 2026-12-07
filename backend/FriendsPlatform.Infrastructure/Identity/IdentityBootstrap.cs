@@ -29,6 +29,8 @@ public static partial class IdentityBootstrap
     private const string ManagePrivacy = "privacy.manage";
     private const string ManageGroups = "groups.manage";
     private const string ManageSettings = "settings.manage";
+    public const string CoinGrantPermission = "wallet.grant";
+    public const string CoinGrantRole = "coin-grant-admin";
 
     public static async Task InitializeFcmIdentityAsync(this IServiceProvider provider, CancellationToken cancellationToken = default)
     {
@@ -64,7 +66,8 @@ public static partial class IdentityBootstrap
             ["normal-admin"] = [Verification],
             ["account-moderator"] = [Suspend],
             ["session-moderator"] = [Sessions],
-            ["super-admin"] = [Verification, Suspend, Sessions, Review, Audit, ManageAdmins, ManagePrivacy, ManageGroups, ManageSettings]
+            [CoinGrantRole] = [CoinGrantPermission],
+            ["super-admin"] = [Verification, Suspend, Sessions, Review, Audit, ManageAdmins, ManagePrivacy, ManageGroups, ManageSettings, CoinGrantPermission]
         };
         foreach (var role in rolePermissions)
         {
@@ -86,6 +89,8 @@ public static partial class IdentityBootstrap
                 roles.Add("account-moderator");
             if (config.GetValue("Identity:Bootstrap:AdminMayRevokeSessions", false))
                 roles.Add("session-moderator");
+            if (config.GetValue("Identity:Bootstrap:AdminMayGrantCoins", false))
+                roles.Add(CoinGrantRole);
             await SeedAccountAsync(adminUsername, adminPassword!, mode: "admin", roles, null);
         }
 

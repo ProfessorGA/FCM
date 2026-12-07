@@ -28,6 +28,13 @@ public static class WalletEndpoints
             .RequireAuthorization(FcmIdentityPolicies.Player).AddEndpointFilter<WalletErrors>();
         var main = player.MapGroup("").RequireAuthorization(FcmIdentityPolicies.Main);
         player.MapGet("/", SummaryAsync);
+        player.MapGet("/balance", async (ClaimsPrincipal actor, WalletDbContext db, CancellationToken ct) =>
+        {
+            var owner = Owner(actor);
+            var balance = await db.Wallets.AsNoTracking().Where(row => row.AccountId == owner)
+                .Select(row => new { row.Balance, row.Unlimited }).SingleOrDefaultAsync(ct);
+            return balance is null ? Results.NotFound() : Results.Ok(balance);
+        });
         player.MapGet("/game-price", async (WalletService wallet, CancellationToken ct) =>
             Results.Ok(await wallet.QuoteAsync("game", null, ct)));
         player.MapPost("/open", async (ClaimsPrincipal actor, WalletService wallet, CancellationToken ct) =>
@@ -69,9 +76,12 @@ public static class WalletEndpoints
         main.MapGet("/shop", async (ClaimsPrincipal actor, WalletService wallet, CancellationToken ct) =>
             Results.Ok(await wallet.ShopAsync(Owner(actor), ct)));
         main.MapPost("/shop/purchases", async (ClaimsPrincipal actor, PurchaseInput input, WalletService wallet,
-            CancellationToken ct) =>
-            Results.Ok(await wallet.PurchaseAsync(Owner(actor), input.ItemId, input.ExpectedCoins, input.OperationId, ct)))
-            .RequireRateLimiting("social-write");
+            SocialDelivery delivery, CancellationToken ct) =>
+        {
+            var purchased = await wallet.PurchaseAsync(Owner(actor), input.ItemId, input.ExpectedCoins, input.OperationId, ct);
+            delivery.Wake();
+            return Results.Ok(purchased);
+        }).RequireRateLimiting("social-write");
         main.MapGet("/shop/frame", async (ClaimsPrincipal actor, WalletService wallet, CancellationToken ct) =>
             Results.Ok(new { ItemId = await wallet.FrameAsync(Owner(actor), ct) }));
         main.MapPut("/shop/frame", async (ClaimsPrincipal actor, FrameInput input, WalletService wallet, CancellationToken ct) =>
@@ -105,10 +115,26 @@ public static class WalletEndpoints
                 input.OperationId, actor.Identity(), input.Reason, ct))).RequireRateLimiting("social-write");
         admin.MapGet("/{id:guid}", AdminWalletAsync).RequireRateLimiting("social-write");
         admin.MapPost("/{id:guid}/adjust", async (ClaimsPrincipal actor, Guid id, AdjustInput input, WalletService wallet,
-            CancellationToken ct) =>
-            Results.Ok(await wallet.AdjustAsync(id, actor.Identity(), input.OperationId, input.Delta, input.Unlimited, input.Reason, ct)))
-            .RequireRateLimiting("social-write");
+            SocialDelivery delivery, CancellationToken ct) =>
+        {
+            var entry = await wallet.AdjustAsync(id, actor.Identity(), input.OperationId, input.Delta, input.Unlimited, input.Reason, ct);
+            delivery.Wake();
+            return Results.Ok(entry);
+        }).RequireRateLimiting("social-write");
+        endpoints.MapPost("/api/v1/admin/users/{id:guid}/coins", async (Guid id, ClaimsPrincipal actor,
+            GrantCoinsInput input, WalletService wallet, SocialDelivery delivery, CancellationToken ct) =>
+        {
+            if (input.Amount is <= 0 or > WalletRules.MaximumOperation)
+                return SocialModule.Invalid("Enter a positive whole number of coins.");
+            var entry = await wallet.AdjustAsync(id, actor.Identity(), input.OperationId, input.Amount, null, input.Reason, ct);
+            delivery.Wake();
+            return Results.Ok(new { entry.Id, entry.Delta, Balance = entry.AfterBalance });
+        }).RequireAuthorization(FcmIdentityPolicies.Admin)
+            .RequireAuthorization(builder => builder.RequireClaim("permission", IdentityBootstrap.CoinGrantPermission))
+            .AddEndpointFilter<WalletErrors>().RequireRateLimiting("social-write").WithTags("Wallet administration");
     }
+
+    private sealed record GrantCoinsInput(int Amount, Guid OperationId, string? Reason);
 
     private static async Task<IResult> AdminPricesAsync(WalletService wallet, WalletDbContext db, CancellationToken ct)
     {

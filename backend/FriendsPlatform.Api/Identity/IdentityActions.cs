@@ -308,11 +308,13 @@ internal sealed class IdentityActions(
             }
         }
         IdentityMfaActions.ClearFailures(identity.Credential);
-        return await StartSessionAsync(account, input.DurationMinutes, context, now, cancellationToken, location: input.Location);
+        return await StartSessionAsync(account, input.DurationMinutes, context, now, cancellationToken,
+            location: input.Location, shareLocation: input.ShareLocation);
     }
 
     internal async Task<IResult> SignInWithPasskeyAsync(IdentityAccount account, IdentityPasskey passkey,
-        int duration, HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, SignInLocation? location)
+        int duration, HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, SignInLocation? location,
+        bool shareLocation)
     {
         if (account.Mode != "main")
             return Results.Unauthorized();
@@ -325,12 +327,12 @@ internal sealed class IdentityActions(
         if (credential is null || credential.LockedUntil > now)
             return Results.Unauthorized();
         IdentityMfaActions.ClearFailures(credential);
-        return await StartSessionAsync(account, duration, context, now, cancellationToken, passkey.Id, location);
+        return await StartSessionAsync(account, duration, context, now, cancellationToken, passkey.Id, location, shareLocation);
     }
 
     private async Task<IResult> StartSessionAsync(IdentityAccount account, int duration,
         HttpContext context, DateTimeOffset now, CancellationToken cancellationToken, Guid? passkeyId = null,
-        SignInLocation? location = null)
+        SignInLocation? location = null, bool shareLocation = true)
     {
         await persistent.RemoveOtherAccountCookieAsync(context, account.Id, cancellationToken);
         var previous = await access.ByTokenAsync(cookies.Read(context, "session"), cancellationToken);
@@ -344,7 +346,8 @@ internal sealed class IdentityActions(
         var device = await CurrentDeviceAsync(account.Id, context, cancellationToken);
         var (session, sessionToken) = CreateSession(account, now, now.AddMinutes(duration), device);
         session.PasskeyId = passkeyId;
-        if (policy.SessionMode(account) == "main" && !policy.RequireApproval &&
+        session.SkipLocationSharing = !shareLocation;
+        if (shareLocation && policy.SessionMode(account) == "main" && !policy.RequireApproval &&
             account.ShareSignInLocation && account.SignInLocationConsentAt is not null)
             session.SignInLocationCiphertext = location?.Protect(secrets, session.Id);
         access.Audit(account.Id, device is null ? "session.new-device" : "session.started", session.Id);

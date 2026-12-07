@@ -15,6 +15,7 @@ interface AdminOverview {
 interface ObservedDay { day: string; activeSeconds: number; connectedSeconds: number; accounts?: number }
 interface AdminUser {
   id: string; username: string; displayName: string; status: string; emailVerifiedAt?: string | null; contactSubmittedAt?: string | null;
+  registeredName?: string;
   createdAt?: string; suspendedUntil?: string | null;
   requiresVerifiedEmail?: boolean;
 }
@@ -24,7 +25,7 @@ interface ContactReview {
 interface UserPage { items: AdminUser[]; nextCursor: string | null }
 interface AdminAccount {
   id: string; username: string; status: 'approved' | 'suspended'; createdAt: string;
-  maySuspend: boolean; mayRevokeSessions: boolean;
+  maySuspend: boolean; mayRevokeSessions: boolean; mayGrantCoins?: boolean;
 }
 interface AdminPage { items: AdminAccount[]; nextCursor: string | null }
 interface Support { id: string; kind: string; status: string; createdAt: string; subjectId?: string; reporterId?: string; details?: string }
@@ -50,6 +51,7 @@ interface InvestigationItem {
   location?: (SignInLocation & { observedAt?: string | null }) | null;
   endedAt?: string; revokedAt?: string; endReason?: string; reason?: string; actorId?: string; nickname?: string; amount?: number;
   sessionSeconds?: number;
+  actorName?: string | null; contextName?: string | null; accountName?: string | null;
 }
 interface Investigation {
   user: AdminUser; tab: string; items: InvestigationItem[];
@@ -101,7 +103,7 @@ const accountFilters = [
 const safeDetailKeys = [
   'id', 'userId', 'sessionId', 'username', 'displayName', 'kind', 'status', 'createdAt', 'occurredAt', 'expiresAt',
   'revokedAt', 'lastSeenAt', 'label', 'role', 'mode', 'verifiedAt', 'emailVerifiedAt', 'action', 'reason',
-  'updatedAt', 'memberCount', 'gameId', 'nickname', 'result', 'actorId', 'resourceId', 'targetId', 'sequence',
+  'updatedAt', 'memberCount', 'gameId', 'nickname', 'result', 'actorName', 'actorId', 'resourceId', 'targetId', 'sequence',
   'previousHash', 'hash', 'conversationId',
 ];
 
@@ -147,6 +149,8 @@ export class Admin {
   readonly reviewItems = signal<ReviewMessage[] | null>(null);
   readonly reviewCursor = signal<string | null>(null);
   readonly statusUser = signal<AdminUser | null>(null);
+  readonly coinUser = signal<{ user: AdminUser; operationId: string } | null>(null);
+  readonly coinAttempt = signal<{ amount: number; reason: string } | null>(null);
   readonly revokeUser = signal<AdminUser | null>(null);
   readonly contactReview = signal<{ user: AdminUser; details: ContactReview } | null>(null);
   readonly statuses = statusOptions;
@@ -174,6 +178,9 @@ export class Admin {
   adminActive = true;
   adminMaySuspend = false;
   adminMayRevoke = false;
+  adminMayGrantCoins = false;
+  coinAmount: number | null = null;
+  coinReason = '';
 
   constructor() {
     if (this.page === 'overview') {
@@ -233,6 +240,35 @@ export class Admin {
   canChangeStatus(user: AdminUser) {
     return user.status !== 'erased' && (this.can('users.suspend') ||
       user.status !== 'suspended' && user.status !== 'archived' && this.can('verification.manage'));
+  }
+
+  canGrantCoins(user: AdminUser) {
+    return this.can('wallet.grant') && (user.status === 'approved' || user.status === 'pending' && !user.requiresVerifiedEmail);
+  }
+
+  openCoinGrant(user: AdminUser) {
+    if (!this.canGrantCoins(user)) return;
+    this.coinAmount = null;
+    this.coinReason = '';
+    this.coinAttempt.set(null);
+    this.coinUser.set({ user, operationId: crypto.randomUUID() });
+  }
+
+  async grantCoins() {
+    const target = this.coinUser();
+    const amount = this.coinAmount;
+    const reason = this.coinReason.trim();
+    if (!target || !this.canGrantCoins(target.user) || amount === null || !Number.isInteger(amount) ||
+        amount < 1 || amount > 1_000_000 || !reason) return;
+    const input = this.coinAttempt() ?? { amount, reason };
+    await this.run(async () => {
+      this.coinAttempt.set(input);
+      const result = await this.api.post<{ balance: number }>('/admin/users/' + target.user.id + '/coins', {
+        ...input, operationId: target.operationId,
+      });
+      this.coinUser.set(null);
+      this.feedback.set('Coins added. Balance ' + result.balance.toLocaleString() + '.');
+    });
   }
 
   canChooseStatus(user: AdminUser, status: string) {
@@ -441,6 +477,7 @@ export class Admin {
     this.adminActive = account?.status !== 'suspended';
     this.adminMaySuspend = account?.maySuspend ?? false;
     this.adminMayRevoke = account?.mayRevokeSessions ?? false;
+    this.adminMayGrantCoins = account?.mayGrantCoins ?? false;
   }
 
   closeAdminForm() {
@@ -451,7 +488,7 @@ export class Admin {
 
   async saveAdmin() {
     const account = this.editingAdmin();
-    const grants = { maySuspend: this.adminMaySuspend, mayRevokeSessions: this.adminMayRevoke };
+    const grants = { maySuspend: this.adminMaySuspend, mayRevokeSessions: this.adminMayRevoke, mayGrantCoins: this.adminMayGrantCoins };
     await this.run(async () => {
       try {
         if (account) {

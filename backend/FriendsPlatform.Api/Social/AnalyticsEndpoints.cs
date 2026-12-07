@@ -12,7 +12,8 @@ namespace FriendsPlatform.Api.Social;
 internal static class AnalyticsEndpoints
 {
     private static readonly HashSet<string> PublicPages = ["landing", "login", "register", "privacy", "help"];
-    private static readonly HashSet<string> RegisteredPages = ["dashboard", "friends", "chat", "games", "settings"];
+    private static readonly HashSet<string> RegisteredPages = ["dashboard", "friends", "chat", "games", "settings", "explore",
+        "planner", "studio", "wallet", "shop", "challenges", "invitations", "notifications", "support", "peace", "roadmap"];
 
     internal static void Map(IEndpointRouteBuilder endpoints)
     {
@@ -94,7 +95,7 @@ internal static class AnalyticsEndpoints
             return Results.NoContent();
 
         var now = SocialModule.Now;
-        if (await db.Activity.CountAsync(a => a.UserId == own && a.CreatedAt >= now.AddDays(-1), ct) >= 50)
+        if (await db.Activity.CountAsync(a => a.UserId == own && a.Browser != null && a.CreatedAt >= now.AddDays(-1), ct) >= 50)
             return Results.NoContent();
         var (browser, os) = Classify(context.Request.Headers.UserAgent.ToString());
         db.Activity.Add(new ActivityEntry

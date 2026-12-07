@@ -14,7 +14,9 @@ export function analyticsPage(url: string, main: boolean): string | undefined {
   const area = path.split('/')[2];
   if (['friends', 'requests', 'search', 'blocked'].includes(area)) return 'friends';
   if (['chats', 'groups'].includes(area)) return 'chat';
-  if (['games', 'invitations', 'game-stats'].includes(area)) return 'games';
+  if (['games', 'join', 'game-stats'].includes(area)) return 'games';
+  if (['explore', 'planner', 'studio', 'wallet', 'shop', 'challenges', 'invitations', 'notifications',
+    'support', 'peace', 'roadmap'].includes(area)) return area;
   if (['profile', 'privacy', 'devices', 'appearance', 'notification-settings'].includes(area)) return 'settings';
   return undefined;
 }

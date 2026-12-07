@@ -259,6 +259,7 @@ public sealed class IdentitySession
     public string TokenHash { get; set; } = "";
     public string DeviceLabel { get; set; } = "";
     public string? SignInLocationCiphertext { get; set; }
+    public bool SkipLocationSharing { get; set; }
     public Guid? PersistentFamilyId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset LastSeenAt { get; set; }

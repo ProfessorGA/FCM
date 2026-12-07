@@ -39,7 +39,10 @@
             <div class="row"><label>Brush color <input type="color" [ngModel]="color" (ngModelChange)="color = $event"></label>
               <label>Brush width <input type="range" min="2" max="48" [(ngModel)]="width"></label></div>
           }
-          <div class="row"><button class="button" type="button" (click)="download()">Download shared PNG</button></div>
+          <div class="row">
+            <button class="button" type="button" (click)="download()">Download shared PNG</button>
+            <fcm-studio-share [source]="canvas" [title]="active.title" [disabled]="queued() > 0" />
+          </div>
           @if (queued()) {
             <p class="muted" role="status">{{queued()}} {{queued() === 1 ? 'stroke' : 'strokes'}} waiting to sync</p>
             @if (problem()) {

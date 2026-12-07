@@ -1,4 +1,4 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, DestroyRef, effect, inject, Injectable, signal, viewChild, ElementRef } from '@angular/core';
 import { FormsModule } from '@angular/forms';
@@ -8,9 +8,10 @@ import { Api, errorMessage, query, SessionStore } from './core';
 import { Realtime } from './realtime';
 import { PresenceBadge } from './presence-badge';
 import { ChatMedia } from './chat-media';
+import { ChatPreload } from './chat-preload';
 import type { Friends, Person } from './workspace';
 
-interface Conversation {
+export interface Conversation {
   id: string;
   title: string;
   kind: string;
@@ -89,7 +90,7 @@ class ChatMemory {
 
 @Component({
   selector: 'fcm-chat',
-  imports: [DatePipe, FormsModule, RouterLink, LucideAngularModule, PresenceBadge, ChatMedia],
+  imports: [DatePipe, NgTemplateOutlet, FormsModule, RouterLink, LucideAngularModule, PresenceBadge, ChatMedia],
   templateUrl: './chat.html',
 })
 export class Chat {
@@ -99,6 +100,7 @@ export class Chat {
   private readonly destroyed = inject(DestroyRef);
   readonly realtime = inject(Realtime);
   private readonly memory = inject(ChatMemory);
+  private readonly preload = inject(ChatPreload);
   readonly session = inject(SessionStore);
   readonly icons = { ArrowDown, ArrowLeft, CircleHelp, Inbox, MessageCircle, Pin, Plus, Search, Send, Settings2, Users, X };
   readonly conversationId = signal(this.route.snapshot.paramMap.get('id'));
@@ -212,16 +214,16 @@ export class Chat {
         }
       }, 110);
     });
-    void this.reload();
+    void this.reload(true);
     void this.refreshWallet();
   }
 
-  async reload() {
+  async reload(initial = false) {
     this.loading.set(true);
     this.problem.set('');
     try {
-      await this.refreshLists();
-      await this.refreshThread({ markRead: true });
+      await this.refreshLists(initial);
+      if (!initial) await this.refreshThread({ markRead: true });
     } catch (error) {
       this.problem.set(errorMessage(error));
     } finally {
@@ -498,6 +500,7 @@ export class Chat {
 
   private select(id: string | null) {
     this.stopTyping();
+    this.problem.set('');
     this.conversationId.set(id);
     this.showConversations.set(!id);
     this.findOpen.set(false);
@@ -516,14 +519,14 @@ export class Chat {
     this.loadingThread.set(!!id);
     this.members.set([]);
     if (id) void this.refreshThread({ markRead: true, scroll: true })
-      .catch(error => this.problem.set(errorMessage(error)))
+      .catch(error => { if (this.conversationId() === id) this.problem.set(errorMessage(error)); })
       .finally(() => { if (this.conversationId() === id) this.loadingThread.set(false); });
   }
 
-  private async refreshLists() {
+  private async refreshLists(useWarm = false) {
     const sequence = ++this.listVersion;
     try {
-      const list = await this.api.get<Conversation[]>('/conversations');
+      const list = await this.preload.read(useWarm);
       if (sequence !== this.listVersion) return;
       this.historyRestricted.set(false);
       this.conversations.set(list);

@@ -196,7 +196,7 @@ namespace FriendsPlatform.Infrastructure.Games.Migrations
                             Rules = "Match suit or face in either lane. Bridge swaps lane suits, Echo gives another play in the opposite lane, and Prism changes the active suit. Empty your hand to score Sparks. Reach 12 to win.",
                             Slug = "wild-cards",
                             SupportsSolo = true,
-                            Title = "FCM Wild Cards"
+                            Title = "Prism Circuit"
                         },
                         new
                         {

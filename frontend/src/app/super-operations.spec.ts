@@ -51,7 +51,7 @@ describe('Super Admin platform settings', () => {
     await screen.save();
     fixture.detectChanges();
     expect(api.put).toHaveBeenCalledWith('/super-admin/settings', {
-      defaultGroupRetentionHours: 24, guestAnalyticsEnabled: false, reason: 'Set a temporary default after review',
+      defaultGroupRetentionHours: 24, guestAnalyticsEnabled: false, chatUploadsPaused: false, reason: 'Set a temporary default after review',
     });
     expect(fixture.nativeElement.textContent).toContain('Platform settings saved');
   });

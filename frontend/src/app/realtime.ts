@@ -7,13 +7,14 @@ const events = [
   'MessageCreated', 'MessageUpdated', 'MessageDeleted', 'ReactionChanged', 'TypingChanged',
   'ReadReceiptUpdated', 'PresenceChanged', 'GameInvitationReceived', 'GameStateChanged',
   'PlayerReconnected', 'NotificationCreated', 'SessionRevoked', 'ActivityChanged', 'ConversationChanged',
-  'StudioBoardChanged',
+  'StudioBoardChanged', 'NotificationRead', 'WalletChanged',
 ];
 
 export interface RealtimeEvent { name: string; payload: unknown; received: number }
 export type PresenceState = 'active' | 'idle' | 'offline' | 'unavailable';
 interface PresencePeer { userId: string; state: PresenceState }
-interface UnreadChats { total: number; direct: number; group: number; conversationUnread?: number }
+interface UnreadChats { total: number; direct: number; group: number; messageUnread?: boolean; refreshInSeconds?: number }
+interface IncomingMessage { id: string; conversationId: string }
 const noUnreadChats: UnreadChats = { total: 0, direct: 0, group: 0 };
 const unreadChatEvents = new Set(['MessageCreated', 'MessageDeleted', 'ReadReceiptUpdated', 'ConversationChanged']);
 function sessionKey(active: Session | null) {
@@ -37,8 +38,10 @@ export class Realtime {
   private attempts = 0;
   private changedDuringSync = false;
   private unreadRevision = 0;
+  private notificationRevision = 0;
   private unreadTimer?: ReturnType<typeof setTimeout>;
-  private incomingConversation: string | null = null;
+  private unreadExpiry?: ReturnType<typeof setTimeout>;
+  private incomingMessage: IncomingMessage | null = null;
   private lastInteraction = Date.now();
   private presenceRevision = 0;
   private backgroundStop?: ReturnType<typeof setTimeout>;
@@ -63,14 +66,20 @@ export class Realtime {
       this.event.set(null);
       this.presence.set({});
       this.unreadNotifications.set(0);
+      this.notificationRevision++;
       this.unreadRevision++;
       clearTimeout(this.unreadTimer);
-      this.incomingConversation = null;
+      clearTimeout(this.unreadExpiry);
+      this.incomingMessage = null;
       this.unreadChats.set(noUnreadChats);
       this.chatNotice.set(null);
       this.attempts = 0;
       if (!id) this.state.set('expired');
       void this.stop().then(() => this.start());
+    });
+    effect(() => {
+      const unread = this.session.current()?.mode === 'main' ? this.unreadChats().total : 0;
+      void navigator.setAppBadge?.(unread).catch(() => undefined);
     });
     globalThis.addEventListener('offline', () => {
       this.state.set('offline');
@@ -95,6 +104,7 @@ export class Realtime {
         this.backgroundStop = setTimeout(() => void this.stop(), 45000);
       } else {
         void this.refreshUnreadChats().catch(() => undefined);
+        void this.refreshUnreadNotifications().catch(() => undefined);
         this.resume();
         this.reportPresence();
         void this.refreshPresence().catch(() => undefined);
@@ -106,12 +116,15 @@ export class Realtime {
     const unreadFallback = setInterval(() => {
       if (this.canStart() && this.session.current()?.mode === 'main' && this.state() !== 'connected') {
         void this.refreshUnreadChats().catch(() => undefined);
+        void this.refreshUnreadNotifications().catch(() => undefined);
       }
     }, 15000);
     inject(DestroyRef).onDestroy(() => {
       clearInterval(unreadFallback);
       clearInterval(heartbeat);
       clearTimeout(this.backgroundStop);
+      clearTimeout(this.unreadTimer);
+      clearTimeout(this.unreadExpiry);
       document.removeEventListener('pointerdown', rememberInteraction);
       document.removeEventListener('keydown', rememberInteraction);
     });
@@ -153,39 +166,41 @@ export class Realtime {
   async refreshUnreadNotifications() {
     const active = this.session.current();
     if (active?.mode !== 'main') return;
-    const items = await this.api.get<{ readAt: string | null }[]>('/notifications');
-    if (sessionKey(this.session.current()) === sessionKey(active)) this.setUnreadNotifications(items);
-  }
-
-  setUnreadNotifications(items: { readAt: string | null }[]) {
-    this.unreadNotifications.set(items.filter(item => !item.readAt).length);
+    const revision = ++this.notificationRevision;
+    const { count } = await this.api.get<{ count: number }>('/notifications/unread');
+    if (revision === this.notificationRevision && sessionKey(this.session.current()) === sessionKey(active))
+      this.unreadNotifications.set(count);
   }
 
   async refreshUnreadChats() {
     const active = this.session.current();
     if (active?.mode !== 'main') return;
     const revision = ++this.unreadRevision;
-    const conversationId = this.incomingConversation;
+    const incoming = this.incomingMessage;
     let summary: UnreadChats;
     try {
-      summary = await this.api.get<UnreadChats>('/conversations/unread' + query({ conversationId }));
+      summary = await this.api.get<UnreadChats>('/conversations/unread' + query({ messageId: incoming?.id, includeExpiry: 'true' }));
     } catch (error) {
       if (!(error instanceof HttpErrorResponse) || error.status !== 403) throw error;
       summary = noUnreadChats;
     }
     if (revision !== this.unreadRevision || sessionKey(this.session.current()) !== sessionKey(active)) return;
-    const previous = this.unreadChats();
-    if (conversationId === this.incomingConversation) this.incomingConversation = null;
+    if (incoming === this.incomingMessage) this.incomingMessage = null;
     this.unreadChats.set(summary);
-    if (conversationId && (summary.conversationUnread ?? 0) > 0 && summary.total > previous.total) this.chatNotice.set({ conversationId });
+    if (incoming && summary.messageUnread) this.chatNotice.set({ conversationId: incoming.conversationId });
     if (!summary.total) this.chatNotice.set(null);
+    clearTimeout(this.unreadExpiry);
+    if (summary.refreshInSeconds != null) {
+      this.unreadExpiry = setTimeout(() => void this.refreshUnreadChats().catch(() => undefined),
+        Math.min(43200, Math.max(1, summary.refreshInSeconds)) * 1000);
+    }
   }
 
-  private scheduleUnreadChats(conversationId?: string) {
+  private scheduleUnreadChats(message?: IncomingMessage) {
     if (this.session.current()?.mode !== 'main') return;
-    if (conversationId) this.incomingConversation = conversationId;
+    if (message) this.incomingMessage = message;
     clearTimeout(this.unreadTimer);
-    this.unreadTimer = setTimeout(() => void this.refreshUnreadChats().catch(() => { this.incomingConversation = null; }), 140);
+    this.unreadTimer = setTimeout(() => void this.refreshUnreadChats().catch(() => undefined), 140);
   }
 
   private canStart() {
@@ -230,9 +245,11 @@ export class Realtime {
           if (name !== 'PresenceChanged' && name !== 'TypingChanged') this.changedDuringSync = true;
           return;
         }
-        if (name === 'NotificationCreated') void this.refreshUnreadNotifications().catch(() => undefined);
+        if (name === 'NotificationCreated' || name === 'NotificationRead')
+          void this.refreshUnreadNotifications().catch(() => undefined);
         if (unreadChatEvents.has(name)) {
-          this.scheduleUnreadChats(name === 'MessageCreated' && typeof payload?.conversationId === 'string' ? payload.conversationId : undefined);
+          this.scheduleUnreadChats(name === 'MessageCreated' && typeof payload?.messageId === 'string' && typeof payload.conversationId === 'string'
+            ? { id: payload.messageId, conversationId: payload.conversationId } : undefined);
         }
         this.event.set({ name, payload, received: performance.now() });
       });

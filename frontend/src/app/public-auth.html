@@ -62,6 +62,10 @@
           <p class="help-text">FCM stores backend-readable chats. Authorized Super Admins can review them, and FCM audits that access. <a routerLink="/privacy">Read the privacy notice</a></p>
           <label class="check-label"><input type="checkbox" name="consent" [(ngModel)]="consentAccepted" required><span>I acknowledge the privacy</span></label>
         }
+        @if (kind === 'login') {
+          <label class="check-label"><input type="checkbox" name="shareLocation" [(ngModel)]="shareLocation" aria-describedby="location-login-help"><span>Allow location for this sign-in</span></label>
+          <p class="help-text" id="location-login-help">Your FCM sharing preference and browser permission still apply.</p>
+        }
         @if (problem()) { <div class="notice error" role="alert">{{problem()}}</div> }
         <button type="submit" class="button button-primary full" [disabled]="form.invalid || busy() || (isLogin && !validDuration())">
           @if (busy()) { <span class="spinner" aria-hidden="true"></span> Working… }

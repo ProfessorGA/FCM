@@ -116,6 +116,7 @@ internal sealed class PersistentSessions(IdentityDbContext db, FcmSessionAccess 
             var session = new IdentitySession
             {
                 AccountId = match.Account.Id, DeviceId = match.Device.Id, PersistentFamilyId = rotating.FamilyId,
+                SkipLocationSharing = true,
                 TokenHash = IdentitySecrets.HashToken(sessionToken), DeviceLabel = match.Device.Label,
                 CreatedAt = now, LastSeenAt = now, ExpiresAt = expiry
             };

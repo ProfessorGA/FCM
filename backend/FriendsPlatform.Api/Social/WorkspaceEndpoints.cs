@@ -10,6 +10,7 @@ internal static class WorkspaceEndpoints
     internal static void Map(RouteGroupBuilder api)
     {
         api.MapGet("/notifications", Notifications);
+        api.MapGet("/notifications/unread", UnreadNotifications);
         api.MapPost("/notifications/{id:guid}/read", ReadNotification);
         api.MapGet("/activity", Activity);
         api.MapGet("/preferences", Preferences);
@@ -35,28 +36,27 @@ internal static class WorkspaceEndpoints
         var notification = await db.Notifications.FirstOrDefaultAsync(n => n.Id == id && n.UserId == user.Identity(), ct);
         if (notification == null)
             return Results.NotFound();
-        notification.ReadAt ??= SocialModule.Now;
+        if (notification.ReadAt is null)
+        {
+            notification.ReadAt = SocialModule.Now;
+            db.Enqueue(notification.UserId, "NotificationRead", notification.ReadAt.Value, referenceId: id);
+        }
         return Results.NoContent();
     }
 
-    private static async Task<IResult> Activity(ClaimsPrincipal user, SocialDbContext db, IdentityDbContext identity,
+    private static async Task<IResult> UnreadNotifications(ClaimsPrincipal user, SocialDbContext db, CancellationToken ct)
+    {
+        var account = user.Identity();
+        return Results.Ok(new { Count = await db.Notifications.CountAsync(n => n.UserId == account && n.ReadAt == null, ct) });
+    }
+
+    private static async Task<IResult> Activity(ClaimsPrincipal user, ActivityTimeline timeline,
         string? before, CancellationToken ct)
     {
         if (!SocialModule.ParseCursor(before, out var timestamp, out var id))
             return SocialModule.Invalid("Invalid activity cursor.");
-        var own = user.Identity();
-        var social = db.Activity.AsNoTracking().Where(a => a.UserId == own);
-        var security = identity.SecurityEvents.AsNoTracking().Where(a => a.AccountId == own);
-        if (!string.IsNullOrEmpty(before))
-        {
-            social = social.Where(a => a.CreatedAt < timestamp || (a.CreatedAt == timestamp && a.Id.CompareTo(id) < 0));
-            security = security.Where(a => a.OccurredAt < timestamp || (a.OccurredAt == timestamp && a.Id.CompareTo(id) < 0));
-        }
-        var events = await social.OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id)
-            .Select(a => new ActivityDto(a.Id, a.Kind, a.CreatedAt)).Take(50).ToArrayAsync(ct);
-        var sessions = await security.OrderByDescending(a => a.OccurredAt).ThenByDescending(a => a.Id)
-            .Select(a => new ActivityDto(a.Id, a.Kind, a.OccurredAt)).Take(50).ToArrayAsync(ct);
-        return Results.Ok(events.Concat(sessions).OrderByDescending(a => a.CreatedAt).ThenByDescending(a => a.Id).Take(50));
+        if (string.IsNullOrEmpty(before)) timestamp = DateTimeOffset.MaxValue;
+        return Results.Ok(await timeline.ReadAsync(user.Identity(), timestamp, id, elevated: false, ct));
     }
 
     private static async Task<IResult> Preferences(ClaimsPrincipal user, SocialDbContext db, CancellationToken ct)
@@ -119,5 +119,4 @@ internal static class WorkspaceEndpoints
 
     private sealed record PreferenceInput(string? Theme, string? TabTitle, string? TabIcon, bool Compact, bool NotificationPreviews);
     private sealed record SupportInput(string? Details);
-    private sealed record ActivityDto(Guid Id, string Kind, DateTimeOffset CreatedAt);
 }

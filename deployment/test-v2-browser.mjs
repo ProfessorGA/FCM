@@ -54,6 +54,7 @@ async function mailLink(email) {
 
 async function signIn(page, user, password) {
   await page.goto(origin + '/login');
+  assert.ok(await page.getByRole('checkbox', { name: 'Allow location for this sign-in' }).isChecked());
   await page.getByLabel('Username', { exact: true }).fill(user);
   await page.getByLabel('Password', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -204,6 +205,8 @@ try {
     const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const phone = await mobile.newPage();
     await signIn(phone, 'fixturealice', fixture.FCM_BROWSER_LEGACY_PASSWORD);
+    await phone.getByRole('link', { name: /^Coin wallet, \d+ coins$/ }).click();
+    await phone.waitForURL(origin + '/app/wallet');
     const nav = phone.getByRole('navigation', { name: 'Quick navigation' });
     await nav.getByRole('link', { name: 'Explore', exact: true }).click();
     await phone.getByRole('heading', { name: 'Explore', exact: true }).waitFor();
@@ -229,6 +232,15 @@ try {
     await phone.getByRole('button', { name: 'Join leaderboard', exact: true }).waitFor();
     await nav.getByRole('link', { name: 'Games', exact: true }).click();
     await phone.getByText('Draw and Guess', { exact: true }).waitFor();
+    const prism = phone.getByRole('article').filter({ has: phone.getByRole('heading', { name: 'Prism Circuit', exact: true }) });
+    await prism.getByRole('button', { name: 'Play solo', exact: true }).click();
+    await phone.getByRole('button', { name: 'Create solo game', exact: true }).click();
+    await phone.getByRole('button', { name: 'Mark ready', exact: true }).click();
+    await phone.getByRole('button', { name: 'Start game', exact: true }).click();
+    const table = phone.getByRole('region', { name: 'Prism Circuit', exact: true });
+    await table.getByRole('button', { name: /^Day lane/i }).waitFor();
+    await table.getByRole('button', { name: /^Night lane/i }).waitFor();
+    await table.getByRole('group', { name: 'Cards in your hand' }).getByRole('button').first().waitFor();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     console.log('Playwright Chromium verified V2 signup, chat access policy, Admin contact review, roadmap, interest-space voting and leaderboard controls.');
     if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
@@ -283,6 +295,9 @@ try {
     await ownerCanvas.waitFor();
 
     const guest = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    await guest.addInitScript(() => {
+      Object.defineProperty(navigator, 'setAppBadge', { value: async count => { window.lastChatBadge = count; } });
+    });
     const guestPage = await guest.newPage();
     await signIn(guestPage, 'fixturefriend', fixture.FCM_BROWSER_LEGACY_PASSWORD);
     await guestPage.waitForURL(url => url.pathname.startsWith('/app'));
@@ -309,6 +324,30 @@ try {
       return ink && ink[0] < 90 && ink[1] < 90 && ink[2] < 120;
     });
     console.log('Playwright Chromium verified an invited friend receiving a keyboard-drawn stroke in real time.');
+    if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
+      const unread = await guest.request.get(api.origin + '/api/v1/conversations/unread?conversationId=' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);
+      assert.equal(unread.status(), 200, await unread.text());
+      const before = await unread.json();
+      await guestPage.waitForFunction(total => window.lastChatBadge === total, before.total);
+      await phone.getByLabel('Scrapbook title', { exact: true }).fill('Studio design for my friend');
+      await phone.locator('.studio-layout').getByRole('button', { name: 'Send to a friend', exact: true }).click();
+      const share = phone.getByRole('dialog', { name: 'Send design to a friend' });
+      await share.getByRole('img', { name: 'Design to send' }).waitFor();
+      const friendPicker = share.getByRole('combobox', { name: 'Friend', exact: true });
+      const options = await friendPicker.locator('option').allTextContents();
+      const friend = options.find(label => label.includes('@fixturefriend'));
+      assert.ok(friend, 'The friend picker must list the invited friend');
+      await friendPicker.selectOption({ label: friend });
+      await share.getByRole('button', { name: 'Send for 10 coins' }).click();
+      await phone.waitForURL(origin + '/app/chats/' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);
+      await guestPage.getByText('New chat message', { exact: true }).waitFor();
+      await guestPage.waitForFunction(total => window.lastChatBadge === total, before.total + 1);
+      await guestPage.getByRole('link', { name: 'Open chat', exact: true }).click();
+      await guestPage.getByRole('region', { name: 'Open conversation' })
+        .getByText('Studio design for my friend', { exact: true }).waitFor();
+      await guestPage.waitForFunction(total => window.lastChatBadge === total, before.total - before.conversationUnread);
+      console.log('Playwright Chromium verified private Studio sharing and app badge changes when a friend receives and reads the message.');
+    }
     await guest.close();
     if (fixture.FCM_BROWSER_TEST_PRESENCE === 'true') await verifyPresence(mobile, phone);
   } finally { await browser.close(); }

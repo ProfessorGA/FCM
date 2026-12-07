@@ -1,60 +1,69 @@
-<section class="wild-table" aria-label="FCM Wild Cards">
+<section class="wild-table" aria-label="Prism Circuit">
   <header class="wild-header">
-    <strong>Round {{ round().round }}</strong>
-    <span>{{ round().target }} Sparks to win</span>
-    @if (round().lastWinner !== null) {
-      <span role="status">{{ playerName(round().lastWinner!) }} earned {{ round().lastAward }} Sparks by emptying their hand.</span>
-    }
+    <strong>Round {{round().round}}</strong>
+    <span class="wild-goal">First to {{round().target}} Sparks</span>
   </header>
+  @if (round().lastWinner !== null && playerName(round().lastWinner!); as winner) {
+    <p class="wild-award" role="status">{{winner}} earned {{round().lastAward}} Sparks.</p>
+  }
   <ul class="wild-roster" aria-label="Cards held and scores">
     @for (player of players(); track player.slot) {
-      <li>
-        <strong>{{ player.nickname }}</strong>
-        <span>{{ player.forfeited ? 'Left' : round().handSizes[player.slot] + ' cards' }} · {{ score()[player.slot] }} Sparks</span>
+      <li [class.wild-turn]="turnSlot() === player.slot && !complete()" [attr.aria-current]="turnSlot() === player.slot && !complete() ? 'true' : null">
+        <strong>{{player.nickname}}</strong>
+        <span>{{player.forfeited ? 'Left' : round().handSizes[player.slot] + ' cards'}}</span>
+        <span class="wild-score">{{score()[player.slot]}} Sparks</span>
       </li>
     }
   </ul>
-  <div class="wild-lanes" role="group" aria-label="Choose a lane">
-    @for (lane of round().lanes; track $index) {
-      <button type="button" class="wild-lane" [class.echo-lane]="round().echoLane === $index"
-        [class.target]="availableLanes().has($index)" [attr.data-suit]="lane.suit"
-        [disabled]="!availableLanes().has($index)" (click)="chooseLane($index)">
-        <span class="wild-lane-name">{{ laneNames[$index] }}</span>
-        <span class="wild-face">{{ cardName(lane.top) }}</span>
-        <span>{{ mark(lane.suit) }} {{ label(lane.suit) }} is active</span>
-      </button>
-    }
-  </div>
-  @if (prismLane() !== null && chosen()?.face === 'prism' && canPlay()) {
-    <div class="wild-suits" role="group" aria-label="Choose the active Prism suit">
-      @for (key of suits; track key) {
-        <button type="button" class="button wild-suit" [attr.data-suit]="key" (click)="suit(key)">{{ mark(key) }} {{ label(key) }}</button>
+  <div class="wild-arena">
+    <div class="wild-lanes" role="group" aria-label="Play lanes and draw pile">
+      @for (lane of round().lanes; track $index) {
+        <button type="button" class="wild-lane" [class.echo-lane]="round().echoLane === $index"
+          [class.target]="availableLanes().has($index)" [attr.data-suit]="lane.suit"
+          [attr.aria-label]="laneNames[$index] + ', ' + cardName(lane.top) + ', ' + label(lane.suit) + ' active'"
+          [disabled]="!availableLanes().has($index)" (click)="chooseLane($index)">
+          <span class="wild-lane-name">{{laneNames[$index]}}</span>
+          @for (card of [lane.top]; track card.id) {
+            <span class="wild-played wild-card-art" [attr.data-suit]="card.suit ?? 'prism'">
+              <span class="wild-corner" aria-hidden="true">{{mark(card.suit)}}</span>
+              <strong>{{face(card)}}</strong>
+            </span>
+          }
+          <span class="wild-active-mark">{{mark(lane.suit)}} {{label(lane.suit)}}</span>
+        </button>
       }
-      <button type="button" class="button button-quiet" (click)="prismLane.set(null)">Cancel</button>
-    </div>
-  }
-  @if (round().hand.length) {
-    <div class="wild-hand-title">
-      <strong>Your hand</strong>
-      @if (canPlay() && round().echoLane !== null) { <span role="status">Echo · Play in the highlighted lane or pass.</span> }
-      @else if (chosen()) { <span role="status">Choose a lane for {{ cardName(chosen()!) }}.</span> }
-    </div>
-    <div class="wild-hand" role="group" aria-label="Cards in your hand">
-      @for (card of round().hand; track card.id) {
-        <button type="button" class="wild-card" [attr.data-suit]="card.suit ?? 'prism'" [attr.aria-label]="cardName(card)"
-          [attr.aria-pressed]="chosen()?.id === card.id" [disabled]="!usable().has(card.id)" (click)="choose(card)">
-          <span class="wild-card-suit" aria-hidden="true">{{ mark(card.suit) }}</span>
-          <span class="wild-face" aria-hidden="true">{{ face(card) }}</span>
-          <span aria-hidden="true">{{ label(card.suit) }}</span>
+      @if (!complete()) {
+        <button type="button" class="wild-draw" [disabled]="!canPlay()" (click)="drawOrPass()">
+          <span class="wild-deck" aria-hidden="true"><span></span><i>✧</i></span>
+          <strong>{{round().echoLane == null ? 'Draw' : 'Pass Echo'}}</strong>
+          <small>{{round().drawCount}} in pile</small>
         </button>
       }
     </div>
-  }
-  @if (!complete()) {
-    <div>
-      <button type="button" class="button" [disabled]="!canPlay()" (click)="drawOrPass()">
-        {{ round().echoLane == null ? 'Draw and end turn' : 'Pass Echo' }}
-      </button>
+    @if (prismLane() !== null && chosen()?.face === 'prism' && canPlay()) {
+      <div class="wild-suits" role="group" aria-label="Choose the active Prism suit">
+        @for (key of suits; track key) {
+          <button type="button" class="button wild-suit" [attr.data-suit]="key" (click)="suit(key)">{{mark(key)}} {{label(key)}}</button>
+        }
+        <button type="button" class="button button-quiet" (click)="prismLane.set(null)">Cancel</button>
+      </div>
+    }
+  </div>
+  @if (round().hand.length) {
+    <div class="wild-hand-title">
+      <strong>Your hand <span class="wild-count">{{round().hand.length}}</span></strong>
+      <span class="wild-instruction" role="status">{{instruction()}}</span>
+    </div>
+    <div class="wild-hand" role="group" aria-label="Cards in your hand">
+      @for (card of round().hand; track card.id) {
+        <button type="button" class="wild-card wild-card-art" [class.wild-usable]="usable().has(card.id)"
+          [attr.data-suit]="card.suit ?? 'prism'" [attr.aria-label]="cardName(card)"
+          [attr.aria-pressed]="chosen()?.id === card.id" [disabled]="!usable().has(card.id)" (click)="choose(card)">
+          <span class="wild-corner" aria-hidden="true">{{mark(card.suit)}}</span>
+          <span class="wild-face" aria-hidden="true">{{face(card)}}</span>
+          <span class="wild-suit-caption" aria-hidden="true">{{label(card.suit)}}</span>
+        </button>
+      }
     </div>
   }
 </section>

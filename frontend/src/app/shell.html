@@ -10,7 +10,8 @@
         @let chats = link.path === '/app/chats';
         <a [routerLink]="link.path" routerLinkActive #activeLink="routerLinkActive" [routerLinkActiveOptions]="{ exact: link.exact ?? false }"
           [class.active]="activeLink.isActive || (chats && onGroupTab())" [attr.aria-current]="activeLink.isActive || (chats && onGroupTab()) ? 'page' : null"
-          [attr.aria-label]="chats ? chatsLabel() : null" (click)="expanded.set(false)">
+          [attr.aria-label]="chats ? chatsLabel() : null" (click)="expanded.set(false)"
+          (pointerenter)="chats && chatPreload.warm()" (focus)="chats && chatPreload.warm()">
           <lucide-icon [img]="link.icon" [size]="19" /> <span class="navigation-text">{{link.label}}</span>
           @if (chats && realtime.unreadChats().total; as unread) { <span class="chat-count nav-chat-count" aria-hidden="true">{{unread > 99 ? '99+' : unread}}</span> }
         </a>
@@ -50,12 +51,15 @@
           <lucide-icon [img]="icons.LockKeyhole" [size]="15" /> <span>{{remaining()}}</span>
         </button>
         @if (mode() === 'main' || mode() === 'demo') {
-          <a class="icon-button" [routerLink]="mode() === 'main' ? '/app/wallet' : '/demo/wallet'" aria-label="Coin wallet">
-            <lucide-icon [img]="icons.Coins" [size]="20" />
+          <a class="button wallet-badge" [routerLink]="mode() === 'main' ? '/app/wallet' : '/demo/wallet'"
+            [attr.aria-label]="balance() ? 'Coin wallet, ' + balance()?.balance + ' coins' : 'Coin wallet'">
+            <lucide-icon [img]="icons.Coins" [size]="18" aria-hidden="true" />
+            <span>{{ balance() ? (balance()?.balance | number) : '–' }}</span>
           </a>
         }
         @if (mode() === 'main') {
-          <a class="icon-button notification-link mobile-chat-link" routerLink="/app/chats" [attr.aria-label]="chatsLabel()">
+          <a class="icon-button notification-link mobile-chat-link" routerLink="/app/chats" [attr.aria-label]="chatsLabel()"
+            (focus)="chatPreload.warm()">
             <lucide-icon [img]="icons.MessageCircle" [size]="20" />
             @if (realtime.unreadChats().total; as unread) { <span class="unread-badge" aria-hidden="true">{{unread > 99 ? '99+' : unread}}</span> }
           </a>
@@ -118,7 +122,10 @@
     @if (mode() === 'main') {
       <nav class="mobile-tabs" aria-label="Quick navigation">
         <a routerLink="/app" [attr.aria-current]="isCurrentSection('/app') ? 'page' : null">Home</a>
-        <a routerLink="/app/chats" [attr.aria-current]="isCurrentSection('/app/chats') ? 'page' : null" [attr.aria-label]="chatsLabel()">Chats</a>
+        <a routerLink="/app/chats" [attr.aria-current]="isCurrentSection('/app/chats') ? 'page' : null" [attr.aria-label]="chatsLabel()"
+          (focus)="chatPreload.warm()">Chats
+          @if (realtime.unreadChats().total; as unread) { <span class="chat-count" aria-hidden="true">{{unread > 99 ? '99+' : unread}}</span> }
+        </a>
         <a routerLink="/app/games" [attr.aria-current]="isCurrentSection('/app/games') ? 'page' : null">Games</a>
         <a routerLink="/app/explore" [attr.aria-current]="isCurrentSection('/app/explore') ? 'page' : null">Explore</a>
         <a routerLink="/app/profile" [attr.aria-current]="isCurrentSection('/app/profile') ? 'page' : null">Profile</a>

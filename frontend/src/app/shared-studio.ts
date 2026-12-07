@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
 import { Api, errorMessage } from './core';
 import { Realtime } from './realtime';
+import { StudioShare } from './studio-share';
 
 interface Person { id: string; displayName: string; username: string }
 interface BoardSummary { id: string; title: string; peer: Person | null; invited: boolean }
@@ -14,7 +15,7 @@ interface Draft { operationId: string; ink: Ink }
 interface Board { id: string; title: string; invited: boolean; readOnly: boolean; own: boolean; next: number | null; strokes: Stroke[] }
 
 @Component({
-  selector: 'fcm-shared-studio', imports: [FormsModule], templateUrl: './shared-studio.html',
+  selector: 'fcm-shared-studio', imports: [FormsModule, StudioShare], templateUrl: './shared-studio.html',
   styles: `
     :host { display: block; margin-top: 16px; }
     .shared-layout { align-items: start; }

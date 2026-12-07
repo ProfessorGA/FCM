@@ -33,7 +33,10 @@ interface Privacy { version: string; essential: boolean; analyticsAccepted: bool
 interface Device { id: string; label: string; createdAt: string; isCurrent: boolean }
 interface ActiveSession extends Device { lastSeenAt: string; expiresAt: string }
 interface SecurityEvent { id: string; kind: string; occurredAt: string }
-interface ActivityEvent { id: string; kind: string; createdAt: string }
+interface ActivityEvent {
+  id: string; kind: string; title: string; createdAt: string;
+  accountName?: string | null; actorName?: string | null; contextName?: string | null; amount?: number | null;
+}
 interface Notification extends ActivityEvent { readAt: string | null; referenceId: string | null }
 interface Transfer { token: string; expiresAt: string }
 interface GroupInvite { id: string; conversationId: string; title: string; expiresAt: string }
@@ -124,9 +127,10 @@ export class Workspace {
     effect(() => {
       const event = this.realtime.event();
       if (event?.name === 'NotificationCreated') {
-        if (this.page === 'notifications') void this.loadNotifications().catch(() => undefined);
         if (this.page === 'friends' || this.page === 'overview') void this.loadFriends().catch(() => undefined);
       }
+      if (this.page === 'notifications' && (event?.name === 'NotificationCreated' || event?.name === 'NotificationRead'))
+        void this.loadNotifications().catch(() => undefined);
     });
     const initial = this.session.preferences();
     if (initial) this.preferences.set(initial);
@@ -371,7 +375,7 @@ export class Workspace {
   async markRead(notification: Notification) {
     await this.run(async () => {
       await this.api.post('/notifications/' + notification.id + '/read');
-      await this.loadNotifications();
+      await Promise.all([this.loadNotifications(), this.realtime.refreshUnreadNotifications()]);
     });
   }
 
@@ -418,7 +422,6 @@ export class Workspace {
       this.api.get<Notification[]>('/notifications'), this.api.get<GroupInvite[]>('/groups/invitations'),
     ]);
     this.notifications.set(notifications);
-    this.realtime.setUnreadNotifications(notifications);
     this.groupInvites.set(groupInvites);
   }
 

@@ -23,7 +23,8 @@ internal static class LocationPreferenceEndpoints
         {
             Enabled = a.ShareSignInLocation,
             Consented = a.SignInLocationConsentAt != null,
-            CanRecord = db.Sessions.Any(s => s.Id == sessionId && s.CreatedAt >= minimum && s.SignInLocationCiphertext == null)
+            CanRecord = db.Sessions.Any(s => s.Id == sessionId && !s.SkipLocationSharing &&
+                s.CreatedAt >= minimum && s.SignInLocationCiphertext == null)
         }).SingleAsync(ct);
         return Results.Ok(preference);
     }
@@ -58,10 +59,11 @@ internal static class LocationPreferenceEndpoints
             return Results.Problem(statusCode: 400, title: "The browser reported invalid coordinates.");
         var minimum = now.AddMinutes(-5);
         var changed = await db.Sessions.Where(s => s.Id == sessionId && s.AccountId == id &&
-                s.CreatedAt >= minimum && s.ExpiresAt > now && s.RevokedAt == null && s.SignInLocationCiphertext == null &&
+                s.CreatedAt >= minimum && s.ExpiresAt > now && s.RevokedAt == null &&
+                !s.SkipLocationSharing && s.SignInLocationCiphertext == null &&
                 db.Accounts.Any(a => a.Id == id && a.ShareSignInLocation && a.SignInLocationConsentAt != null))
             .ExecuteUpdateAsync(update => update.SetProperty(s => s.SignInLocationCiphertext, protectedLocation), ct);
         return changed == 1 ? Results.NoContent() :
-            Results.Problem(statusCode: 409, title: "Location has already been recorded, consent is unavailable, or the sign-in is no longer recent.");
+            Results.Problem(statusCode: 409, title: "Location cannot be added to this sign-in.");
     }
 }

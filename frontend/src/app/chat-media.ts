@@ -1,13 +1,10 @@
 import { Component, DestroyRef, effect, ElementRef, inject, input, output, signal, untracked, viewChild } from '@angular/core';
-import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
-import { Api, errorMessage } from './core';
+import { errorMessage } from './core';
 import { maximumPhotoInput, preparePhoto } from './prepare-photo';
+import { AttachmentLease, attachmentPriceChanged, ChatAttachments, MediaKind, mediaLimits } from './chat-attachments';
 
-type MediaKind = 'photo' | 'audio' | 'video';
 interface Draft { kind: MediaKind; data: Blob; url: string; id: string; version: string; coins: number }
-interface Reservation { uploadId: string; committed: boolean }
-const limit: Record<MediaKind, number> = { photo: 1_000_000, audio: 2_000_000, video: 10_000_000 };
 
 @Component({
   selector: 'fcm-chat-media',
@@ -15,7 +12,7 @@ const limit: Record<MediaKind, number> = { photo: 1_000_000, audio: 2_000_000, v
   templateUrl: './chat-media.html',
 })
 export class ChatMedia {
-  private readonly api = inject(Api);
+  private readonly attachments = inject(ChatAttachments);
   readonly conversation = input.required<string>();
   readonly sent = output<void>();
   readonly capabilities = signal<{ enabled: boolean; retentionHours: number } | null>(null);
@@ -31,7 +28,7 @@ export class ChatMedia {
   readonly canRecord = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
   caption = '';
   facing: 'user' | 'environment' = 'user';
-  private reservation?: { id: string; path: string; caption: string };
+  private reservation?: AttachmentLease & { caption: string };
   private stream?: MediaStream;
   private recorder?: MediaRecorder;
   private audioContext?: AudioContext;
@@ -41,7 +38,7 @@ export class ChatMedia {
   private generation = 0;
 
   constructor() {
-    void this.api.get<{ enabled: boolean; retentionHours: number }>('/chat/attachments')
+    void this.attachments.capabilities()
       .then(features => this.capabilities.set(features), () => undefined);
     effect(() => {
       const camera = this.camera();
@@ -77,6 +74,23 @@ export class ChatMedia {
     } finally { if (generation === this.generation) this.busy.set(false); }
   }
 
+  async mediaFile(input: HTMLInputElement, kind: 'audio' | 'video') {
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file || this.busy()) return;
+    if (!file.size || file.size > mediaLimits[kind]) {
+      this.problem.set('Choose an ' + kind + ' file up to ' + mediaLimits[kind] / 1_000_000 + ' MB.');
+      return;
+    }
+    const generation = this.generation;
+    this.busy.set(true);
+    this.problem.set('');
+    try { await this.preview(kind, file, generation); }
+    catch (error) {
+      if (generation === this.generation) this.problem.set(errorMessage(error, 'The file could not be prepared.'));
+    } finally { if (generation === this.generation) this.busy.set(false); }
+  }
+
   async start(kind: 'audio' | 'video') {
     if (!this.canRecord || this.busy() || this.recording()) return;
     const generation = this.generation;
@@ -101,7 +115,7 @@ export class ChatMedia {
       let exceeded = false;
       recorder.ondataavailable = event => {
         total += event.data.size;
-        if (total > limit[kind]) { exceeded = true; this.stop(); }
+        if (total > mediaLimits[kind]) { exceeded = true; this.stop(); }
         else if (!exceeded && event.data.size) parts.push(event.data);
       };
       recorder.onerror = () => { exceeded = true; this.stop(); };
@@ -167,7 +181,7 @@ export class ChatMedia {
   }
 
   private async preview(kind: MediaKind, data: Blob, generation: number) {
-    const quote = await this.api.post<{ version: string; coins: number }>('/wallet/quote', { feature: kind });
+    const quote = await this.attachments.quote(kind);
     if (generation !== this.generation) return;
     this.releasePreview();
     this.draft.set({ kind, data, url: URL.createObjectURL(data), id: crypto.randomUUID(), ...quote });
@@ -178,7 +192,7 @@ export class ChatMedia {
     if (!draft || this.busy()) return;
     const generation = this.generation;
     const caption = this.caption.trim();
-    const path = '/conversations/' + this.conversation() + '/attachments';
+    const conversation = this.conversation();
     this.busy.set(true);
     this.problem.set('');
     try {
@@ -187,12 +201,12 @@ export class ChatMedia {
         draft = { ...draft, id: crypto.randomUUID() };
         this.draft.set(draft);
       }
-      const upload = await this.api.post<Reservation>(path, {
+      const upload = await this.attachments.reserve(conversation, {
         kind: draft.kind, bytes: draft.data.size, caption, operationId: draft.id, quoteVersion: draft.version,
       });
-      if (generation !== this.generation) return;
-      this.reservation = { id: upload.uploadId, path, caption };
-      if (!upload.committed) await this.api.put(path + '/' + upload.uploadId, draft.data);
+      if (generation !== this.generation) { this.attachments.cancel(upload); return; }
+      this.reservation = { ...upload, caption };
+      await this.attachments.commit(upload, draft.data);
       if (generation !== this.generation) return;
       this.reservation = undefined;
       this.reset();
@@ -200,7 +214,7 @@ export class ChatMedia {
       this.sent.emit();
     } catch (error) {
       if (generation !== this.generation) return;
-      if (error instanceof HttpErrorResponse && error.status === 409 && error.error?.detail?.includes('price changed')) {
+      if (attachmentPriceChanged(error)) {
         this.cancelUpload();
         await this.preview(draft.kind, draft.data, generation).catch(() => undefined);
       }
@@ -228,7 +242,7 @@ export class ChatMedia {
   private cancelUpload() {
     const reservation = this.reservation;
     this.reservation = undefined;
-    if (reservation) void this.api.delete(reservation.path + '/' + reservation.id).catch(() => undefined);
+    if (reservation) this.attachments.cancel(reservation);
   }
 
   private endStream() {

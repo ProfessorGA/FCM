@@ -147,14 +147,14 @@ internal static class OperationsEndpoints
         return Results.NoContent();
     }
 
-    private static async Task<IResult> Settings(SocialDbContext db, CancellationToken ct)
+    private static async Task<IResult> Settings(SocialDbContext db, ChatMediaPolicy media, CancellationToken ct)
     {
         var settings = await db.PlatformPolicies.AsNoTracking().SingleOrDefaultAsync(ct) ?? new PlatformPolicy();
-        return Results.Ok(new { settings.DefaultGroupRetentionHours, settings.GuestAnalyticsEnabled, settings.UpdatedAt });
+        return Results.Ok(SettingsView(settings, media));
     }
 
     private static async Task<IResult> ChangeSettings(ClaimsPrincipal actor, SocialDbContext db, SocialProtection protection,
-        SettingsInput input, CancellationToken ct)
+        ChatMediaPolicy media, SettingsInput input, CancellationToken ct)
     {
         var reason = (input.Reason ?? "").Trim();
         if (!ValidReason(reason) || !ValidRetention(input.DefaultGroupRetentionHours))
@@ -169,26 +169,35 @@ internal static class OperationsEndpoints
         var now = SocialModule.Now;
         settings.DefaultGroupRetentionHours = input.DefaultGroupRetentionHours;
         settings.GuestAnalyticsEnabled = input.GuestAnalyticsEnabled;
+        if (input.ChatUploadsPaused is bool pause) settings.ChatUploadsPaused = pause;
         settings.UpdatedAt = now;
         await Record(db, protection, actor, "settings.updated", null,
-            $"Group default: {input.DefaultGroupRetentionHours?.ToString() ?? "saved"}; guest analytics: {input.GuestAnalyticsEnabled}. {reason}", now, ct);
-        return Results.Ok(new { settings.DefaultGroupRetentionHours, settings.GuestAnalyticsEnabled, settings.UpdatedAt });
+            $"Group default: {input.DefaultGroupRetentionHours?.ToString() ?? "saved"}. Guest analytics: {input.GuestAnalyticsEnabled}. Chat uploads paused: {settings.ChatUploadsPaused}. {reason}", now, ct);
+        return Results.Ok(SettingsView(settings, media));
     }
 
-    private static async Task<IResult> Audit(SocialDbContext db, SocialProtection protection, long? before, CancellationToken ct)
+    private static object SettingsView(PlatformPolicy settings, ChatMediaPolicy media) => new
+    {
+        settings.DefaultGroupRetentionHours, settings.GuestAnalyticsEnabled, settings.ChatUploadsPaused,
+        ChatUploadStorageConfigured = media.Enabled, settings.UpdatedAt
+    };
+
+    private static async Task<IResult> Audit(SocialDbContext db, SocialProtection protection, ActivityTimeline timeline,
+        long? before, CancellationToken ct)
     {
         var query = db.PlatformAudit.AsNoTracking().AsQueryable();
         if (before is long cursor)
             query = query.Where(e => e.Sequence < cursor);
         var scanned = await query.OrderByDescending(e => e.Sequence).Take(51).ToArrayAsync(ct);
         var page = scanned.Take(50).ToArray();
+        var names = await timeline.NamesAsync(page.Select(entry => entry.ActorId), Guid.Empty, elevated: true, ct);
         var integrity = scanned.Select((e, index) => e.Hash == protection.AuditHash(e)
             && (index + 1 < scanned.Length ? e.PreviousHash == scanned[index + 1].Hash : e.Sequence != 1 || e.PreviousHash.Length == 0)).All(x => x);
         return Results.Ok(new
         {
             Integrity = integrity,
             Items = page.Select(e => new { e.Sequence, e.Action, e.TargetId, e.ActorId, e.SessionId, e.CreatedAt,
-                Reason = protection.Decrypt(e.EncryptedDetail, Guid.Empty), e.PreviousHash, e.Hash }),
+                ActorName = names.GetValueOrDefault(e.ActorId), Reason = protection.Decrypt(e.EncryptedDetail, Guid.Empty), e.PreviousHash, e.Hash }),
             NextCursor = scanned.Length > 50 ? (long?)page[^1].Sequence : null
         });
     }
@@ -222,5 +231,6 @@ internal static class OperationsEndpoints
 
     private sealed record GroupInput(string? Action, int? RetentionHours, string? Reason);
     private sealed record MemberInput(string? Action, string? Reason);
-    private sealed record SettingsInput(int? DefaultGroupRetentionHours, bool GuestAnalyticsEnabled, string? Reason);
+    private sealed record SettingsInput(int? DefaultGroupRetentionHours, bool GuestAnalyticsEnabled, string? Reason,
+        bool? ChatUploadsPaused = null);
 }

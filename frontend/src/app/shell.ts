@@ -1,4 +1,5 @@
-import { Component, computed, effect, HostListener, inject, signal } from '@angular/core';
+import { afterNextRender, Component, computed, effect, HostListener, inject, signal } from '@angular/core';
+import { DecimalPipe } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import {
@@ -11,6 +12,8 @@ import { Pwa } from './pwa';
 import { Realtime } from './realtime';
 import { LocationPreference } from './location-preference';
 import { AvatarFrame, WalletCosmetics } from './wallet-cosmetics';
+import { WalletBalance } from './wallet-balance';
+import { ChatPreload } from './chat-preload';
 
 const mainNavigation = [
   { label: 'Overview', path: '/app', icon: LayoutGrid, exact: true },
@@ -63,7 +66,7 @@ function adminNav(mode: Mode) {
 
 @Component({
   selector: 'fcm-shell',
-  imports: [FormsModule, RouterLink, RouterLinkActive, RouterOutlet, LucideAngularModule, LocationPreference, AvatarFrame],
+  imports: [DecimalPipe, FormsModule, RouterLink, RouterLinkActive, RouterOutlet, LucideAngularModule, LocationPreference, AvatarFrame],
   templateUrl: './shell.html',
 })
 export class Shell {
@@ -73,6 +76,8 @@ export class Shell {
   readonly session = inject(SessionStore);
   readonly realtime = inject(Realtime);
   readonly cosmetics = inject(WalletCosmetics);
+  readonly balance = inject(WalletBalance).value;
+  readonly chatPreload = inject(ChatPreload);
   readonly mode = computed(() => this.session.current()?.mode ?? 'main');
   readonly links = computed(() => {
     const mode = this.mode();
@@ -103,6 +108,9 @@ export class Shell {
     if (this.mode() === 'main') {
       void this.realtime.refreshUnreadNotifications().catch(() => undefined);
       void this.realtime.refreshUnreadChats().catch(() => undefined);
+      afterNextRender(() => {
+        if (!this.router.url.startsWith('/app/chats') && !this.router.url.startsWith('/app/groups')) this.chatPreload.warm();
+      });
     }
     this.recordWalletOpen();
     effect(onCleanup => {

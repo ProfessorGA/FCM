@@ -76,6 +76,7 @@ def verify_manual_review(api, origin, legacy_pending, friend, admin, password, f
                                           "compact": False, "notificationPreviews": False})
     assert member.get("/preferences")["theme"] == "light"
     assert member.get("/wallet")["balance"] == 0
+    assert member.get("/wallet/balance")["balance"] == 0
     member.get("/explore/posts")
     member.get("/planner/events")
     member.get("/studio/boards")
@@ -87,6 +88,14 @@ def verify_manual_review(api, origin, legacy_pending, friend, admin, password, f
     path = f"/conversations/{thread['id']}/messages"
     message = member.post(path, {"body": "Pending member can chat", "clientOperationId": str(uuid4())}, 201)[1]
     assert friend.get(path)["items"][0]["id"] == message["id"]
+    unread = f"/conversations/unread?messageId={message['id']}"
+    assert friend.get(unread)["messageUnread"]
+    assert not member.get(unread)["messageUnread"]
+    friend.post(f"/conversations/{thread['id']}/read", {"throughMessageId": message["id"]}, 204)
+    assert not friend.get(unread)["messageUnread"]
+    activity = next(row for row in member.get("/activity") if row["kind"] == "chat-message-sent")
+    assert activity["title"] == "Sent a message" and activity["accountName"] == "Manual review fixture"
+    assert activity["contextName"] == friend.get("/users/me")["displayName"]
     assert member.get("/wallet")["freeMessages"] == 9
     assert member.post("/wallet/claim", {}, 200)[1]["balance"] == 10
     game = member.post("/rooms", {"gameId": "tic-tac-toe"}, 201)[1]
@@ -111,6 +120,9 @@ def verify_manual_review(api, origin, legacy_pending, friend, admin, password, f
     assert approved["status"] == "approved" and approved["sessionId"] == session["sessionId"]
     assert not member.get("/auth/account-status")["emailVerified"]
     assert member.get("/wallet")["balance"] == 500
+    assert member.get("/wallet/balance")["balance"] == 500
+    assert int(sql(f'''SELECT count(*) FROM social.delivery_outbox
+                      WHERE "UserId" = '{user_id}' AND "Kind" = 'WalletChanged' ''')) > 0
 
     for status in ("rejected", "suspended", "archived"):
         admin.request("PATCH", decision, {"status": status, "reason": "Isolated moderation fixture"})
@@ -258,6 +270,11 @@ def run(args, scratch):
             assert any(row["id"] == invitation["id"] for row in friend.get("/rooms/invitations"))
             assert len([row for row in friend.get("/notifications") if row["kind"] == "game-invitation"
                         and row["referenceId"] == invitation["id"]]) == 1
+            inbox = next(row for row in friend.get("/notifications") if row["kind"] == "game-invitation"
+                         and row["referenceId"] == invitation["id"])
+            unread_before = friend.get("/notifications/unread")["count"]
+            friend.post(f"/notifications/{inbox['id']}/read", {}, 204)
+            assert friend.get("/notifications/unread")["count"] == unread_before - 1
             assert sql(f'''SELECT count(*) FROM social.push_outbox WHERE "Category" = 'game-invite'
                             AND "GameInvitationId" = '{invite_id}' AND "UserId" = '{UUID(friend_id)}' ''') == "1"
             assert sql(f'''SELECT count(*) FROM social.delivery_outbox WHERE "Kind" = 'GameInvitationReceived'

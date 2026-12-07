@@ -136,7 +136,15 @@
     @case ('activity') {
       <section class="card divider-list" aria-label="Recent activity">
         @for (item of activity(); track item.id) {
-          <div class="list-row"><span class="feature-icon mint"><lucide-icon [img]="icons.Activity" [size]="19" /></span><div class="grow"><strong>{{readable(item.kind)}}</strong><p>{{item.createdAt | date:'medium'}}</p></div></div>
+          <div class="list-row">
+            <span class="feature-icon mint"><lucide-icon [img]="icons.Activity" [size]="19" /></span>
+            <div class="grow"><strong>{{item.title || readable(item.kind)}}</strong>
+              <p>{{item.createdAt | date:'medium'}} @if (item.accountName) { · {{item.accountName}} }</p>
+              @if (item.contextName) { <p>{{item.contextName}}</p> }
+              @if (item.actorName) { <p>By {{item.actorName}}</p> }
+              @if (item.amount != null) { <p>{{item.amount}} coins</p> }
+            </div>
+          </div>
         } @empty { <p class="muted">No recent activity.</p> }
       </section>
     }

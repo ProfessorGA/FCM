@@ -2,6 +2,7 @@ import { AfterViewInit, Component, ElementRef, inject, signal, viewChild } from 
 import { FormsModule } from '@angular/forms';
 import { SessionStore } from './core';
 import { SharedStudio } from './shared-studio';
+import { StudioShare } from './studio-share';
 
 type DesignKind = 'Drawing' | 'Sticker' | 'Avatar' | 'Greeting card' | 'Meme';
 interface SavedDesign { id: string; name: string; image: string }
@@ -9,7 +10,7 @@ const stockColors = ['#272340', '#53d1be', '#e9bc65', '#f08b9a', '#a68cec', '#eb
 
 @Component({
   selector: 'fcm-creative-studio',
-  imports: [FormsModule, SharedStudio],
+  imports: [FormsModule, SharedStudio, StudioShare],
   template: `
     <header class="page-head"><h1>Creative Studio</h1><p>Draw or design something, then save a copy on this device.</p></header>
     <div class="grid-two studio-layout">
@@ -18,6 +19,7 @@ const stockColors = ['#272340', '#53d1be', '#e9bc65', '#f08b9a', '#a68cec', '#eb
         <canvas #surface width="680" height="510" aria-label="Drawing canvas" (pointerdown)="begin($event)"
           (pointermove)="draw($event)" (pointerup)="finish()" (pointercancel)="finish()" (lostpointercapture)="finish()"></canvas>
         <div class="row"><button type="button" class="button button-primary" (click)="download()">Download PNG</button>
+          <fcm-studio-share [source]="surface" [title]="name" />
           <button type="button" class="button" (click)="save()">Save to scrapbook</button>
           <button type="button" class="button button-quiet" (click)="reset()">Reset canvas</button>
         </div>

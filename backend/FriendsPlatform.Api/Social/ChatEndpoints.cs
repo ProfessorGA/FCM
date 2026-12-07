@@ -87,20 +87,34 @@ internal static class ChatEndpoints
             && message.CreatedAt >= member.JoinedAt && (member.ReadThrough == null || message.CreatedAt > member.ReadThrough)
         select message;
 
-    private static async Task<IResult> Unread(ClaimsPrincipal user, SocialDbContext db, Guid? conversationId, CancellationToken ct)
+    private static async Task<IResult> Unread(ClaimsPrincipal user, SocialDbContext db, Guid? conversationId, Guid? messageId,
+        bool? includeExpiry, CancellationToken ct)
     {
-        var unread = UnreadMessages(db, user.Identity(), SocialModule.Now);
+        var now = SocialModule.Now;
+        var unread = UnreadMessages(db, user.Identity(), now);
         var totals = await (from message in unread
             join room in db.Conversations.AsNoTracking() on message.ConversationId equals room.Id
             group message by room.Kind into chats
-            select new { Kind = chats.Key, Count = chats.Count() }).ToDictionaryAsync(row => row.Kind, row => row.Count, ct);
-        var total = totals.Values.Sum();
-        var direct = totals.GetValueOrDefault("direct");
-        var group = totals.GetValueOrDefault("group");
-        return conversationId is Guid conversation ? Results.Ok(new
+            select new
+            {
+                Kind = chats.Key,
+                Count = chats.Count(),
+                NextExpiry = chats.Min(message => message.ExpiresAt),
+                InConversation = chats.Count(message => message.ConversationId == conversationId),
+                MatchesMessage = chats.Count(message => message.Id == messageId)
+            }).ToArrayAsync(ct);
+        var nextExpiry = totals.Min(row => row.NextExpiry);
+        var result = new Dictionary<string, object>
         {
-            total, direct, group, conversationUnread = await unread.CountAsync(message => message.ConversationId == conversation, ct)
-        }) : Results.Ok(new { total, direct, group });
+            ["total"] = totals.Sum(row => row.Count),
+            ["direct"] = totals.FirstOrDefault(row => row.Kind == "direct")?.Count ?? 0,
+            ["group"] = totals.FirstOrDefault(row => row.Kind == "group")?.Count ?? 0
+        };
+        if (conversationId.HasValue) result["conversationUnread"] = totals.Sum(row => row.InConversation);
+        if (messageId.HasValue) result["messageUnread"] = totals.Any(row => row.MatchesMessage > 0);
+        if (includeExpiry == true && nextExpiry is DateTimeOffset expires)
+            result["refreshInSeconds"] = Math.Ceiling((expires - now).TotalSeconds);
+        return Results.Ok(result);
     }
 
     private static async Task<IResult> CreateDirect(
@@ -212,7 +226,8 @@ internal static class ChatEndpoints
         message.Body = protection.Encrypt(body, message.Id);
         db.Messages.Add(message);
         room.LastMessageAt = now;
-        await Broadcast(db, id, "MessageCreated", now, ct);
+        db.Track(own, "chat-message-sent", now, conversationId: id);
+        await Broadcast(db, id, "MessageCreated", now, ct, message.Id, own);
         await QueueChatPush(db, id, own, now, ct);
         var people = await FriendEndpoints.People(identity, [own], ct);
         return Results.Created($"/api/v1/conversations/{id}/messages", Format(message, people, [], own, false, false, protection));
@@ -251,6 +266,7 @@ internal static class ChatEndpoints
         db.MessageEdits.Add(edit);
         message.Body = protection.Encrypt(body, id);
         message.EditedAt = now;
+        db.Track(own, "chat-message-edited", now, conversationId: message.ConversationId);
         await Broadcast(db, message.ConversationId, "MessageUpdated", now, ct);
         return Results.NoContent();
     }
@@ -270,6 +286,7 @@ internal static class ChatEndpoints
             var now = SocialModule.Now;
             message.Body = [];
             message.DeletedAt = now;
+            db.Track(own, "chat-message-deleted", now, conversationId: message.ConversationId);
             await db.ChatAttachments.Where(data => data.MessageId == id).ExecuteDeleteAsync(ct);
             await db.MessageEdits.Where(e => e.MessageId == id).ExecuteDeleteAsync(ct);
             await db.Reactions.Where(r => r.MessageId == id).ExecuteDeleteAsync(ct);
@@ -368,10 +385,11 @@ internal static class ChatEndpoints
     internal static Guid DirectPeer(Conversation room, Guid own) =>
         (room.DirectLeftId == own ? room.DirectRightId : room.DirectLeftId) ?? Guid.Empty;
 
-    internal static async Task Broadcast(SocialDbContext db, Guid conversation, string kind, DateTimeOffset now, CancellationToken ct)
+    internal static async Task Broadcast(SocialDbContext db, Guid conversation, string kind, DateTimeOffset now, CancellationToken ct,
+        Guid? referenceId = null, Guid? senderId = null)
     {
         foreach (var member in await db.ActiveMembers(conversation).Select(m => m.UserId).ToArrayAsync(ct))
-            db.Enqueue(member, kind, now, conversation);
+            db.Enqueue(member, kind, now, conversation, member == senderId ? null : referenceId);
     }
 
     internal static async Task QueueChatPush(SocialDbContext db, Guid conversation, Guid sender, DateTimeOffset now, CancellationToken ct)
@@ -445,7 +463,7 @@ internal static class ChatEndpoints
         db.Members.Add(Member(room.Id, own, "owner", now));
         foreach (var id in invited)
             AddGroupInvite(db, room.Id, own, id, now);
-        db.Track(own, "group-created", now);
+        db.Track(own, "group-created", now, conversationId: room.Id);
         return Results.Created($"/api/v1/groups/{room.Id}", new { room.Id });
     }
 

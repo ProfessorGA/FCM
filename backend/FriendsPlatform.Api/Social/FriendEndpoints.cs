@@ -93,7 +93,7 @@ internal static class FriendEndpoints
         db.Requests.Add(request);
         db.Notify(other, "friend-request", request.Id, now);
         db.Enqueue(other, "NotificationCreated", now);
-        db.Track(own, "friend-request-sent", now);
+        db.Track(own, "friend-request-sent", now, peerId: other);
         return Results.Created($"/api/v1/friends/requests/{request.Id}", new { request.Id });
     }
 
@@ -125,7 +125,9 @@ internal static class FriendEndpoints
         }
 
         request.ResolvedAt = now;
-        db.Enqueue(request.FromId == own ? request.ToId : request.FromId, "NotificationCreated", now);
+        var peer = request.FromId == own ? request.ToId : request.FromId;
+        db.Track(own, "friend-request-" + request.Status, now, peerId: peer);
+        db.Enqueue(peer, "NotificationCreated", now);
         return Results.NoContent();
     }
 
@@ -134,7 +136,10 @@ internal static class FriendEndpoints
         var (left, right) = SocialModule.Pair(user.Identity(), id);
         var friendship = await db.Friendships.FindAsync([left, right], ct);
         if (friendship is not null)
+        {
             db.Friendships.Remove(friendship);
+            db.Track(user.Identity(), "friend-removed", SocialModule.Now, peerId: id);
+        }
         return Results.NoContent();
     }
 
@@ -149,6 +154,7 @@ internal static class FriendEndpoints
 
         var now = SocialModule.Now;
         db.Blocks.Add(new UserBlock { OwnerId = own, BlockedId = id, CreatedAt = now });
+        db.Track(own, "account-blocked", now, peerId: id);
         var (left, right) = SocialModule.Pair(own, id);
         var friendship = await db.Friendships.FindAsync([left, right], ct);
         if (friendship is not null)
@@ -167,7 +173,10 @@ internal static class FriendEndpoints
     {
         var block = await db.Blocks.FindAsync([user.Identity(), id], ct);
         if (block is not null)
+        {
             db.Blocks.Remove(block);
+            db.Track(user.Identity(), "account-unblocked", SocialModule.Now, peerId: id);
+        }
         return Results.NoContent();
     }
 

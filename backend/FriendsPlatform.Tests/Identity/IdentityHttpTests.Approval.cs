@@ -153,6 +153,13 @@ public sealed partial class IdentityHttpTests
         await Request(member, location, HttpMethod.Post, position, HttpStatusCode.Conflict);
         await Request(member, location, HttpMethod.Put, new { enabled = true, consent = false }, HttpStatusCode.BadRequest);
         await Request(member, location, HttpMethod.Put, new { enabled = true, consent = true }, HttpStatusCode.NoContent);
+        using var withoutLocation = Browser();
+        await Request(withoutLocation, "/auth/login", HttpMethod.Post,
+            new { username, password, durationMinutes = 15, shareLocation = false });
+        var skipped = await Request(withoutLocation, location);
+        Assert.True(skipped.GetProperty("consented").GetBoolean());
+        Assert.False(skipped.GetProperty("canRecord").GetBoolean());
+        await Request(withoutLocation, location, HttpMethod.Post, position, HttpStatusCode.Conflict);
         await Request(member, location, HttpMethod.Post, position, HttpStatusCode.NoContent);
         await Request(member, location, HttpMethod.Post, position, HttpStatusCode.Conflict);
         await Request(member, location, HttpMethod.Put, new { enabled = false, consent = false }, HttpStatusCode.NoContent);

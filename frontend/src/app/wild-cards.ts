@@ -31,6 +31,7 @@ export class WildCards {
   readonly round = input.required<WildCardsPosition>();
   readonly canPlay = input.required<boolean>();
   readonly complete = input.required<boolean>();
+  readonly turnSlot = input<number | null>(null);
   readonly players = input.required<{ slot: number; nickname: string; forfeited: boolean }[]>();
   readonly score = input.required<number[]>();
   readonly commitMove = output<GameBoardAction>();
@@ -44,6 +45,14 @@ export class WildCards {
   readonly availableLanes = computed(() =>
     new Set(this.options().filter(option => option.cardId === this.chosen()?.id).map(option => option.lane))
   );
+  readonly instruction = computed(() => {
+    if (this.complete()) return 'Match complete';
+    if (!this.canPlay()) return 'Waiting for the current turn';
+    if (this.prismLane() !== null) return 'Choose the new suit';
+    if (this.chosen()) return 'Choose a lit lane for ' + this.cardName(this.chosen()!);
+    if (this.round().echoLane !== null) return 'Play in the Echo lane or pass';
+    return this.usable().size ? 'Pick a card, then choose a lane' : 'Draw a card to end your turn';
+  });
 
   choose(card: WildCard) {
     if (!this.usable().has(card.id)) return;
@@ -65,6 +74,7 @@ export class WildCards {
   }
 
   drawOrPass() {
+    if (!this.canPlay() || this.complete()) return;
     this.reset();
     this.commitMove.emit({ action: this.round().echoLane == null ? 'pull-card' : 'pass-echo' });
   }
@@ -72,7 +82,7 @@ export class WildCards {
   label(suit: string | null) { return labels[suit ?? 'prism']; }
   face(card: WildCard) { return faces[card.face] ?? card.face; }
   mark(suit: string | null) { return symbols[suit ?? 'prism']; }
-  playerName(slot: number) { return this.players().find(player => player.slot === slot)?.nickname ?? 'Player'; }
+  playerName(slot: number) { return this.players().find(player => player.slot === slot)?.nickname; }
   cardName(card: WildCard) { return card.suit ? this.label(card.suit) + ' ' + this.face(card) : this.face(card); }
 
   private play(lane: number, suit?: string) {

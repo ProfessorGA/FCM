@@ -390,6 +390,8 @@ public sealed class ActivityEntry
     public int DurationSeconds { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
+    public Guid? PeerId { get; set; }
+    public Guid? ConversationId { get; set; }
     public string Kind { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -529,6 +531,7 @@ public sealed class PlatformPolicy
     public int Id { get; set; } = SingletonId;
     public int? DefaultGroupRetentionHours { get; set; }
     public bool GuestAnalyticsEnabled { get; set; } = true;
+    public bool ChatUploadsPaused { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
 }
 

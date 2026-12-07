@@ -1,4 +1,4 @@
-<header class="page-head"><h1>Platform settings</h1><p>Set the defaults for new groups and control guest analytics availability.</p></header>
+<header class="page-head"><h1>Platform settings</h1></header>
 @if (problem()) { <p class="notice error" role="alert">{{problem()}} <button type="button" class="text-button" [disabled]="busy()" (click)="load()">Refresh</button></p> }
 @if (feedback()) { <p class="notice positive" role="status">{{feedback()}}</p> }
 @if (loading()) { <p class="notice" role="status">Loading settings…</p> }
@@ -12,6 +12,8 @@
         <label>Default retention in hours<input type="number" name="retention" [(ngModel)]="retention" required min="1" max="168" step="1"></label>
       }
       <label class="check-label"><input type="checkbox" name="guestAnalytics" [(ngModel)]="guestAnalytics"><span>Let guests opt in to public-site analytics</span></label>
+      <label class="check-label"><input type="checkbox" name="pauseUploads" [(ngModel)]="chatUploadsPaused"><span>Pause new chat attachments</span></label>
+      @if (!active.chatUploadStorageConfigured) { <p class="muted">Upload storage is disabled in the hosting configuration.</p> }
       <label>Reason for the audit record<textarea name="reason" [(ngModel)]="reason" rows="3" minlength="12" maxlength="500" required></textarea></label>
       <div><button type="submit" class="button button-primary" [disabled]="busy() || settingsForm.invalid || !valid()">Save settings</button></div>
     </form>

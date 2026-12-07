@@ -34,6 +34,10 @@
             <button type="button" class="button" [disabled]="busy()" (click)="photoInput.click()">Photo</button>
             <input #photoCamera class="sr-only" type="file" aria-label="Take a photo to attach" accept="image/*" capture="environment" (change)="photo(photoCamera)">
             <button type="button" class="button" [disabled]="busy()" (click)="photoCamera.click()">Take photo</button>
+            <input #audioFile class="sr-only" type="file" aria-label="Choose an audio file" accept="audio/*" (change)="mediaFile(audioFile, 'audio')">
+            <button type="button" class="button" [disabled]="busy()" (click)="audioFile.click()">Audio file</button>
+            <input #videoFile class="sr-only" type="file" aria-label="Choose a video file" accept="video/*" (change)="mediaFile(videoFile, 'video')">
+            <button type="button" class="button" [disabled]="busy()" (click)="videoFile.click()">Video file</button>
             @if (canRecord) {
               <button type="button" class="button" [disabled]="busy()" (click)="start('audio')">Record voice</button>
               <button type="button" class="button" [disabled]="busy()" (click)="start('video')">Record video</button>

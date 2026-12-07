@@ -14,7 +14,8 @@ internal static class ChatMediaEndpoints
 
     internal static void Map(RouteGroupBuilder chat, IEndpointRouteBuilder app)
     {
-        chat.MapGet("/chat/attachments", (ChatMediaPolicy policy) => Results.Ok(new { policy.Enabled, policy.RetentionHours }));
+        chat.MapGet("/chat/attachments", async (ChatMediaPolicy policy, SocialDbContext db, CancellationToken ct) =>
+            Results.Ok(new { Enabled = await UploadsEnabled(policy, db, ct), policy.RetentionHours }));
         chat.MapPost("/conversations/{id:guid}/attachments", Reserve).RequireRateLimiting("social-write");
         chat.MapDelete("/conversations/{id:guid}/attachments/{uploadId:guid}", Cancel).RequireRateLimiting("social-write");
         chat.MapMethods("/chat/attachments/{id:guid}/content", ["GET", "HEAD"], Content);
@@ -26,7 +27,6 @@ internal static class ChatMediaEndpoints
     private static async Task<IResult> Reserve(Guid id, UploadInput input, ClaimsPrincipal user, ChatMediaPolicy policy,
         SocialDbContext db, SocialProtection protection, WalletService wallet, CancellationToken ct)
     {
-        if (!policy.Enabled) return Unavailable();
         var caption = input.Caption?.Trim() ?? "";
         if (input.QuoteVersion == Guid.Empty || input.OperationId == Guid.Empty || caption.Length > 4000 ||
             ChatMediaPolicy.Limit(input.Kind) == 0 || input.Bytes < 1 || input.Bytes > ChatMediaPolicy.Limit(input.Kind))
@@ -39,6 +39,7 @@ internal static class ChatMediaEndpoints
         if (previous is not null)
             return previous.AttachmentKind == input.Kind ? Results.Ok(new { UploadId = previous.Id, Committed = true }) :
                 SocialModule.Conflict("This operation ID belongs to a different message.");
+        if (!await UploadsEnabled(policy, db, ct)) return Unavailable();
 
         var now = SocialModule.Now;
         var pending = await db.ChatUploads.SingleOrDefaultAsync(upload => upload.ConversationId == id && upload.OwnerId == owner &&
@@ -83,6 +84,7 @@ internal static class ChatMediaEndpoints
         var existing = await db.Messages.AnyAsync(message => message.Id == uploadId &&
             message.SenderId == owner && message.ConversationId == id && message.AttachmentKind != null, ct);
         if (existing) return Results.Ok(new { Id = uploadId });
+        if (!await UploadsEnabled(policy, db, ct)) return Unavailable();
 
         var now = SocialModule.Now;
         var reservation = await db.ChatUploads.SingleOrDefaultAsync(upload => upload.Id == uploadId &&
@@ -117,8 +119,9 @@ internal static class ChatMediaEndpoints
             Bytes = media.Bytes.Length, Payload = protection.EncryptBytes(media.Bytes, reservation.Id)
         });
         db.ChatUploads.Remove(reservation);
+        db.Track(owner, "chat-" + reservation.Kind + "-sent", now, conversationId: id);
         room.LastMessageAt = now;
-        await ChatEndpoints.Broadcast(db, id, "MessageCreated", now, ct);
+        await ChatEndpoints.Broadcast(db, id, "MessageCreated", now, ct, reservation.Id, owner);
         await ChatEndpoints.QueueChatPush(db, id, owner, now, ct);
         return Results.Ok(new { Id = uploadId });
     }
@@ -151,6 +154,9 @@ internal static class ChatMediaEndpoints
     }
 
     private static IResult Reservation(Guid id) => Results.Ok(new { UploadId = id, Committed = false });
+
+    internal static async Task<bool> UploadsEnabled(ChatMediaPolicy policy, SocialDbContext db, CancellationToken ct) =>
+        policy.Enabled && !await db.PlatformPolicies.AsNoTracking().AnyAsync(settings => settings.ChatUploadsPaused, ct);
     private static IResult Unavailable() => Results.Problem(statusCode: 503, title: "Attachments are unavailable.");
     private sealed record UploadInput(string? Kind, int Bytes, Guid OperationId, Guid QuoteVersion, string? Caption);
 
@@ -158,7 +164,7 @@ internal static class ChatMediaEndpoints
     {
         public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext invocation, EndpointFilterDelegate next)
         {
-            if (!policy.Enabled) return Unavailable();
+            if (!await UploadsEnabled(policy, db, invocation.HttpContext.RequestAborted)) return Unavailable();
             var http = invocation.HttpContext;
             var ct = http.RequestAborted;
             var owner = http.User.Identity();

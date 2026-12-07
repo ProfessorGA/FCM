@@ -157,13 +157,23 @@ public sealed partial class IdentityHttpTests
         Assert.Contains("users.suspend", GetPermissions(operatorSession));
         Assert.DoesNotContain("chat.review", GetPermissions(operatorSession));
         await Request(newAdmin, "/super-admin/admins", expected: HttpStatusCode.Forbidden);
+        var coins = $"/admin/users/{accountId}/coins";
+        var grant = new { amount = 25, operationId = Guid.NewGuid(), reason = "Fixture coin grant" };
+        await Request(newAdmin, coins, HttpMethod.Post, grant, HttpStatusCode.Forbidden);
         await Request(admin, $"/super-admin/admins/{operatorId}", HttpMethod.Patch,
-            new { maySuspend = false, mayRevokeSessions = true });
+            new { maySuspend = false, mayRevokeSessions = true, mayGrantCoins = true });
         await Request(newAdmin, "/auth/session", expected: HttpStatusCode.Unauthorized);
         operatorSession = await Login(newAdmin, adminUsername, adminPassword, "/admin/login");
         Assert.Contains("sessions.revoke", GetPermissions(operatorSession));
+        Assert.Contains("wallet.grant", GetPermissions(operatorSession));
         Assert.DoesNotContain("users.suspend", GetPermissions(operatorSession));
         Assert.DoesNotContain("chat.review", GetPermissions(operatorSession));
+        var balance = (await Request(second, "/wallet/balance")).GetProperty("balance").GetInt64();
+        await Request(newAdmin, coins, HttpMethod.Post, new { grant.operationId, grant.reason, amount = -25 }, HttpStatusCode.BadRequest);
+        var applied = await Request(newAdmin, coins, HttpMethod.Post, grant);
+        var retry = await Request(newAdmin, coins, HttpMethod.Post, grant);
+        Assert.Equal(applied.GetProperty("id").GetGuid(), retry.GetProperty("id").GetGuid());
+        Assert.Equal(balance + grant.amount, (await Request(second, "/wallet/balance")).GetProperty("balance").GetInt64());
         await AssertAdminChangeAudited(operatorId, elevated.GetProperty("id").GetGuid());
         await VerifyPrivacyRightsAsync(admin, second);
         var suspendedAfter = DateTimeOffset.UtcNow.AddHours(24).AddSeconds(-1);
