@@ -240,6 +240,21 @@ export class SessionStore {
     }
   }
 
+  async changeMemberPassword(currentPassword: string, newPassword: string) {
+    const active = this.current();
+    const generation = this.generation;
+    this.authMutations++;
+    try {
+      await this.api.post<void>('/auth/password', { currentPassword, newPassword });
+      if (this.generation !== generation) return;
+      this.reset(false);
+      this.unauthorized.set(false);
+      this.channel?.postMessage({ type: 'logout', id: active?.sessionId ?? active?.id });
+    } finally {
+      this.authMutations--;
+    }
+  }
+
   async changeAdminPassword(currentPassword: string, newPassword: string) {
     const active = this.current();
     const generation = this.generation;

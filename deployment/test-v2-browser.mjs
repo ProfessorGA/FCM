@@ -60,6 +60,66 @@ async function signIn(page, user, password) {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 }
 
+async function verifyPasswordHelp(browser) {
+  const requester = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const admin = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  try {
+    const person = await requester.newPage();
+    await person.goto(origin + '/login');
+    await person.getByRole('link', { name: 'Forgot password?' }).click();
+    await person.getByRole('link', { name: 'Ask Admin for a temporary password' }).click();
+    await person.getByLabel('Username', { exact: true }).fill('fixturereview');
+    await person.getByLabel(/Message to Admin/).fill('I lost the password used in this test.');
+    await person.getByRole('button', { name: 'Request a temporary password' }).click();
+    await person.getByText('I lost the password used in this test.', { exact: true }).waitFor();
+    await person.reload();
+    await person.getByText('I lost the password used in this test.', { exact: true }).waitFor();
+
+    const logged = await admin.request.post(api.origin + '/api/v1/admin/login', {
+      headers: { Origin: origin }, data: { username: 'fixtureadmin', password: fixture.FCM_BROWSER_ADMIN_PASSWORD, durationMinutes: 15 },
+    });
+    assert.equal(logged.status(), 200);
+    const operator = await admin.newPage();
+    await operator.goto(origin + '/admin/password-recovery');
+    await operator.getByRole('button', { name: /^fixturereview/ }).click();
+    await operator.getByLabel('Reply to requester').fill('I can reach you through your saved contact.');
+    await operator.getByRole('button', { name: 'Send reply', exact: true }).click();
+    await operator.getByText('I can reach you through your saved contact.', { exact: true }).waitFor();
+    await person.getByRole('button', { name: 'Refresh conversation' }).click();
+    await person.getByText('I can reach you through your saved contact.', { exact: true }).waitFor();
+    await operator.getByRole('button', { name: 'Review saved contact' }).click();
+    await operator.getByRole('checkbox', { name: 'I verified ownership through this saved contact.' }).check();
+    await operator.getByRole('button', { name: 'Generate temporary password' }).click();
+    const temporary = await operator.getByLabel('One-time password', { exact: true }).inputValue();
+    assert.equal(temporary.length, 43);
+    await operator.getByRole('button', { name: 'Hide password' }).click();
+
+    const recovered = randomBytes(24).toString('base64url');
+    await person.getByRole('link', { name: 'Use a temporary password' }).click();
+    await person.getByLabel('Username', { exact: true }).fill('fixturereview');
+    await person.getByLabel('Temporary password', { exact: true }).fill(temporary);
+    await person.getByLabel('New password', { exact: true }).fill(recovered);
+    await person.getByLabel('Confirm new password', { exact: true }).fill(recovered);
+    await person.getByRole('button', { name: 'Change password', exact: true }).click();
+    await person.getByText('Password changed. Sign in with your new password.').waitFor();
+    await signIn(person, 'fixturereview', recovered);
+    await person.waitForURL(url => url.pathname === '/app');
+    await person.goto(origin + '/app/profile');
+    await person.getByRole('link', { name: 'Change password', exact: true }).click();
+    const changed = randomBytes(24).toString('base64url');
+    await person.getByLabel('Current password', { exact: true }).fill(recovered);
+    await person.getByLabel('New password', { exact: true }).fill(changed);
+    await person.getByLabel('Confirm new password', { exact: true }).fill(changed);
+    await person.getByRole('button', { name: 'Change password', exact: true }).click();
+    await person.getByText('Password changed. Sign in with your new password.').waitFor();
+    await signIn(person, 'fixturereview', changed);
+    await person.waitForURL(url => url.pathname === '/app');
+    console.log('Playwright Chromium verified signed-out recovery chat, Admin issuance, one-time replacement, and a member changing the password.');
+  } finally {
+    await Promise.all([requester.close(), admin.close()]);
+  }
+}
+
 async function verifyPresence(context, page) {
   await page.close();
   const { HubConnectionBuilder, HttpTransportType, LogLevel } =
@@ -349,6 +409,7 @@ try {
       console.log('Playwright Chromium verified private Studio sharing and app badge changes when a friend receives and reads the message.');
     }
     await guest.close();
+    if (!requireVerification) await verifyPasswordHelp(browser);
     if (fixture.FCM_BROWSER_TEST_PRESENCE === 'true') await verifyPresence(mobile, phone);
   } finally { await browser.close(); }
 } finally { server.close(); }

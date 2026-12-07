@@ -31,6 +31,8 @@ public static class FcmIdentityEndpoints
         services.AddScoped<FcmSessionAccess>();
         services.AddScoped<IdentityEmail>();
         services.AddScoped<IdentityActions>();
+        services.AddScoped<MemberPasswords>();
+        services.AddScoped<PasswordRecovery>();
         services.AddScoped<PersistentSessions>();
         services.AddPasskeys();
         services.AddScoped<IdentityMfaActions>();
@@ -85,6 +87,7 @@ public static class FcmIdentityEndpoints
     {
         _ = endpoints.ServiceProvider.GetRequiredService<IdentitySecrets>();
         var api = endpoints.MapGroup("/api/v1");
+        PasswordRecovery.Map(api, AuthRate, Restricted);
         var auth = api.MapGroup("/auth").WithTags("Identity");
         auth.MapPasskeys(AuthRate, Restricted);
         auth.MapPost("/register", (RegisterInput input, IdentityActions identity, CancellationToken ct) =>
@@ -102,8 +105,8 @@ public static class FcmIdentityEndpoints
             identity.LoginAsync(input, context, admin: false, ct)).RevalidateRealtimeSessions().AllowAnonymous().RequireRateLimiting(AuthRate);
         auth.MapPost("/forgot", (EmailInput input, IdentityActions identity, CancellationToken ct) =>
             identity.ForgotAsync(input, ct)).AllowAnonymous().RequireRateLimiting(Restricted);
-        auth.MapPost("/reset", (ResetInput input, IdentityActions identity, CancellationToken ct) =>
-            identity.ResetAsync(input, ct)).RevalidateRealtimeSessions().AllowAnonymous().RequireRateLimiting(Restricted);
+        auth.MapPost("/reset", (ResetInput input, MemberPasswords passwords, CancellationToken ct) =>
+            passwords.ResetWithEmailAsync(input, ct)).RevalidateRealtimeSessions().AllowAnonymous().RequireRateLimiting(Restricted);
         auth.MapGet("/session", IdentityActions.Session).RequireAuthorization();
         auth.MapGet("/trusted-mobile", (HttpContext context, PersistentSessions mobile, CancellationToken ct) =>
             mobile.StatusAsync(context, ct)).RequireAuthorization(FcmIdentityPolicies.Main);
@@ -165,7 +168,7 @@ public static class FcmIdentityEndpoints
         var admin = api.MapGroup("/admin").WithTags("Administration");
         admin.MapPost("/login", (LoginInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.LoginAsync(input, context, admin: true, ct)).RevalidateRealtimeSessions().AllowAnonymous().RequireRateLimiting(AuthRate);
-        admin.MapPost("/password", (AdminPasswordInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
+        admin.MapPost("/password", (PasswordChangeInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>
             identity.ChangeAdminPasswordAsync(input, context, ct)).RequireAuthorization(FcmIdentityPolicies.Admin)
             .RequireRateLimiting(Restricted).RevalidateRealtimeSessions();
         admin.MapPost("/elevate", (ElevationInput input, HttpContext context, IdentityActions identity, CancellationToken ct) =>

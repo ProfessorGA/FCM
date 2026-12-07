@@ -25,7 +25,7 @@ interface ContactReview {
 interface UserPage { items: AdminUser[]; nextCursor: string | null }
 interface AdminAccount {
   id: string; username: string; status: 'approved' | 'suspended'; createdAt: string;
-  maySuspend: boolean; mayRevokeSessions: boolean; mayGrantCoins?: boolean;
+  maySuspend: boolean; mayRevokeSessions: boolean; mayGrantCoins?: boolean; mayRecoverPasswords?: boolean;
 }
 interface AdminPage { items: AdminAccount[]; nextCursor: string | null }
 interface Support { id: string; kind: string; status: string; createdAt: string; subjectId?: string; reporterId?: string; details?: string }
@@ -179,6 +179,7 @@ export class Admin {
   adminMaySuspend = false;
   adminMayRevoke = false;
   adminMayGrantCoins = false;
+  adminMayRecoverPasswords = false;
   coinAmount: number | null = null;
   coinReason = '';
 
@@ -478,6 +479,7 @@ export class Admin {
     this.adminMaySuspend = account?.maySuspend ?? false;
     this.adminMayRevoke = account?.mayRevokeSessions ?? false;
     this.adminMayGrantCoins = account?.mayGrantCoins ?? false;
+    this.adminMayRecoverPasswords = account?.mayRecoverPasswords ?? false;
   }
 
   closeAdminForm() {
@@ -488,7 +490,10 @@ export class Admin {
 
   async saveAdmin() {
     const account = this.editingAdmin();
-    const grants = { maySuspend: this.adminMaySuspend, mayRevokeSessions: this.adminMayRevoke, mayGrantCoins: this.adminMayGrantCoins };
+    const grants = {
+      maySuspend: this.adminMaySuspend, mayRevokeSessions: this.adminMayRevoke, mayGrantCoins: this.adminMayGrantCoins,
+      mayRecoverPasswords: this.adminMayRecoverPasswords,
+    };
     await this.run(async () => {
       try {
         if (account) {

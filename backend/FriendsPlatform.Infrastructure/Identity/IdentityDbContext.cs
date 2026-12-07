@@ -12,6 +12,8 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
     public DbSet<IdentityPasskeyChallenge> PasskeyChallenges => Set<IdentityPasskeyChallenge>();
     public DbSet<VerificationToken> VerificationTokens => Set<VerificationToken>();
     public DbSet<ResetToken> ResetTokens => Set<ResetToken>();
+    public DbSet<PasswordRecoveryRequest> PasswordRecoveryRequests => Set<PasswordRecoveryRequest>();
+    public DbSet<PasswordRecoveryMessage> PasswordRecoveryMessages => Set<PasswordRecoveryMessage>();
     public DbSet<IdentitySession> Sessions => Set<IdentitySession>();
     public DbSet<IdentityRefreshToken> RefreshTokens => Set<IdentityRefreshToken>();
     public DbSet<TrustedDevice> TrustedDevices => Set<TrustedDevice>();
@@ -27,6 +29,7 @@ public sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> option
 
     protected override void OnModelCreating(ModelBuilder model)
     {
+        PasswordRecoveryModels.Configure(model);
         var accounts = model.Entity<IdentityAccount>();
         accounts.ToTable("users");
         accounts.HasIndex(a => a.NormalizedUsername).IsUnique();

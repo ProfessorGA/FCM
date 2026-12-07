@@ -47,6 +47,7 @@ function adminNav(mode: Mode) {
     { label: 'Users', path: path + '/users', icon: Users },
     { label: 'Reports & support', path: path + '/support', icon: ListChecks },
     { label: 'Support tickets', path: path + '/tickets', icon: ListChecks },
+    { label: 'Password recovery', path: path + '/password-recovery', icon: LockKeyhole },
     { label: 'Game monitoring', path: path + '/games', icon: Gamepad2 },
     { label: 'System health', path: path + '/health', icon: Activity },
     { label: 'Profile & security', path: path + '/profile', icon: Settings2 },

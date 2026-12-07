@@ -653,6 +653,91 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                     b.ToTable("sessions", (string)null);
                 });
 
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.PasswordRecoveryMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("BodyCiphertext")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("FromAdmin")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RequestId", "CreatedAt", "Id");
+
+                    b.ToTable("identity_password_recovery_messages", (string)null);
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.PasswordRecoveryRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("AccessHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid?>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("TemporaryExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TemporaryHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<Guid>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccessHash")
+                        .IsUnique();
+
+                    b.HasIndex("AccountId")
+                        .IsUnique()
+                        .HasFilter("\"TemporaryHash\" IS NOT NULL");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("TemporaryHash")
+                        .IsUnique()
+                        .HasFilter("\"TemporaryHash\" IS NOT NULL");
+
+                    b.HasIndex("UpdatedAt", "Id");
+
+                    b.ToTable("identity_password_recovery_requests", (string)null);
+                });
+
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.ResetToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -919,6 +1004,23 @@ namespace FriendsPlatform.Infrastructure.Identity.Migrations
                         .WithMany()
                         .HasForeignKey("PasskeyId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.PasswordRecoveryMessage", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Identity.PasswordRecoveryRequest", null)
+                        .WithMany()
+                        .HasForeignKey("RequestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.PasswordRecoveryRequest", b =>
+                {
+                    b.HasOne("FriendsPlatform.Infrastructure.Identity.IdentityAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("FriendsPlatform.Infrastructure.Identity.ResetToken", b =>

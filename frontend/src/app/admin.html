@@ -102,6 +102,7 @@
                 @if (account.maySuspend) { <span class="pill">Suspend users</span> }
                 @if (account.mayRevokeSessions) { <span class="pill">Revoke sessions</span> }
                 @if (account.mayGrantCoins) { <span class="pill">Add coins</span> }
+                @if (account.mayRecoverPasswords) { <span class="pill">Password recovery</span> }
                 <button type="button" class="button" [disabled]="busy()" (click)="openAdminForm(account)">Manage</button>
               </div>
             } @empty { <p class="muted">No Normal Admin accounts to display.</p> }
@@ -122,6 +123,7 @@
               <label class="check-label"><input type="checkbox" name="suspend" [(ngModel)]="adminMaySuspend"><span>Allow temporary user suspensions</span></label>
               <label class="check-label"><input type="checkbox" name="revoke" [(ngModel)]="adminMayRevoke"><span>Allow revocation of user sessions</span></label>
               <label class="check-label"><input type="checkbox" name="grantCoins" [(ngModel)]="adminMayGrantCoins"><span>Allow adding coins to member wallets</span></label>
+              <label class="check-label"><input type="checkbox" name="recoverPasswords" [(ngModel)]="adminMayRecoverPasswords"><span>Allow issuing temporary passwords</span></label>
               @if (editingAdmin()) { <p class="muted">Changing grants, sign-in status, or the password revokes the affected admin’s sessions.</p> }
               <div class="row"><button class="button button-primary" type="submit" [disabled]="adminForm.invalid || busy()">{{provisioning() ? 'Create account' : 'Save changes'}}</button><button class="button" type="button" [disabled]="busy()" (click)="closeAdminForm()">Cancel</button></div>
             </form>

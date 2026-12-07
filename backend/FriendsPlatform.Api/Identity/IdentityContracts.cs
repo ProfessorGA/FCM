@@ -10,7 +10,9 @@ public sealed record MfaConfirmInput(string Password, string Code);
 public sealed record TokenInput(string Token);
 public sealed record EmailInput(string Email);
 public sealed record ResetInput(string Token, string Password);
-public sealed record AdminPasswordInput(string CurrentPassword, string NewPassword);
+public sealed record PasswordChangeInput(string CurrentPassword, string NewPassword);
+public sealed record RecoveryRequestInput(string Username, string? Message);
+public sealed record TemporaryPasswordInput(string Username, string TemporaryPassword, string NewPassword);
 public sealed record DurationInput(int DurationMinutes);
 public sealed record ElevationInput(string Username, string Password, string Code);
 public sealed record DemoInput(string Username, string Password, string DisplayName);
@@ -73,6 +75,19 @@ internal static class IdentityValidation
         v => v.RuleFor(x => x.Password).NotEmpty().Length(12, 128)
     };
 
+    public static readonly InlineValidator<RecoveryRequestInput> RecoveryRequest = new()
+    {
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.Message).MaximumLength(500)
+    };
+
+    public static readonly InlineValidator<TemporaryPasswordInput> TemporaryPassword = new()
+    {
+        v => v.RuleFor(x => x.Username).NotEmpty().Matches(UsernamePattern),
+        v => v.RuleFor(x => x.TemporaryPassword).NotEmpty().Matches(TokenPattern),
+        v => v.RuleFor(x => x.NewPassword).NotEmpty().Length(12, 128)
+    };
+
     public static readonly InlineValidator<DurationInput> Duration = new()
     {
         v => v.RuleFor(x => x.DurationMinutes).InclusiveBetween(5, 480)
@@ -130,7 +145,7 @@ internal static class IdentityValidation
         v => v.RuleFor(x => x.Password).NotEmpty().Length(16, 128).When(x => x.Password is not null)
     };
 
-    public static readonly InlineValidator<AdminPasswordInput> AdminPassword = new()
+    public static readonly InlineValidator<PasswordChangeInput> PasswordChange = new()
     {
         v => v.RuleFor(x => x.CurrentPassword).NotEmpty().MaximumLength(128)
             .WithMessage("Enter your current password using at most 128 characters."),

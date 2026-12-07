@@ -2,12 +2,16 @@
 
 import argparse
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+import hashlib
+import hmac
 import os
 from pathlib import Path
 import runpy
 import secrets
+import struct
 import subprocess
 import tempfile
 import time
@@ -138,6 +142,75 @@ def verify_manual_review(api, origin, legacy_pending, friend, admin, password, f
     assert sql(f'''SELECT count(*) FROM wallet.wallet_ledger
                    WHERE "AccountId" = '{user_id}' AND "Kind" = 'joining-bonus' ''') == "1"
     print("Manual review verified required contacts, enabled app use, no queued mail, moderation and one joining credit.", flush=True)
+
+
+def verify_password_recovery(api, origin, admin, env, password, sql):
+    recovery = "/auth/password-recovery"
+    username = "fixturereview"
+    member, requester, stranger = (api(origin) for _ in range(3))
+    account_id = UUID(member.login(username, password)["id"])
+    started = requester.post(recovery, {"username": username, "message": "I need help signing in."}, 200)[1]
+    stranger.request("GET", recovery, expected=(404,))
+    unknown = stranger.post(recovery, {"username": "fixtureunknownmember", "message": "I need help signing in."}, 200)[1]
+    assert requester.get(recovery)["id"] == started["id"] and stranger.get(recovery)["id"] == unknown["id"]
+    assert set(started) == set(unknown) and "accountId" not in started
+    assert started["messages"][0]["body"] == unknown["messages"][0]["body"]
+
+    staff = f"/admin/password-recovery/{started['id']}"
+    path = staff + "/temporary-password"
+    assert admin.get(staff)["account"]["id"] == str(account_id)
+    requester.request("GET", staff, expected=(401,))
+    admin.post(path, {"verifiedOwnership": True, "channel": "phone", "reviewVersion": str(uuid4())}, 403)
+    admin.post(staff + "/messages", {"message": "I can help through your saved contact."}, 200)
+    assert requester.get(recovery)["messages"][-1]["fromAdmin"]
+    requester.post(recovery + "/messages", {"message": "I can take a call now."}, 200)
+    assert admin.get(staff)["thread"]["messages"][-1]["body"] == "I can take a call now."
+
+    operator = admin.get("/auth/session")
+    secret = base64.b32decode(env["Identity__Bootstrap__SuperTotpSecret"])
+    digest = hmac.new(secret, struct.pack(">Q", int(time.time()) // 30), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    code = f'{(int.from_bytes(digest[offset:offset + 4], "big") & 0x7fffffff) % 1_000_000:06d}'
+    admin.post("/admin/elevate", {"username": env["Identity__Bootstrap__SuperUsername"],
+        "password": env["Identity__Bootstrap__SuperPassword"], "code": code}, 200)
+    changed = admin.request("PATCH", f"/super-admin/admins/{operator['id']}", {"mayRecoverPasswords": True})[1]
+    assert changed["mayRecoverPasswords"]
+    admin.post("/admin/login", {"username": env["Identity__Bootstrap__AdminUsername"],
+        "password": env["Identity__Bootstrap__AdminPassword"], "durationMinutes": 15}, 200)
+    review = admin.get(f"/admin/users/{account_id}/contact-review")
+    assert review["phone"] == "+1 202 555 0142"
+    issue = {"channel": "phone", "reviewVersion": review["reviewVersion"], "verifiedOwnership": True}
+    admin.post(path, {**issue, "verifiedOwnership": False}, 400)
+    admin.post(path, {**issue, "reviewVersion": str(uuid4())}, 409)
+    issued = admin.post(path, issue, 200)[1]["temporaryPassword"]
+    replacement = {"username": username, "temporaryPassword": issued, "newPassword": secrets.token_urlsafe(24)}
+    assert "temporaryPassword" not in requester.get(recovery)
+    assert all(issued not in row["body"] for row in admin.get(staff)["thread"]["messages"])
+    assert member.get("/auth/session")["id"] == str(account_id)
+
+    sql(f'''UPDATE identity_password_recovery_requests SET "TemporaryExpiresAt" = NOW() - INTERVAL '1 second'
+            WHERE "Id" = '{UUID(started["id"])}' ''')
+    requester.post(recovery + "/replace", replacement, 400)
+    issued = admin.post(path, issue, 200)[1]["temporaryPassword"]
+    replacement["temporaryPassword"] = issued
+    stranger.post(recovery + "/replace", {**replacement, "username": "fixturefriend"}, 400)
+    requester.post("/auth/login", {"username": username, "password": issued, "durationMinutes": 15}, 401)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        replies = workers.map(lambda client: client.post(recovery + "/replace", replacement, 204, 400)[0],
+                              (requester, stranger))
+        assert sorted(replies) == [204, 400]
+    assert requester.get(recovery)["closed"]
+    member.request("GET", "/auth/session", expected=(401,))
+    member.post("/auth/login", {"username": username, "password": password, "durationMinutes": 15}, 401)
+    member.login(username, replacement["newPassword"])
+    next_password = secrets.token_urlsafe(24)
+    member.post("/auth/password", {"currentPassword": password, "newPassword": next_password}, 400)
+    member.post("/auth/password", {"currentPassword": replacement["newPassword"], "newPassword": next_password}, 204)
+    member.request("GET", "/auth/session", expected=(401,))
+    member.login(username, next_password)
+    assert sql(f'''SELECT count(*) FROM security_events WHERE "AccountId" = '{account_id}'
+                    AND "Kind" IN ('password.temporary-issued', 'password.temporary-used', 'password.changed')''') == "4"
+    print("Password recovery verified private conversations, staff approval, expiration, concurrent single use, session revocation and member password changes.", flush=True)
 
 
 def run(args, scratch):
@@ -301,6 +374,8 @@ def run(args, scratch):
             if args.test_media:
                 media_test = runpy.run_path(str(Path(__file__).with_name("smoke-chat-media.py")))["run"]
                 media_test(api(origin), alice, friend, admin, direct["id"], scratch, args.ffmpeg, sql, maintain)
+            if not args.strict_approval:
+                verify_password_recovery(api, origin, admin, env, password, sql)
         if args.browser_assets:
             # HTTP and browser checks share fixture accounts. Start a new host so both run at the real rate limits.
             with api_process(args.target_api, env, origin, scratch / "v2-browser.log"):

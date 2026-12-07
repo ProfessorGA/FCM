@@ -28,11 +28,14 @@ export const routes: Routes = [
   { path: 'resend-verification', component: AuthPage, data: { kind: 'resend' } },
   { path: 'forgot-password', component: AuthPage, data: { kind: 'forgot' } },
   { path: 'reset-password', component: AuthPage, data: { kind: 'reset' } },
+  { path: 'password-help', loadComponent: () => import('./password-help').then(m => m.PasswordHelp) },
+  { path: 'use-temporary-password', data: { temporary: true }, loadComponent: () => import('./password-form').then(m => m.PasswordForm) },
   { path: 'privacy', component: PublicInfo, data: { kind: 'privacy' } },
   { path: 'help', component: PublicInfo, data: { kind: 'help' } },
   { path: 'admin/login', component: AuthPage, data: { kind: 'admin' } },
   { path: 'account/status', canActivate: [requireMode('limited', 'main')], loadComponent: () => import('./account-status').then(m => m.AccountStatus) },
   { path: 'account/support', canActivate: [requireMode('limited', 'main')], loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
+  { path: 'account/password', canActivate: [requireMode('limited', 'main')], loadComponent: () => import('./password-form').then(m => m.PasswordForm) },
   {
     path: 'app', canActivate: [requireMode('main')], canActivateChild: [requireMode('main')],
     loadComponent: () => import('./shell').then(m => m.Shell),
@@ -84,6 +87,7 @@ export const routes: Routes = [
     children: [
       { path: '', pathMatch: 'full', data: { page: 'overview' }, loadComponent: () => import('./admin').then(m => m.Admin) },
       { path: 'tickets', data: { staff: true }, loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
+      { path: 'password-recovery', loadComponent: () => import('./password-recovery-admin').then(m => m.PasswordRecoveryAdmin) },
       ...['users', 'support', 'health', 'profile', 'elevate', 'games'].map(page => ({
         path: page, data: { page }, loadComponent: () => import('./admin').then(m => m.Admin),
       })),
@@ -96,6 +100,7 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', data: { page: 'overview' }, loadComponent: () => import('./admin').then(m => m.Admin) },
       { path: 'users/:id', data: { page: 'investigation' }, loadComponent: () => import('./admin').then(m => m.Admin) },
       { path: 'tickets', data: { staff: true }, loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
+      { path: 'password-recovery', loadComponent: () => import('./password-recovery-admin').then(m => m.PasswordRecoveryAdmin) },
       { path: 'privacy-requests', loadComponent: () => import('./erasure-review').then(m => m.ErasureReview) },
       { path: 'wallet', loadComponent: () => import('./wallet-admin').then(m => m.WalletAdminPage) },
       { path: 'roadmap', data: { staff: true }, loadComponent: () => import('./roadmap').then(m => m.Roadmap) },

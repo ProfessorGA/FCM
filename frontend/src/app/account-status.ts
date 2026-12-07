@@ -52,6 +52,7 @@ interface ReviewState {
         @if (state()?.status !== 'approved') {
           <a class="button button-primary full" routerLink="/account/support">Contact support</a>
         }
+        <a class="button full" routerLink="/account/password">Change password</a>
         @if (state() && state()?.status !== 'approved') { <fcm-review-notifications /> }
         <div class="row">
           <button type="button" class="button" [disabled]="refreshing()" (click)="refresh()">Check status</button>

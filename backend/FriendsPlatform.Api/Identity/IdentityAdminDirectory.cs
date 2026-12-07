@@ -3,8 +3,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace FriendsPlatform.Api.Identity;
 
-public sealed record AdminProvisionInput(string Username, string Password, bool MaySuspend, bool MayRevokeSessions, bool MayGrantCoins = false);
-public sealed record AdminEditInput(bool? Active, bool? MaySuspend, bool? MayRevokeSessions, string? Password, bool? MayGrantCoins = null);
+public sealed record AdminProvisionInput(string Username, string Password, bool MaySuspend, bool MayRevokeSessions,
+    bool MayGrantCoins = false, bool MayRecoverPasswords = false);
+public sealed record AdminEditInput(bool? Active, bool? MaySuspend, bool? MayRevokeSessions, string? Password,
+    bool? MayGrantCoins = null, bool? MayRecoverPasswords = null);
 
 internal sealed class IdentityAdminDirectory(
     IdentityDbContext db, FcmPasswords passwords, FcmSessionAccess access, TimeProvider clock)
@@ -22,7 +24,8 @@ internal sealed class IdentityAdminDirectory(
             .Select(a => new AdminView(a.Id, a.Username, a.Status, a.CreatedAt,
                 db.RoleGrants.Any(g => g.AccountId == a.Id && g.RoleName == SuspendRole),
                 db.RoleGrants.Any(g => g.AccountId == a.Id && g.RoleName == RevokeRole),
-                db.RoleGrants.Any(g => g.AccountId == a.Id && g.RoleName == IdentityBootstrap.CoinGrantRole)))
+                db.RoleGrants.Any(g => g.AccountId == a.Id && g.RoleName == IdentityBootstrap.CoinGrantRole),
+                db.RoleGrants.Any(g => g.AccountId == a.Id && g.RoleName == IdentityBootstrap.PasswordRecoveryRole)))
             .ToArrayAsync(ct);
         return Results.Ok(new { items = rows.Take(50), nextCursor = rows.Length > 50 ? rows[49].Id : (Guid?)null });
     }
@@ -50,11 +53,13 @@ internal sealed class IdentityAdminDirectory(
             db.RoleGrants.Add(new IdentityRoleGrant { AccountId = account.Id, RoleName = RevokeRole });
         if (input.MayGrantCoins)
             db.RoleGrants.Add(new IdentityRoleGrant { AccountId = account.Id, RoleName = IdentityBootstrap.CoinGrantRole });
+        if (input.MayRecoverPasswords)
+            db.RoleGrants.Add(new IdentityRoleGrant { AccountId = account.Id, RoleName = IdentityBootstrap.PasswordRecoveryRole });
         Audit(account.Id, "admin.provisioned", context);
         if (!await SaveAsync(ct))
             return Results.Problem(statusCode: 409, title: "This administrator username is unavailable.");
         return Results.Ok(new AdminView(account.Id, account.Username, account.Status, account.CreatedAt,
-            input.MaySuspend, input.MayRevokeSessions, input.MayGrantCoins));
+            input.MaySuspend, input.MayRevokeSessions, input.MayGrantCoins, input.MayRecoverPasswords));
     }
 
     public async Task<IResult> EditAsync(Guid id, AdminEditInput input, HttpContext context, CancellationToken ct)
@@ -93,7 +98,8 @@ internal sealed class IdentityAdminDirectory(
         var suspendGrant = await SetGrantAsync(id, SuspendRole, input.MaySuspend, ct);
         var revokeGrant = await SetGrantAsync(id, RevokeRole, input.MayRevokeSessions, ct);
         var coinGrant = await SetGrantAsync(id, IdentityBootstrap.CoinGrantRole, input.MayGrantCoins, ct);
-        if (suspendGrant.Changed || revokeGrant.Changed || coinGrant.Changed)
+        var recoveryGrant = await SetGrantAsync(id, IdentityBootstrap.PasswordRecoveryRole, input.MayRecoverPasswords, ct);
+        if (suspendGrant.Changed || revokeGrant.Changed || coinGrant.Changed || recoveryGrant.Changed)
         {
             Audit(id, "admin.permissions-changed", context);
             revoke = true;
@@ -112,7 +118,7 @@ internal sealed class IdentityAdminDirectory(
         }
         await transaction.CommitAsync(ct);
         return Results.Ok(new AdminView(account.Id, account.Username, account.Status, account.CreatedAt,
-            suspendGrant.Enabled, revokeGrant.Enabled, coinGrant.Enabled));
+            suspendGrant.Enabled, revokeGrant.Enabled, coinGrant.Enabled, recoveryGrant.Enabled));
     }
 
     private async Task<(bool Enabled, bool Changed)> SetGrantAsync(Guid id, string role, bool? requested, CancellationToken ct)
@@ -145,5 +151,5 @@ internal sealed class IdentityAdminDirectory(
     }
 
     private sealed record AdminView(Guid Id, string Username, string Status, DateTimeOffset CreatedAt,
-        bool MaySuspend, bool MayRevokeSessions, bool MayGrantCoins);
+        bool MaySuspend, bool MayRevokeSessions, bool MayGrantCoins, bool MayRecoverPasswords);
 }

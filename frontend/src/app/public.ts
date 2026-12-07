@@ -58,7 +58,7 @@ const descriptions: Record<AuthKind, string> = {
   register: 'Join your friends for private chats and game nights.',
   verify: 'Confirm this email address before signing in.',
   resend: 'Enter the email address you used to register.',
-  forgot: 'Enter the verified email address on your account.',
+  forgot: 'Ask Admin for a temporary password, or request a reset link if you have a verified email address.',
   reset: 'Choose a new password for your account.',
   admin: 'Use your assigned FCM administrator credentials.',
 };
@@ -282,7 +282,7 @@ export class AuthPage {
         }
         @case ('help') {
           <p class="kicker">Support</p><h1>Help with FCM</h1>
-          <section><h2>Access your account</h2><p>Verify your email after registering, then sign in to check your approval status. You can contact support while you wait.</p><a routerLink="/forgot-password">Reset your password with a verified email</a></section>
+          <section><h2>Access your account</h2><p>Use password recovery if you need help signing in.</p><a routerLink="/forgot-password">Recover your account</a></section>
           <section><h2>Join a game</h2><p>Open Games after signing in and enter the room code your friend shared. The same link works with either eligible credential.</p></section>
           <section><h2>When the server wakes up</h2><p>Sign-in and chat can take longer after the service has been idle. Keep the page open while it connects and retry any failed messages using their existing draft in the conversation.</p></section>
           <a class="button" routerLink="/app/help">Open support</a>

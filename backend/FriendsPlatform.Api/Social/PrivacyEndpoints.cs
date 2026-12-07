@@ -345,6 +345,8 @@ internal static class PrivacyEndpoints
         await identity.Credentials.Where(c => ids.Contains(c.AccountId)).ExecuteDeleteAsync(ct);
         await identity.VerificationTokens.Where(t => ids.Contains(t.AccountId)).ExecuteDeleteAsync(ct);
         await identity.ResetTokens.Where(t => ids.Contains(t.AccountId)).ExecuteDeleteAsync(ct);
+        await identity.PasswordRecoveryRequests.Where(row => row.AccountId != null && ids.Contains(row.AccountId.Value))
+            .ExecuteDeleteAsync(ct);
         await identity.ConsentRecords.Where(c => ids.Contains(c.AccountId)).ExecuteDeleteAsync(ct);
         await identity.SecurityEvents.Where(e => ids.Contains(e.AccountId))
             .ExecuteUpdateAsync(e => e.SetProperty(a => a.DetailCiphertext, (string?)null), ct);

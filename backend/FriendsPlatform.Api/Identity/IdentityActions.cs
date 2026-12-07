@@ -223,44 +223,6 @@ internal sealed class IdentityActions(
         return EmailRequestAccepted();
     }
 
-    public async Task<IResult> ResetAsync(ResetInput input, CancellationToken cancellationToken)
-    {
-        if (IdentityValidation.Reset.Validate(input) is { IsValid: false } errors)
-            return Results.ValidationProblem(errors.ToDictionary());
-
-        var hash = IdentitySecrets.HashToken(input.Token);
-        var now = clock.GetUtcNow();
-        var token = await db.ResetTokens.SingleOrDefaultAsync(t => t.Hash == hash &&
-            t.ConsumedAt == null && t.ExpiresAt > now, cancellationToken);
-        if (token is null)
-            return InvalidToken();
-
-        var credential = await db.Credentials.SingleAsync(c => c.AccountId == token.AccountId, cancellationToken);
-        credential.PasswordHash = await passwords.HashAsync(input.Password, cancellationToken);
-        credential.Version = Guid.NewGuid();
-        credential.LockedUntil = null;
-        credential.FailedAttempts = 0;
-        token.ConsumedAt = now;
-        access.Audit(token.AccountId, "password.reset");
-
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        try
-        {
-            await db.SaveChangesAsync(cancellationToken);
-            await db.ResetTokens.Where(t => t.AccountId == token.AccountId && t.ConsumedAt == null)
-                .ExecuteUpdateAsync(setters => setters.SetProperty(t => t.ConsumedAt, now), cancellationToken);
-            await RevokeAccountSessionsAsync(token.AccountId, now, cancellationToken);
-            await db.RefreshTokens.Where(t => t.AccountId == token.AccountId && t.RevokedAt == null)
-                .ExecuteUpdateAsync(update => update.SetProperty(t => t.RevokedAt, now), cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
-            return Results.NoContent();
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return InvalidToken();
-        }
-    }
-
     public async Task<IResult> LoginAsync(LoginInput input, HttpContext context, bool admin, CancellationToken cancellationToken)
     {
         if (IdentityValidation.Login.Validate(input) is { IsValid: false } errors)
@@ -425,9 +387,9 @@ internal sealed class IdentityActions(
         return Results.NoContent();
     }
 
-    public async Task<IResult> ChangeAdminPasswordAsync(AdminPasswordInput input, HttpContext context, CancellationToken ct)
+    public async Task<IResult> ChangeAdminPasswordAsync(PasswordChangeInput input, HttpContext context, CancellationToken ct)
     {
-        if (IdentityValidation.AdminPassword.Validate(input) is { IsValid: false } errors)
+        if (IdentityValidation.PasswordChange.Validate(input) is { IsValid: false } errors)
             return Results.ValidationProblem(errors.ToDictionary());
 
         var accountId = ReadId(context);
@@ -611,11 +573,6 @@ internal sealed class IdentityActions(
             return false;
         }
     }
-
-    private Task<int> RevokeAccountSessionsAsync(Guid accountId, DateTimeOffset now, CancellationToken cancellationToken) =>
-        db.Sessions.Where(s => s.AccountId == accountId && s.RevokedAt == null)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.RevokedAt, now)
-                .SetProperty(s => s.Version, Guid.NewGuid()), cancellationToken);
 
     internal static Guid ReadId(HttpContext context, string claim = System.Security.Claims.ClaimTypes.NameIdentifier) =>
         Guid.Parse(context.User.FindFirst(claim)!.Value);

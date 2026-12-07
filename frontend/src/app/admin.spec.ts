@@ -237,7 +237,7 @@ describe('Super Admin account directory', () => {
     await screen.saveAdmin();
     fixture.detectChanges();
     expect(api.post).toHaveBeenCalledWith('/super-admin/admins', {
-      username: 'operator', password: exampleCredential, maySuspend: true, mayRevokeSessions: false, mayGrantCoins: false,
+      username: 'operator', password: exampleCredential, maySuspend: true, mayRevokeSessions: false, mayGrantCoins: false, mayRecoverPasswords: false,
     });
     expect(screen.adminPassword).toBe('');
     expect(fixture.nativeElement.textContent).toContain('Suspend users');
@@ -248,7 +248,7 @@ describe('Super Admin account directory', () => {
     await screen.saveAdmin();
     fixture.detectChanges();
     expect(api.patch).toHaveBeenCalledWith('/super-admin/admins/admin-account', {
-      active: false, maySuspend: false, mayRevokeSessions: true, mayGrantCoins: false, password: undefined,
+      active: false, maySuspend: false, mayRevokeSessions: true, mayGrantCoins: false, mayRecoverPasswords: false, password: undefined,
     });
     expect(fixture.nativeElement.textContent).toContain('Disabled');
     expect(fixture.nativeElement.textContent).toContain('Revoke sessions');

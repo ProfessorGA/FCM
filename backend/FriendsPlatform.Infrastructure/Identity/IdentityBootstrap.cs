@@ -31,6 +31,8 @@ public static partial class IdentityBootstrap
     private const string ManageSettings = "settings.manage";
     public const string CoinGrantPermission = "wallet.grant";
     public const string CoinGrantRole = "coin-grant-admin";
+    public const string PasswordRecoveryPermission = "users.password-recover";
+    public const string PasswordRecoveryRole = "password-recovery-admin";
 
     public static async Task InitializeFcmIdentityAsync(this IServiceProvider provider, CancellationToken cancellationToken = default)
     {
@@ -67,7 +69,9 @@ public static partial class IdentityBootstrap
             ["account-moderator"] = [Suspend],
             ["session-moderator"] = [Sessions],
             [CoinGrantRole] = [CoinGrantPermission],
-            ["super-admin"] = [Verification, Suspend, Sessions, Review, Audit, ManageAdmins, ManagePrivacy, ManageGroups, ManageSettings, CoinGrantPermission]
+            [PasswordRecoveryRole] = [PasswordRecoveryPermission],
+            ["super-admin"] = [Verification, Suspend, Sessions, Review, Audit, ManageAdmins, ManagePrivacy, ManageGroups, ManageSettings,
+                CoinGrantPermission, PasswordRecoveryPermission]
         };
         foreach (var role in rolePermissions)
         {
@@ -91,6 +95,8 @@ public static partial class IdentityBootstrap
                 roles.Add("session-moderator");
             if (config.GetValue("Identity:Bootstrap:AdminMayGrantCoins", false))
                 roles.Add(CoinGrantRole);
+            if (config.GetValue("Identity:Bootstrap:AdminMayRecoverPasswords", false))
+                roles.Add(PasswordRecoveryRole);
             await SeedAccountAsync(adminUsername, adminPassword!, mode: "admin", roles, null);
         }
 
