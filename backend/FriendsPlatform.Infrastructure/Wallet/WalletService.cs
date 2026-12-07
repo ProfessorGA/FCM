@@ -13,7 +13,8 @@ public sealed class WalletProblem(int status, string message) : Exception(messag
     public int Status { get; } = status;
 }
 
-public sealed partial class WalletService(WalletDbContext db, TimeProvider clock, TimeZoneInfo rewardTimeZone)
+public sealed partial class WalletService(WalletDbContext db, TimeProvider clock, TimeZoneInfo rewardTimeZone,
+    bool allowPending = false)
 {
     private static readonly Guid InitialPriceVersion = Guid.Parse("4c15424e-0f67-404b-a759-f92d48a86744");
 
@@ -33,7 +34,7 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
     public async Task<WalletSummary> ClaimAsync(Guid accountId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockApprovedOwners(accountId, accountId, requireFriendship: false, ct);
+        await LockWalletOwners(accountId, accountId, requireFriendship: false, ct);
         var wallet = (await LockWallets(accountId, accountId, ct)).Single();
         var now = clock.GetUtcNow();
         var day = Day(now);
@@ -67,7 +68,7 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
                 throw new WalletProblem(409, "This operation ID is already in use.");
             return existing;
         }
-        await LockApprovedOwners(senderId, recipientId, requireFriendship: true, ct);
+        await LockWalletOwners(senderId, recipientId, requireFriendship: true, ct);
         var transaction = await Transfer(senderId, recipientId, amount, operationId, null, clock.GetUtcNow(), ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -87,7 +88,7 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
                 throw new WalletProblem(409, "This operation ID is already in use.");
             return existing;
         }
-        await LockApprovedOwners(requesterId, payerId, requireFriendship: true, ct);
+        await LockWalletOwners(requesterId, payerId, requireFriendship: true, ct);
         var now = clock.GetUtcNow();
         var recent = now.AddDays(-1);
         if (await db.Requests.CountAsync(r => r.RequesterId == requesterId && r.CreatedAt > recent, ct) >= 20)
@@ -125,7 +126,7 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
             throw new WalletProblem(409, "This coin request is closed.");
         if (action == "accept")
         {
-            await LockApprovedOwners(request.PayerId, request.RequesterId, requireFriendship: true, ct);
+            await LockWalletOwners(request.PayerId, request.RequesterId, requireFriendship: true, ct);
             var operation = Guid.NewGuid();
             await Transfer(accountId, request.RequesterId, request.Amount, operation, request.Id, now, ct);
         }
@@ -157,7 +158,7 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
             delta == 0 && unlimited is null || string.IsNullOrWhiteSpace(reason) || reason.Trim().Length > 300)
             throw new WalletProblem(400, "Enter a reason and a coin or entitlement change.");
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockApprovedOwners(accountId, accountId, requireFriendship: false, ct);
+        await LockWalletOwners(accountId, accountId, requireFriendship: false, ct);
         var wallet = (await LockWallets(accountId, accountId, ct)).Single();
         var kind = unlimited switch { true => "admin-enable-unlimited", false => "admin-revoke-unlimited", _ => "admin-adjustment" };
         var existing = await db.Entries.AsNoTracking().SingleOrDefaultAsync(e =>
@@ -282,11 +283,13 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
     private Task LockSocialWrites(CancellationToken ct) =>
         db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(171396208, 3)", ct);
 
-    private async Task LockApprovedOwners(Guid first, Guid second, bool requireFriendship, CancellationToken ct)
+    private async Task LockWalletOwners(Guid first, Guid second, bool requireFriendship, CancellationToken ct)
     {
+        var includePending = allowPending && !requireFriendship;
         var owners = await db.Database.SqlQuery<Guid>($"""
             SELECT "Id" AS "Value" FROM public.users
-            WHERE "Mode" = 'main' AND "Status" = 'approved' AND "Id" IN ({first}, {second})
+            WHERE "Mode" = 'main' AND ("Status" = 'approved' OR ({includePending} AND "Status" = 'pending'))
+                AND "Id" IN ({first}, {second})
             ORDER BY "Id" FOR SHARE
             """).ToListAsync(ct);
         if (owners.Count != (first == second ? 1 : 2))
@@ -377,5 +380,5 @@ public sealed partial class WalletService(WalletDbContext db, TimeProvider clock
     private static WalletProblem MissingWallet() => new(404, "Your wallet is unavailable.");
     private static WalletProblem UnavailableOwner(bool friend) => friend
         ? new(404, "This friend is unavailable for coin operations.")
-        : new(403, "An approved account is required.");
+        : new(403, "An active account is required.");
 }

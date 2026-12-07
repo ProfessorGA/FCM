@@ -85,7 +85,7 @@ internal static class ExploreMediaEndpoints
         WalletPayments payments, ChatMediaPolicy policy, CancellationToken ct)
     {
         var owner = http.User.Identity();
-        if (!await CommunityModule.ApprovedPeople(db).AnyAsync(person => person.Id == owner, ct)) return Results.Forbid();
+        if (!await CommunityModule.ActivePeople(db).AnyAsync(person => person.Id == owner, ct)) return Results.Forbid();
         var upload = await db.PhotoUploads.SingleOrDefaultAsync(row => row.Id == id && row.OwnerId == owner, ct);
         if (upload is null) return Results.NotFound();
         if (upload.CompletedAt != null)

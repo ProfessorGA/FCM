@@ -30,7 +30,7 @@ internal static class GameInvitationNotices
     }
 
     internal static async Task<bool> CanDeliverAsync(GamesDbContext games, IdentityDbContext identity, SocialDbContext social,
-        Guid invitationId, Guid recipient, DateTimeOffset now, CancellationToken ct)
+        Guid invitationId, Guid recipient, DateTimeOffset now, bool allowPending, CancellationToken ct)
     {
         var invitation = await games.Invitations.AsNoTracking()
             .Where(row => row.Id == invitationId && row.ToCredentialId == recipient && row.Status == "pending" &&
@@ -40,9 +40,13 @@ internal static class GameInvitationNotices
             .SingleOrDefaultAsync(ct);
         if (invitation is null || GameCatalog.Find(invitation.GameId) is not { } game || invitation.Players >= game.MaxPlayers)
             return false;
-        var sender = await identity.Accounts.AsNoTracking().Where(account => account.Id == invitation.FromCredentialId &&
-                account.Status == "approved" && (account.Mode == "main" || account.Mode == "demo"))
-            .Select(account => (Guid?)account.OwnerId).SingleOrDefaultAsync(ct);
-        return sender is Guid owner && !await social.Blocked(owner, recipient, ct);
+        var sender = await (
+            from account in identity.Accounts.AsNoTracking()
+            join owner in identity.Accounts.AsNoTracking() on account.OwnerId equals owner.Id
+            where account.Id == invitation.FromCredentialId && owner.Mode == "main" &&
+                (owner.Status == "approved" || allowPending && owner.Status == "pending") &&
+                (account.Mode == "main" || account.Mode == "demo" && account.Status == "approved")
+            select (Guid?)owner.Id).SingleOrDefaultAsync(ct);
+        return sender is Guid ownerId && !await social.Blocked(ownerId, recipient, ct);
     }
 }

@@ -19,10 +19,7 @@ internal sealed class IdentityActions(
             return Results.ValidationProblem(errors.ToDictionary());
         var contact = new ContactReviewInput(input.Email?.Trim() ?? "", input.Phone?.Trim() ?? "");
         var verification = policy.RequireApproval;
-        if (verification && IdentityValidation.Email.Validate(new EmailInput(contact.Email)) is { IsValid: false } emailErrors)
-            return Results.ValidationProblem(emailErrors.ToDictionary());
-        if ((!verification || contact.Phone.Length > 0) &&
-            IdentityValidation.ContactReview.Validate(contact) is { IsValid: false } contactErrors)
+        if (IdentityValidation.ContactReview.Validate(contact) is { IsValid: false } contactErrors)
             return Results.ValidationProblem(contactErrors.ToDictionary());
         if (verification && !email.Available)
             return EmailUnavailable();
@@ -40,8 +37,7 @@ internal sealed class IdentityActions(
         };
         account.OwnerId = account.Id;
         account.FullNameCiphertext = secrets.Protect(input.FullName.Trim(), $"profile-name/{account.Id}");
-        if (contact.Phone.Length > 0)
-            IdentityAccountActions.StoreContactForReview(account, contact, secrets, now);
+        IdentityAccountActions.StoreContactForReview(account, contact, secrets, now);
         if (verification)
         {
             SetPrimaryEmail(account, contact.Email);
@@ -51,8 +47,7 @@ internal sealed class IdentityActions(
         db.Credentials.Add(new IdentityCredential { AccountId = account.Id, PasswordHash = passwordHash });
         db.ConsentRecords.Add(new IdentityConsent { AccountId = account.Id, Version = verification ? 2 : ConsentVersion, RecordedAt = now });
         access.Audit(account.Id, "account.created");
-        if (account.ContactSubmittedAt != null)
-            access.Audit(account.Id, "account.contact-submitted");
+        access.Audit(account.Id, "account.contact-submitted");
 
         try
         {
@@ -83,7 +78,8 @@ internal sealed class IdentityActions(
             .OrderByDescending(e => e.OccurredAt).Select(e => new { e.Id, e.Kind, e.OccurredAt, e.DetailCiphertext }).FirstOrDefaultAsync(ct);
         return Results.Ok(new
         {
-            account.Status, EmailVerified = account.EmailVerifiedAt != null, EmailDeliveryAvailable = email.Available,
+            account.Status, EmailVerified = account.EmailVerifiedAt != null, RequiresVerifiedEmail = policy.RequireApproval,
+            EmailDeliveryAvailable = email.Available,
             Decision = decision is null ? null : new { decision.Kind, decision.OccurredAt,
                 Reason = secrets.Unprotect(decision.DetailCiphertext, $"admin-decision/{decision.Id}") }
         });
@@ -348,7 +344,8 @@ internal sealed class IdentityActions(
         var device = await CurrentDeviceAsync(account.Id, context, cancellationToken);
         var (session, sessionToken) = CreateSession(account, now, now.AddMinutes(duration), device);
         session.PasskeyId = passkeyId;
-        if (policy.SessionMode(account) == "main" && !policy.RequireApproval)
+        if (policy.SessionMode(account) == "main" && !policy.RequireApproval &&
+            account.ShareSignInLocation && account.SignInLocationConsentAt is not null)
             session.SignInLocationCiphertext = location?.Protect(secrets, session.Id);
         access.Audit(account.Id, device is null ? "session.new-device" : "session.started", session.Id);
         if (passkeyId is not null)

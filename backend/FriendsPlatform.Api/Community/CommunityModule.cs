@@ -24,7 +24,7 @@ internal static class CommunityModule
             {
                 var db = invocation.HttpContext.RequestServices.GetRequiredService<CommunityDbContext>();
                 var user = invocation.HttpContext.User.Identity();
-                if (!await ApprovedPeople(db).AnyAsync(person => person.Id == user, invocation.HttpContext.RequestAborted))
+                if (!await ActivePeople(db).AnyAsync(person => person.Id == user, invocation.HttpContext.RequestAborted))
                     return Results.Forbid();
                 return await next(invocation);
             });
@@ -40,11 +40,15 @@ internal static class CommunityModule
                 .AddEndpointFilter<CommunityWrite>());
     }
 
-    internal static IQueryable<CommunityPerson> ApprovedPeople(CommunityDbContext db) =>
-        db.People.AsNoTracking().Where(person => person.Mode == "main" && person.Status == "approved");
+    internal static IQueryable<CommunityPerson> ActivePeople(CommunityDbContext db)
+    {
+        var allowPending = db.AllowPendingAccess;
+        return db.People.AsNoTracking().Where(person => person.Mode == "main" &&
+            (person.Status == "approved" || allowPending && person.Status == "pending"));
+    }
 
     internal static IQueryable<CommunityPerson> UnblockedPeople(CommunityDbContext db, Guid viewer) =>
-        ApprovedPeople(db).Where(person => !db.Blocks.Any(block =>
+        ActivePeople(db).Where(person => !db.Blocks.Any(block =>
             block.OwnerId == viewer && block.BlockedId == person.Id ||
             block.BlockedId == viewer && block.OwnerId == person.Id));
 

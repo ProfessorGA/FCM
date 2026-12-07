@@ -17,7 +17,7 @@ public sealed partial class IdentityHttpTests
         var email = username + "@example.test";
         var password = IdentitySecrets.NewToken();
         var registration = await Request(member, "/auth/register", HttpMethod.Post,
-            new { fullName = "Approval integration fixture", username, email, password, consentAccepted = true },
+            new { fullName = "Approval integration fixture", username, email, phone = "+1 202 555 0104", password, consentAccepted = true },
             HttpStatusCode.Created);
         Assert.True(registration.GetProperty("verificationRequired").GetBoolean());
         Assert.Equal("pickup", registration.GetProperty("delivery").GetString());
@@ -61,8 +61,9 @@ public sealed partial class IdentityHttpTests
         Assert.Equal("limited", (await Request(member, "/auth/session")).GetProperty("mode").GetString());
         await Request(member, "/games", expected: HttpStatusCode.Forbidden);
         await Request(admin, $"/admin/users/{userId}", HttpMethod.Patch, new { status = "approved" }, HttpStatusCode.BadRequest);
+        var review = await Request(admin, $"/admin/users/{userId}/contact-review");
         await Request(admin, $"/admin/users/{userId}", HttpMethod.Patch,
-            new { status = "approved", reason = "Reviewed fixture application" });
+            new { status = "approved", reason = "Reviewed fixture application", reviewVersion = review.GetProperty("reviewVersion").GetGuid() });
         var approved = await Request(member, "/auth/session");
         Assert.Equal("main", approved.GetProperty("mode").GetString());
         Assert.Equal(login.GetProperty("sessionId").GetGuid(), approved.GetProperty("sessionId").GetGuid());
@@ -132,13 +133,15 @@ public sealed partial class IdentityHttpTests
         var email = username + "@example.test";
         var password = IdentitySecrets.NewToken();
         await Request(member, "/auth/register", HttpMethod.Post,
-            new { fullName = "Trusted mobile fixture", username, email, password, consentAccepted = true }, HttpStatusCode.Created);
+            new { fullName = "Trusted mobile fixture", username, email, phone = "+1 202 555 0105", password, consentAccepted = true }, HttpStatusCode.Created);
         var login = await Login(member, username, password);
         var id = login.GetProperty("id").GetGuid();
         var verification = await PickupToken("verify", email);
         await Request(member, "/auth/verify", HttpMethod.Post, new { token = verification }, HttpStatusCode.NoContent);
         await Login(admin, TestSetting("ADMIN_USERNAME"), TestSetting("ADMIN_PASSWORD"), "/admin/login");
-        await Request(admin, $"/admin/users/{id}", HttpMethod.Patch, new { status = "approved", reason = "Fixture approval" });
+        var review = await Request(admin, $"/admin/users/{id}/contact-review");
+        await Request(admin, $"/admin/users/{id}", HttpMethod.Patch, new { status = "approved", reason = "Fixture approval",
+            reviewVersion = review.GetProperty("reviewVersion").GetGuid() });
         await Request(member, "/auth/trusted-mobile/enroll", HttpMethod.Post, expected: HttpStatusCode.Forbidden);
         await Request(member, "/devices/enroll", HttpMethod.Post, new { label = "Isolated fixture device" });
 

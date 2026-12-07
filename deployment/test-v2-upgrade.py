@@ -54,6 +54,80 @@ def pipe(producer, consumer, env, cwd):
             raise RuntimeError("Could not complete fixture backup or restore.")
 
 
+def verify_manual_review(api, origin, legacy_pending, friend, admin, password, friend_id, sql):
+    assert legacy_pending.get("/auth/session")["status"] == "pending"
+    assert legacy_pending.get("/wallet")["balance"] == 0
+    member = api(origin)
+    username = "fixturereview"
+    contact = {"email": f"{username}@example.test", "phone": "+1 202 555 0142"}
+    registration = {"username": username, "fullName": "Manual review fixture", "password": password,
+                    "consentAccepted": True, **contact}
+    mail_before = sql("SELECT count(*) FROM identity_mail_outbox")
+    for required in contact:
+        member.post("/auth/register", {key: value for key, value in registration.items() if key != required}, 400)
+    _, result = member.post("/auth/register", registration, 201)
+    assert result["status"] == "pending" and not result["verificationRequired"] and result["delivery"] is None
+    session = member.login(username, password)
+    assert session["mode"] == "main" and session["status"] == "pending"
+    state = member.get("/auth/account-status")
+    assert not state["requiresVerifiedEmail"] and not state["emailVerified"] and not state["emailDeliveryAvailable"]
+    assert member.get("/preferences")["theme"] == "dark"
+    member.request("PUT", "/preferences", {"theme": "light", "tabTitle": "", "tabIcon": "default",
+                                          "compact": False, "notificationPreviews": False})
+    assert member.get("/preferences")["theme"] == "light"
+    assert member.get("/wallet")["balance"] == 0
+    member.get("/explore/posts")
+    member.get("/planner/events")
+    member.get("/studio/boards")
+    member.get("/games")
+
+    friend_request = member.post("/friends/requests", {"username": "fixturefriend"}, 201)[1]
+    friend.request("PATCH", f"/friends/requests/{friend_request['id']}", {"action": "accept"}, (204,))
+    thread = member.post("/conversations/direct", {"userId": friend_id}, 201)[1]
+    path = f"/conversations/{thread['id']}/messages"
+    message = member.post(path, {"body": "Pending member can chat", "clientOperationId": str(uuid4())}, 201)[1]
+    assert friend.get(path)["items"][0]["id"] == message["id"]
+    assert member.get("/wallet")["freeMessages"] == 9
+    assert member.post("/wallet/claim", {}, 200)[1]["balance"] == 10
+    game = member.post("/rooms", {"gameId": "tic-tac-toe"}, 201)[1]
+    room = f"/rooms/{game['id']}"
+    invite = member.post(room + "/invitations", {"username": "fixturefriend"}, 200)[1]
+    friend.post(f"/rooms/invitations/{invite['id']}/accept", {}, 200)
+    for player in (member, friend):
+        player.post(room + "/ready", {"ready": True}, 200)
+    member.post(room + "/start", {}, 200)
+    assert member.get("/wallet")["balance"] == 0
+
+    user_id = UUID(session["id"])
+    directory = admin.get(f"/admin/users?q={username}&status=pending")
+    assert directory["items"][0]["id"] == session["id"]
+    assert sql("SELECT count(*) FROM identity_mail_outbox") == mail_before
+    decision = f"/admin/users/{user_id}"
+    member.request("PATCH", decision, {"status": "approved"}, (403,))
+    review = admin.get(decision + "/contact-review")
+    assert review["email"] == contact["email"] and review["phone"] == contact["phone"]
+    admin.request("PATCH", decision, {"status": "approved", "reviewVersion": review["reviewVersion"]})
+    approved = member.get("/auth/session")
+    assert approved["status"] == "approved" and approved["sessionId"] == session["sessionId"]
+    assert not member.get("/auth/account-status")["emailVerified"]
+    assert member.get("/wallet")["balance"] == 500
+
+    for status in ("rejected", "suspended", "archived"):
+        admin.request("PATCH", decision, {"status": status, "reason": "Isolated moderation fixture"})
+        member.request("GET", "/auth/session", expected=(401,))
+        member.post("/auth/login", {"username": username, "password": password, "durationMinutes": 15}, 403)
+        next_status = "restore" if status == "archived" else "pending"
+        admin.request("PATCH", decision, {"status": next_status, "reason": "Reopen the isolated fixture"})
+        assert member.login(username, password)["status"] == "pending"
+
+    review = admin.get(decision + "/contact-review")
+    admin.request("PATCH", decision, {"status": "approved", "reviewVersion": review["reviewVersion"]})
+    assert member.get("/wallet")["balance"] == 500
+    assert sql(f'''SELECT count(*) FROM wallet.wallet_ledger
+                   WHERE "AccountId" = '{user_id}' AND "Kind" = 'joining-bonus' ''') == "1"
+    print("Manual review verified required contacts, enabled app use, no queued mail, moderation and one joining credit.", flush=True)
+
+
 def run(args, scratch):
     smoke = runpy.run_path(str(Path(__file__).with_name("smoke-social.py")))
     api, account = smoke["Api"], smoke["account"]
@@ -75,7 +149,8 @@ def run(args, scratch):
         Identity__PublicUrl="http://localhost:4200", Identity__Email__Mode="Pickup",
         Identity__Email__PickupPath=str(scratch / "mail"), Identity__DataKey=key(),
         Social__DataKey=key(), Identity__Bootstrap__AdminUsername="fixtureadmin",
-        Identity__Bootstrap__AdminPassword=admin_password, Identity__Bootstrap__SuperUsername="fixturesuper",
+        Identity__Bootstrap__AdminPassword=admin_password, Identity__Bootstrap__AdminMaySuspend="true",
+        Identity__Bootstrap__SuperUsername="fixturesuper",
         Identity__Bootstrap__SuperPassword=secrets.token_urlsafe(28),
         Identity__Bootstrap__SuperTotpSecret=base64.b32encode(secrets.token_bytes(20)).decode(),
     )
@@ -97,11 +172,12 @@ def run(args, scratch):
             subprocess.run([postgres("createdb"), database], env=env, check=True)
             created.append(database)
         env["ConnectionStrings__Platform"] = connection(old_db)
-        alice, friend, admin = (api(origin) for _ in range(3))
+        alice, friend, admin, legacy_pending = (api(origin) for _ in range(4))
         password = f"Fixture-{secrets.token_urlsafe(26)}"
         with api_process(args.baseline_api, env, origin, scratch / "v1.log"):
             alice_id = account(alice, "fixturealice", password)
             friend_id = account(friend, "fixturefriend", password)
+            account(legacy_pending, "fixturelegacyreview", password)
             admin.post("/admin/login", {"username": "fixtureadmin", "password": admin_password, "durationMinutes": 15}, 200)
             for account_id in (alice_id, friend_id):
                 route = f"/admin/users/{account_id}"
@@ -139,6 +215,10 @@ def run(args, scratch):
         print("Encrypted V1 fixture backup restored into a separate database.", flush=True)
 
         env["ConnectionStrings__Platform"] = connection(restored_db)
+        if args.strict_approval:
+            env["Identity__RequireApproval"] = "true"
+        else:
+            env["Identity__Email__Mode"] = "Disabled"
         for _ in range(2):
             with (scratch / "migration.log").open("ab") as stream:
                 subprocess.run(["dotnet", str(args.target_api), "--migrate"], cwd=args.target_api.parent,
@@ -160,6 +240,8 @@ def run(args, scratch):
             def sql(statement):
                 return subprocess.run([postgres("psql"), "-XAt", "-v", "ON_ERROR_STOP=1", "-d", restored_db,
                                        "-c", statement], env=env, check=True, capture_output=True, text=True).stdout.strip()
+            if not args.strict_approval:
+                verify_manual_review(api, origin, legacy_pending, friend, admin, password, friend_id, sql)
             assert not alice.get("/notifications/push")["categories"]["planner"]
             assert not friend.get("/notifications/push")["categories"]["planner"]
             push_choices = {"friends": True, "groups": True, "messages": False}
@@ -208,6 +290,7 @@ def run(args, scratch):
                 browser_env = dict(os.environ, FCM_BROWSER_API=origin, FCM_BROWSER_MAIL=env["Identity__Email__PickupPath"],
                                    FCM_BROWSER_ADMIN_PASSWORD=admin_password, FCM_BROWSER_ASSETS=str(args.browser_assets),
                                    FCM_BROWSER_LEGACY_PASSWORD=password, FCM_BROWSER_LEGACY_CONVERSATION=direct["id"],
+                                   FCM_BROWSER_STRICT_APPROVAL="true" if args.strict_approval else "false",
                                    FCM_BROWSER_TEST_MEDIA="true" if args.test_media else "false",
                                    FCM_BROWSER_TEST_PRESENCE="true" if args.test_presence else "false")
                 subprocess.run(["node", str(Path(__file__).resolve().with_name("test-v2-browser.mjs"))],
@@ -233,6 +316,7 @@ if __name__ == "__main__":
     parser.add_argument("--browser-assets", type=lambda value: Path(value).resolve())
     parser.add_argument("--test-media", action="store_true")
     parser.add_argument("--test-presence", action="store_true")
+    parser.add_argument("--strict-approval", action="store_true")
     parser.add_argument("--ffmpeg", default="ffmpeg")
     parser.add_argument("--ffprobe", default="ffprobe")
     with tempfile.TemporaryDirectory(prefix="fcm-v2-upgrade-") as temporary:

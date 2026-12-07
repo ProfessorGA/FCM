@@ -28,7 +28,7 @@ internal sealed class PlannerReminders(IServiceScopeFactory scopes, ILogger<Plan
         var db = services.GetRequiredService<CommunityDbContext>();
         var now = SocialModule.Now;
         var due = db.Events.Where(plan => plan.ReminderAt <= now && plan.ReminderSentAt == null &&
-            plan.StartsAt > now && plan.CancelledAt == null && CommunityModule.ApprovedPeople(db)
+            plan.StartsAt > now && plan.CancelledAt == null && CommunityModule.ActivePeople(db)
                 .Any(person => person.Id == plan.OwnerId));
         if (!await due.AnyAsync(ct)) return;
         var gate = services.GetRequiredService<SocialWriteGate>();

@@ -47,6 +47,7 @@ public sealed class PresenceHistory(IServiceScopeFactory scopes, ILogger<Presenc
         var gate = services.GetRequiredService<SocialWriteGate>();
         var identity = services.GetRequiredService<IdentityDbContext>();
         var db = services.GetRequiredService<SocialDbContext>();
+        var allowPending = services.GetRequiredService<FcmAccountPolicy>().AllowPendingAccess;
         var owners = list.Select(item => item.Owner).Distinct().ToArray();
         await gate.Semaphore.WaitAsync(ct);
         try
@@ -55,7 +56,8 @@ public sealed class PresenceHistory(IServiceScopeFactory scopes, ILogger<Presenc
             await SocialModule.LockWritesAsync(db, ct);
             var current = await identity.ConsentRecords.AsNoTracking().Where(consent => owners.Contains(consent.AccountId) &&
                     consent.Version == IdentityActions.ConsentVersion &&
-                    identity.Accounts.Any(account => account.Id == consent.AccountId && account.Mode == "main" && account.Status == "approved"))
+                    identity.Accounts.Any(account => account.Id == consent.AccountId && account.Mode == "main" &&
+                        (account.Status == "approved" || allowPending && account.Status == "pending")))
                 .GroupBy(consent => consent.AccountId)
                 .Select(group => group.OrderByDescending(consent => consent.RecordedAt).ThenByDescending(consent => consent.Id).First())
                 .ToArrayAsync(ct);

@@ -4,7 +4,7 @@ using Microsoft.EntityFrameworkCore.Storage;
 namespace FriendsPlatform.Infrastructure.Wallet;
 
 // Payment work uses the message or game DbContext's existing physical transaction.
-public sealed class WalletPayments(TimeProvider clock, TimeZoneInfo zone, bool enabled = true)
+public sealed class WalletPayments(TimeProvider clock, TimeZoneInfo zone, bool enabled = true, bool allowPending = false)
 {
     public Task ChargeMessageAsync(DbContext source, Guid accountId, Guid messageId, string body,
         Guid? quoteVersion, CancellationToken ct) =>
@@ -31,7 +31,7 @@ public sealed class WalletPayments(TimeProvider clock, TimeZoneInfo zone, bool e
         var options = new DbContextOptionsBuilder<WalletDbContext>().UseNpgsql(source.Database.GetDbConnection()).Options;
         await using var db = new WalletDbContext(options);
         await db.Database.UseTransactionAsync(transaction.GetDbTransaction(), ct);
-        await work(new WalletService(db, clock, zone));
+        await work(new WalletService(db, clock, zone, allowPending));
         await db.SaveChangesAsync(ct);
     }
 }
@@ -40,7 +40,7 @@ public sealed partial class WalletService
 {
     internal async Task ChargeAttachmentAsync(Guid owner, Guid messageId, string kind, Guid expectedPrice, CancellationToken ct)
     {
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         var wallet = (await LockWallets(owner, owner, ct)).Single();
         var quote = await QuoteAsync(kind, null, ct);
         RequireCurrentPrice(expectedPrice, quote);
@@ -52,7 +52,7 @@ public sealed partial class WalletService
     internal async Task ChargeTextAsync(Guid owner, Guid messageId, Guid operationId, string body, string? previousBody,
         Guid? expectedPrice, CancellationToken ct)
     {
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         var wallet = (await LockWallets(owner, owner, ct)).Single();
         var now = clock.GetUtcNow();
         var quote = await QuoteAsync("text", body, ct);
@@ -98,11 +98,12 @@ public sealed partial class WalletService
         var ids = participants.Distinct().ToArray();
         var owners = await db.Database.SqlQuery<Guid>($"""
             SELECT "Id" AS "Value" FROM public.users
-            WHERE "Mode" = 'main' AND "Status" = 'approved' AND "Id" = ANY({ids})
+            WHERE "Mode" = 'main' AND ("Status" = 'approved' OR ({allowPending} AND "Status" = 'pending'))
+                AND "Id" = ANY({ids})
             ORDER BY "Id" FOR SHARE
             """).ToListAsync(ct);
         if (owners.Count != ids.Length)
-            throw new WalletProblem(409, "Each player needs an approved account to start a match.");
+            throw new WalletProblem(409, "Each player needs an active account to start a match.");
 
         var wallets = await db.Wallets.FromSqlInterpolated($"""
             SELECT * FROM wallet.wallets WHERE "AccountId" = ANY({ids}) ORDER BY "AccountId" FOR UPDATE

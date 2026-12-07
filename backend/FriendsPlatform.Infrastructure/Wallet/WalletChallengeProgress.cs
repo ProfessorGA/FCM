@@ -17,7 +17,7 @@ public sealed partial class WalletService
         period ??= "week";
         if (period is not ("week" or "month"))
             throw new WalletProblem(400, "Choose the week or month leaderboard.");
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         var day = Day(clock.GetUtcNow());
         var daysSinceMonday = ((int)day.DayOfWeek + 6) % 7;
         var start = period == "week" ? day.AddDays(-daysSinceMonday) : day.AddDays(1 - day.Day);
@@ -54,7 +54,7 @@ public sealed partial class WalletService
     public async Task SetChallengeRankingAsync(Guid owner, bool participating, CancellationToken ct)
     {
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         if (participating)
             await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO wallet.challenge_ranking_preferences ("AccountId", "JoinedAt")

@@ -23,13 +23,13 @@ async function openAuth(path: string, delivery: { delivery?: 'pickup'; verificat
 }
 
 describe('public authentication', () => {
-  it('requires email at registration and explains verification before approval', async () => {
+  it('requires email and phone and keeps the optional strict verification flow', async () => {
     const { harness, page, root, post } = await openAuth('/register', { verificationRequired: true });
     const dialog = root.querySelector('dialog')!;
     const showModal = vi.fn(() => { dialog.open = true; });
     Object.defineProperty(dialog, 'showModal', { value: showModal });
     expect(root.querySelector('input[name="email"][type="email"][required]')).not.toBeNull();
-    expect(root.querySelector('input[name="phone"][type="tel"]:not([required])')).not.toBeNull();
+    expect(root.querySelector('input[name="phone"][type="tel"][required]')).not.toBeNull();
     expect(root.textContent).toContain('Authorized Super Admins can review them');
     expect(root.querySelector('a[href="/resend-verification"]')).toBeNull();
     page.fullName = '  Test Member  ';
@@ -48,6 +48,18 @@ describe('public authentication', () => {
     expect(dialog.textContent).toContain('Verify your email');
     expect(dialog.textContent).toContain('An Admin will review your account after verification.');
     expect(dialog.querySelector('a[href="/login"]')?.textContent).toContain('Continue to sign in');
+  });
+
+  it('shows manual review and sign-in instructions when verification is disabled', async () => {
+    const { harness, page, root } = await openAuth('/register', { verificationRequired: false });
+    const dialog = root.querySelector('dialog')!;
+    Object.defineProperty(dialog, 'showModal', { value: () => { dialog.open = true; } });
+    await page.submit();
+    harness.detectChanges();
+    expect(dialog.open).toBe(true);
+    expect(dialog.textContent).toContain('Admin approval pending');
+    expect(dialog.textContent).toContain('You can sign in');
+    expect(dialog.textContent).not.toContain('verification link');
   });
 
   it('tells users when email delivery blocks legacy password recovery', async () => {

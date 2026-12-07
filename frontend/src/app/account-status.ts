@@ -8,6 +8,7 @@ import { ReviewNotifications } from './review-notifications';
 interface ReviewState {
   status: string;
   emailVerified: boolean;
+  requiresVerifiedEmail: boolean;
   emailDeliveryAvailable: boolean;
   decision?: { kind: string; reason: string | null };
 }
@@ -29,6 +30,9 @@ interface ReviewState {
             @if (review.decision?.kind === 'account.rejected' && review.decision?.reason) {
               <p class="notice">{{review.decision?.reason}}</p>
             }
+          } @else if (review.requiresVerifiedEmail === false) {
+            <p>An Admin will review the email address and phone number you submitted. You can use FCM while you wait.</p>
+            <a class="button button-primary full" routerLink="/app">Open FCM</a>
           } @else if (review.emailVerified) {
             <p>Your email is verified. An Admin needs to approve your account before you can use chats and games.</p>
           } @else {
@@ -71,7 +75,7 @@ export class AccountStatus {
     if (!review) return 'Account status';
     if (review.status === 'approved') return 'Account approved';
     if (review.status === 'rejected') return 'Account application rejected';
-    return review.emailVerified ? 'Admin approval pending' : 'Verify your email';
+    return review.requiresVerifiedEmail === false || review.emailVerified ? 'Admin approval pending' : 'Verify your email';
   });
 
   constructor() {

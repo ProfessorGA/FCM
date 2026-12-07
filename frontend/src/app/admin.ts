@@ -92,7 +92,7 @@ const statusOptions = [
   { id: 'rejected', name: 'Reject' },
   { id: 'reverification', name: 'Request reverification' }, { id: 'suspended', name: 'Suspend' },
   { id: 'pending', name: 'Return to review' },
-  { id: 'archived', name: 'Archive account' }, { id: 'restore', name: 'Restore to pending review' },
+  { id: 'archived', name: 'Remove account (archive)' }, { id: 'restore', name: 'Restore to pending review' },
 ];
 const accountFilters = [
   { id: '', label: 'All accounts' }, { id: 'active', label: 'Active' }, { id: 'pending', label: 'Pending' },
@@ -241,8 +241,8 @@ export class Admin {
     if (status === 'archived') return this.can('users.suspend');
     if (status === 'suspended') return this.can('users.suspend');
     if (!this.can('verification.manage')) return false;
-    if (status === 'pending') return !!user.requiresVerifiedEmail && user.status === 'rejected';
-    return status !== 'reverification' || !!user.emailVerifiedAt;
+    if (status === 'pending') return user.status === 'rejected' || user.status === 'reverification';
+    return status !== 'reverification' || !!user.requiresVerifiedEmail && !!user.emailVerifiedAt;
   }
 
   async load() {

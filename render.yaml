@@ -21,13 +21,11 @@ services:
         sync: false
       - key: Identity__PublicUrl
         sync: false
+      - key: Identity__RequireApproval
+        value: "false"
       - key: Identity__DataKey
         generateValue: true
       - key: Social__DataKey
         generateValue: true
       - key: Identity__Email__Mode
-        value: Resend
-      - key: Identity__Email__ApiKey
-        sync: false
-      - key: Identity__Email__From
-        sync: false
+        value: Disabled

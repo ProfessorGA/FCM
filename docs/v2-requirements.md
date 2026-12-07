@@ -6,7 +6,7 @@ V2 upgrades the Angular 21 PWA, ASP.NET Core 10 API, SignalR and PostgreSQL mono
 
 | ID | Acceptance |
 | --- | --- |
-| V2-IAM-01 | Registration requires email verification and an audited Admin approval. Existing approved accounts retain access. Pending and rejected accounts can sign in only to status and free support. Crafted Main, Demo and hub requests are denied. Approval updates an existing restricted session. |
+| V2-IAM-01 | Registration requires an email address and phone number for manual Admin review. Sign-up sends no verification email. Pending members can sign in and use FCM. Audited Admin decisions approve, reject, suspend, or archive accounts. Rejection, suspension and archive revoke Main and Demo sessions. Existing approved accounts retain access. |
 | V2-IAM-02 | Explicitly trusted installed mobile PWA sessions rotate hashed refresh tokens with replay detection and remote revocation. Browser sessions still use short configurable durations and extensions. Logout, reset, suspension, lost-device removal and storage eviction are handled. |
 | V2-IAM-03 | Offer informed, opt-in post-sign-in device location with an ON preference by default. Denial, revocation and opt-out stop collection. Short retained coordinates include accuracy and time and are visible only in audited investigation or to the owner. |
 | V2-RT-01 | Presence aggregates connected, active, idle/background and unavailable state across devices, with bounded privacy-preserving observations and expiry. Peer and staff views enforce their separate permissions. |
@@ -34,11 +34,11 @@ V2 upgrades the Angular 21 PWA, ASP.NET Core 10 API, SignalR and PostgreSQL mono
 
 ## Decisions and constraints
 
-- Authentication derives `limited` or `main` from the stored account status on each request. A restricted cookie remains valid for status and support. Account decisions revoke active sessions when access is withdrawn. The compatibility setting exists for the isolated V1 test pass and transition rollback.
+- Authentication derives access from the stored account status on each request. Pending members can use Main and Demo in manual review mode. The optional strict approval policy still issues restricted sessions for status and support. Account decisions revoke sessions when access is withdrawn.
 - The Postgres database remains the source of truth. Migrations are additive. Keep existing identifiers and encrypted fields when adding tables, indexes or columns. Media remains unavailable until an actual Neon capacity measurement and end-to-end validation exist.
 - Use explicit stored consent before invoking browser geolocation. Treat browser coordinates as device-reported, and never infer exact GPS from IP or inspect browser activity outside FCM.
 - All coin balances are integer virtual credits. Payments, wagering, cashouts and random paid prizes are excluded by the product specification.
-- Keep approved V1 accounts and conversations intact. Existing pending accounts with no primary email can submit their address on the restricted status screen. Grandfathering an approved account does not populate previously absent verification or location records.
+- Keep approved V1 accounts and conversations intact. Existing pending members can submit missing contact details from their profile. Manual approval preserves the existing email verification state.
 
 ## Free-tier sources
 
@@ -46,4 +46,4 @@ Provider terms were checked on 2 December 2026. The Neon announcement lists 1 GB
 
 Vercel Hobby is limited to personal noncommercial use. Render Free has an ephemeral disk, spins down after 15 idle minutes and provides 750 free instance hours per workspace per month. These can affect delivery and reconnect. [Vercel Hobby](https://vercel.com/docs/plans/hobby), [Render Free](https://render.com/docs/free)
 
-Production email verification uses Resend or Brevo over HTTPS and requires a configured verified sender. With no available adapter, registration returns HTTP 503. Development pickup delivery writes local mail for isolated tests. [Sender configuration and acceptance](deployment.md#email-and-web-push)
+Production uses manual contact review with email delivery disabled. The isolated strict approval tests use the development pickup adapter. [Registration and Web Push configuration](deployment.md#registration-and-web-push)

@@ -1,10 +1,13 @@
+using FriendsPlatform.Infrastructure.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 
 namespace FriendsPlatform.Infrastructure.Community;
 
-public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> options) : DbContext(options)
+public sealed class CommunityDbContext(DbContextOptions<CommunityDbContext> options, FcmAccountPolicy? accounts = null) : DbContext(options)
 {
+    public bool AllowPendingAccess => accounts?.AllowPendingAccess == true;
+
     public DbSet<CommunityPost> Posts => Set<CommunityPost>();
     public DbSet<ExplorePhoto> Photos => Set<ExplorePhoto>();
     public DbSet<ExplorePhotoUpload> PhotoUploads => Set<ExplorePhotoUpload>();

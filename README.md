@@ -21,14 +21,7 @@ On Windows x64, the [Visual Studio 2026 and VS Code setup](docs/deployment.md#wi
    npm --prefix frontend start
    ```
 
-5. Visit [http://localhost:4200](http://localhost:4200). Create an account with a test address, then retrieve its verification message from the development mail volume.
-
-   ```sh
-   docker compose exec api ls /var/fcm/mail
-   docker compose exec api cat /var/fcm/mail/MESSAGE.eml
-   ```
-
-Open the verification link from the message, then sign in to check approval status. An Admin approves the account before Main or Demo access is available. The development pickup adapter writes mail to the local volume. [Native .NET run instructions](docs/deployment.md#native-development)
+5. Visit [http://localhost:4200](http://localhost:4200). Register with a test email address and phone number, then sign in. An Admin can review your contacts in the user directory while you use FCM. [Native .NET run instructions](docs/deployment.md#native-development)
 
 ## Verify the build
 

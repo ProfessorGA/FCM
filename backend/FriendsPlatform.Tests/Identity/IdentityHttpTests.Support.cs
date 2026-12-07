@@ -93,8 +93,9 @@ public sealed partial class IdentityHttpTests
 
         var token = await PickupToken("verify", email);
         await Request(requester, "/auth/verify", HttpMethod.Post, new { token }, HttpStatusCode.NoContent);
+        var review = await Request(staff, $"/admin/users/{ownerId}/contact-review");
         await Request(staff, $"/admin/users/{ownerId}", HttpMethod.Patch,
-            new { status = "approved", reason = "Verified fixture application." });
+            new { status = "approved", reason = "Verified fixture application.", reviewVersion = review.GetProperty("reviewVersion").GetGuid() });
         var export = await Request(requester, "/privacy/export");
         Assert.Equal(subject, Assert.Single(export.GetProperty("supportTickets").EnumerateArray()).GetProperty("subject").GetString());
         Assert.Equal(2, export.GetProperty("supportMessages").GetArrayLength());
@@ -146,5 +147,5 @@ public sealed partial class IdentityHttpTests
 
     private static Task<System.Text.Json.JsonElement> Register(HttpClient browser, string username, string email, string password) =>
         Request(browser, "/auth/register", HttpMethod.Post,
-            new { username, email, password, fullName = "Support fixture", consentAccepted = true }, HttpStatusCode.Created);
+            new { username, email, phone = "+1 202 555 0106", password, fullName = "Support fixture", consentAccepted = true }, HttpStatusCode.Created);
 }

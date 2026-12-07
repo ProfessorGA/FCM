@@ -163,6 +163,8 @@ internal sealed class IdentityAdminActions(IdentityDbContext db, IdentityEmail e
         }
         if (input.Status == "reverification")
         {
+            if (!policy.RequireApproval)
+                return Results.Problem(statusCode: 409, title: "Registration contacts are reviewed by an Admin.");
             if (account.EmailCiphertext is null || account.EmailLookup is null)
                 return Results.Problem(statusCode: 409, title: "This account does not have an email address for email verification.");
             if (!email.Available)

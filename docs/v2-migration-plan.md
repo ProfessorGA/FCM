@@ -2,16 +2,16 @@
 
 1. Confirm `git status --short --branch`, remote `ProfessorGA/FCM` and the intended next commit. No production environment is used for automated fixture tests.
 2. Before deployment take an encrypted backup using the existing [deployment runbook](deployment.md). Recover it into a separate PostgreSQL database and verify counts and schema history for accounts, sessions, conversations, messages, rooms and settings. Use synthetic tests or a restricted approved backup environment.
-3. Apply additive Identity, Social, Games and any new module migrations to the disposable upgrade database. Re-run migration application and check one-time backfills and existing references. Existing approved accounts retain their status. Verify the email adapter before adopting the approval gate.
-4. Run Release tests, both V1 compatibility and default V2 approval fixtures, frontend checks, browser checks and secret scanning. Review the [traceability matrix](feature-traceability.md#v2-feature-traceability) for requirements with missing evidence.
-5. The operator deploys the API and frontend to their existing destinations. Verify database readiness and manual handling of a verification email before sharing the release. Validate static cache refresh, then exercise approved, restricted, Demo and Admin navigation from separate browsers.
-6. On failure, keep the last known working frontend and API matched. Prefer forward fixes or a verified prior application release against the additive schema. Use `Identity__RequireApproval=false` only for an intentional V1 compatibility rollback. A restore to an earlier database point has potential post-backup data loss and requires explicit operator approval.
+3. Apply additive Identity, Social, Games, Wallet and Community migrations to the disposable upgrade database. Re-run migration application and check one-time backfills and existing references. Existing approved accounts retain their status.
+4. Run Release tests, manual review and strict approval fixtures, frontend checks, browser checks and secret scanning. Review the [traceability matrix](feature-traceability.md#v2-feature-traceability).
+5. Deploy the API and frontend to their existing destinations. Verify database readiness and the hosted registration page. Exercise signup, sign-in while pending and Admin moderation in the isolated browser fixture.
+6. On failure, keep the last known working frontend and API matched. Prefer forward fixes or a verified prior application release against the additive schema. A restore to an earlier database point has potential post-backup data loss and requires explicit operator approval.
 
-## Limited accounts
+## Manual account review
 
-Set `Identity__RequireApproval=true` for V2 (the application default). Configure `Identity__PublicUrl` for the actual HTTPS frontend and `Identity__Email__Mode`, `Identity__Email__From` and `Identity__Email__ApiKey` for [Resend or Brevo](deployment.md#email-and-web-push). Keep real values in the provider environment. Development may use pickup mode. When delivery is unavailable the signup flow reports the failure instead of granting unverified access.
+Use `Identity__RequireApproval=false` (the default) and `Identity__Email__Mode=Disabled` for the live site. Set `Identity__PublicUrl` to the HTTPS frontend. Members submit both contacts at registration and can sign in while their review is pending. Admins approve from the current contact review or use **Change status** to reject, suspend, archive, or restore an account.
 
-Approved V1 accounts keep access even when no old verification timestamp exists. A pending legacy account can sign in to its limited status page and request email verification. If a legacy member also has a Demo credential, it remains linked and becomes usable once the Main account is approved.
+Approved V1 accounts keep access. A pending legacy account can sign in and complete missing contacts from its profile. The upgrade provisions a zero-balance wallet for pending members so daily claims and short messages work. The one-time 500-coin joining credit is granted at approval. Coin transfers between friends require both accounts to be approved.
 
 The default `Wallet__ChargeFeatures=true` enables the V2 text and match-entry debits. Set it to `false` only for a deliberate compatibility run with legacy clients or an emergency transition rollback. The wallet schema still migrates and preserves balances and its immutable ledger. `Wallet__RewardTimeZone` defaults to `Asia/Kolkata`.
 
@@ -30,7 +30,7 @@ python deployment/test-v2-upgrade.py --baseline-api /path/to/v1/FriendsPlatform.
   --target-api /path/to/v2/FriendsPlatform.Api.dll --pg-bin /path/to/postgresql/bin --pg-port 55438
 ```
 
-To also run the Playwright smoke, build the Angular frontend and pass `--browser-assets frontend/dist/fcm/browser`. Install Playwright locally with a Chromium browser, or set `FCM_PLAYWRIGHT_MODULE` to the installed Playwright `index.mjs` and `FCM_CHROMIUM_PATH` to the installed Chrome or Chromium executable. The smoke uses a local HTTP frontend on port 4297 and verifies registration, restricted chat access, email pickup, approval, the roadmap, and navigation at a phone-sized viewport. Physical camera, microphone, installed PWA and Web Push checks remain separate.
+To also run the Playwright smoke, build the Angular frontend and pass `--browser-assets frontend/dist/fcm/browser`. Install Playwright locally with a Chromium browser, or set `FCM_PLAYWRIGHT_MODULE` to the installed Playwright `index.mjs` and `FCM_CHROMIUM_PATH` to the installed Chrome or Chromium executable. The smoke uses a local HTTP frontend on port 4297 and exercises registration, sign-in while pending, Admin contact review, the roadmap and navigation at a phone-sized viewport. Pass `--strict-approval` to exercise the optional email pickup and restricted-session policy. Physical camera, microphone, installed PWA and Web Push checks remain separate.
 
 Add `--test-media` to exercise attachment uploads against the restored fixture. FFmpeg and FFprobe must be on the executable path or supplied via `--ffmpeg` and `--ffprobe`. The harness verifies all three formats, shared chat and Explore quotas, invalid uploads, duplicate retries, wallet debits, encrypted history, ranged access and expiry. Playwright exercises both photo flows and simulated microphone capture when browser assets and media tests are enabled.
 

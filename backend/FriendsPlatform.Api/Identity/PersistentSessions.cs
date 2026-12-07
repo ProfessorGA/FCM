@@ -7,7 +7,7 @@ using Npgsql;
 namespace FriendsPlatform.Api.Identity;
 
 internal sealed class PersistentSessions(IdentityDbContext db, FcmSessionAccess access, IdentityCookies cookies,
-    RealtimeAudience realtime, TimeProvider clock)
+    RealtimeAudience realtime, TimeProvider clock, FcmAccountPolicy policy)
 {
     private const string CookieName = "mobile";
     private static readonly TimeSpan MaxLifetime = TimeSpan.FromDays(30);
@@ -31,7 +31,8 @@ internal sealed class PersistentSessions(IdentityDbContext db, FcmSessionAccess 
 
     public async Task<IResult> EnrollAsync(HttpContext context, CancellationToken ct)
     {
-        if (!context.User.HasClaim("status", "approved"))
+        if (!context.User.HasClaim("status", "approved") &&
+            !(policy.AllowPendingAccess && context.User.HasClaim("status", "pending")))
             return Results.Forbid();
         var sessionId = IdentityActions.ReadId(context, "session_id");
         var proof = cookies.Read(context, "device");
@@ -75,6 +76,7 @@ internal sealed class PersistentSessions(IdentityDbContext db, FcmSessionAccess 
         var now = clock.GetUtcNow();
         var proofHash = IdentitySecrets.HashToken(proof);
         var tokenHash = IdentitySecrets.HashToken(token);
+        var allowPending = policy.AllowPendingAccess;
         await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
         try
         {
@@ -83,7 +85,7 @@ internal sealed class PersistentSessions(IdentityDbContext db, FcmSessionAccess 
                                join account in db.Accounts.AsNoTracking() on grant.AccountId equals account.Id
                                where grant.TokenHash == tokenHash && grant.ExpiresAt > now && grant.RevokedAt == null
                                    && device.AccountId == account.Id && device.RevokedAt == null && device.TokenHash == proofHash
-                                   && account.Mode == "main" && account.Status == "approved"
+                                   && account.Mode == "main" && (account.Status == "approved" || allowPending && account.Status == "pending")
                                select new { Grant = grant, Device = device, Account = account }).SingleOrDefaultAsync(ct);
             if (match is null)
                 return Results.Unauthorized();
@@ -125,7 +127,7 @@ internal sealed class PersistentSessions(IdentityDbContext db, FcmSessionAccess 
             cookies.Write(context, "session", sessionToken, expiry);
             cookies.Clear(context, "elevation");
             return Results.Ok(new SessionView(match.Account.Id, match.Account.OwnerId, match.Account.Username,
-                match.Account.DisplayName, "main", expiry, now, "approved", [], session.Id));
+                match.Account.DisplayName, "main", expiry, now, match.Account.Status, [], session.Id));
         }
         catch (Exception error) when (Retryable(error))
         {

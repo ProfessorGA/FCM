@@ -121,45 +121,75 @@ try {
     const suffix = randomBytes(5).toString('hex');
     const user = 'browser' + suffix;
     const email = user + '@example.test';
+    const phoneNumber = '+1 202 555 0149';
     const password = randomBytes(18).toString('base64url') + '!App';
     const jsonHeaders = { Origin: origin };
+    const requireVerification = fixture.FCM_BROWSER_STRICT_APPROVAL === 'true';
 
     await page.goto(origin + '/register');
     await page.getByLabel('Full name', { exact: true }).fill('Isolated browser member');
     await page.getByLabel('Username', { exact: true }).fill(user);
     await page.getByLabel('Email address', { exact: true }).fill(email);
+    await page.getByLabel('Phone number', { exact: true }).fill(phoneNumber);
     await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByLabel('I acknowledge the privacy', { exact: true }).check();
     await page.getByRole('button', { name: 'Create account' }).click();
-    await page.getByRole('dialog').waitFor();
+    await page.getByRole('dialog').getByRole('heading', {
+      name: requireVerification ? 'Verify your email' : 'Admin approval pending', exact: true,
+    }).waitFor();
     await signIn(page, user, password);
-    await page.getByRole('heading', { name: 'Verify your email', exact: true }).waitFor();
+    if (requireVerification) {
+      await page.getByRole('heading', { name: 'Verify your email', exact: true }).waitFor();
+    } else {
+      await page.getByText('Admin approval is pending. You can use FCM while you wait.', { exact: true }).waitFor();
+      await page.goto(origin + '/account/status');
+      await page.getByRole('heading', { name: 'Admin approval pending', exact: true }).waitFor();
+    }
     const restricted = await desktop.request.get(api.origin + '/api/v1/conversations', { headers: jsonHeaders });
-    assert.equal(restricted.status(), 403);
+    assert.equal(restricted.status(), requireVerification ? 403 : 200);
     const pushUrl = api.origin + '/api/v1/notifications/push';
     const pendingAlerts = await desktop.request.get(pushUrl, { headers: jsonHeaders });
     assert.equal(pendingAlerts.status(), 200);
-    assert.deepEqual(Object.keys((await pendingAlerts.json()).categories).sort(), ['account', 'support']);
+    const pendingCategories = (await pendingAlerts.json()).categories;
+    if (requireVerification) {
+      assert.deepEqual(Object.keys(pendingCategories).sort(), ['account', 'support']);
+    } else {
+      assert.equal(pendingCategories.messages, false);
+      assert.equal(pendingCategories.gameInvites, false);
+    }
     const preferences = await desktop.request.put(pushUrl + '/categories', {
       headers: jsonHeaders, data: { account: true, gameInvites: true },
     });
     assert.equal(preferences.status(), 204);
     const session = await (await desktop.request.get(api.origin + '/api/v1/auth/session')).json();
 
-    await page.goto(await mailLink(email));
-    await page.getByRole('button', { name: 'Verify email', exact: true }).click();
-    await page.getByRole('link', { name: 'Continue to sign in', exact: true }).waitFor();
+    if (requireVerification) {
+      await page.goto(await mailLink(email));
+      await page.getByRole('button', { name: 'Verify email', exact: true }).click();
+      await page.getByRole('link', { name: 'Continue to sign in', exact: true }).waitFor();
+    }
     const staff = await browser.newContext();
     const admin = await staff.request.post(api.origin + '/api/v1/admin/login',
       { headers: jsonHeaders, data: { username: 'fixtureadmin', password: fixture.FCM_BROWSER_ADMIN_PASSWORD, durationMinutes: 15 } });
     assert.equal(admin.status(), 200);
-    const approval = await staff.request.patch(api.origin + '/api/v1/admin/users/' + session.id,
-      { headers: jsonHeaders, data: { status: 'approved', reason: 'Isolated Playwright browser acceptance' } });
-    assert.equal(approval.status(), 200);
+    const staffPage = await staff.newPage();
+    await staffPage.goto(origin + '/admin/users');
+    const account = staffPage.locator('.list-row').filter({ hasText: '@' + user });
+    await account.getByRole('button', { name: 'Approve', exact: true }).click();
+    await staffPage.getByText(email, { exact: true }).waitFor();
+    await staffPage.getByText(phoneNumber, { exact: true }).waitFor();
+    if (requireVerification) {
+      await staffPage.getByLabel('Reason for approval').fill('Isolated Playwright browser acceptance');
+    }
+    await staffPage.getByRole('button', { name: 'Approve account', exact: true }).click();
+    await staffPage.getByText('Account approved.', { exact: true }).waitFor();
+    const reviewed = await (await desktop.request.get(api.origin + '/api/v1/auth/session')).json();
+    assert.equal(reviewed.sessionId, session.sessionId);
+    assert.equal(reviewed.status, 'approved');
     const approvedAlerts = await desktop.request.get(pushUrl, { headers: jsonHeaders });
     const { categories } = await approvedAlerts.json();
     assert.equal(categories.account, true);
-    assert.equal(categories.gameInvites, false);
+    assert.equal(categories.gameInvites, !requireVerification);
 
     await page.goto(origin + '/app/roadmap');
     await page.getByRole('heading', { name: 'What’s Next', exact: true }).waitFor();
@@ -200,7 +230,7 @@ try {
     await nav.getByRole('link', { name: 'Games', exact: true }).click();
     await phone.getByText('Draw and Guess', { exact: true }).waitFor();
     assert.equal(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    console.log('Playwright Chromium verified V2 signup, restricted chat, email verification, approval, roadmap, interest-space voting and leaderboard controls.');
+    console.log('Playwright Chromium verified V2 signup, chat access policy, Admin contact review, roadmap, interest-space voting and leaderboard controls.');
     if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
       await mobile.grantPermissions(['camera', 'microphone'], { origin });
       await phone.goto(origin + '/app/chats/' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);

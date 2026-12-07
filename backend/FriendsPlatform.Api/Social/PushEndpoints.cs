@@ -187,7 +187,8 @@ internal static class PushEndpoints
     private sealed record PushReceipt(Guid Id, string? Receipt);
 }
 
-internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFactory clients, OperationalMetrics metrics, ILogger<PushDelivery> log)
+internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFactory clients, OperationalMetrics metrics,
+    ILogger<PushDelivery> log, FcmAccountPolicy accounts)
 {
     private VapidDetails? Settings
     {
@@ -221,6 +222,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
         if (vapid == null)
             return;
         var now = SocialModule.Now;
+        var allowPending = accounts.AllowPendingAccess;
         var pending = await db.PushQueue.Where(p => p.SentAt == null && p.NextAttemptAt <= now && p.CreatedAt > now.AddHours(-24)
             && p.Attempts < 6).OrderBy(p => p.NextAttemptAt).Take(20).ToArrayAsync(ct);
         if (pending.Length == 0)
@@ -252,8 +254,9 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
             };
             if (allowed)
                 allowed = await identity.Accounts.AsNoTracking().AnyAsync(a => a.Id == job.UserId && a.Mode == "main" &&
-                    (a.Status == "approved" || (job.Category == "support" || job.Category == "account") &&
-                        (a.Status == "pending" || a.Status == "rejected" || a.Status == "reverification")), ct);
+                    (a.Status == "approved" || allowPending && a.Status == "pending" ||
+                     (job.Category == "support" || job.Category == "account") &&
+                     (a.Status == "pending" || a.Status == "rejected" || a.Status == "reverification")), ct);
             if (allowed && job.ConversationId is Guid conversationId)
                 allowed = await AuthorizedForMessagePush(db, job.UserId, conversationId, ct)
                     && await ChatEndpoints.UnreadMessages(db, job.UserId, now).AnyAsync(message => message.ConversationId == conversationId, ct);
@@ -262,7 +265,7 @@ internal sealed class PushDelivery(IConfiguration configuration, IHttpClientFact
                     await PlannerEndpoints.CanReceivePush(community, job.UserId, eventId, job.Category == "plan-remind", now, ct);
             if (allowed && job.Category == "game-invite")
                 allowed = job.GameInvitationId is Guid invitationId &&
-                    await GameInvitationNotices.CanDeliverAsync(games, identity, db, invitationId, job.UserId, now, ct);
+                    await GameInvitationNotices.CanDeliverAsync(games, identity, db, invitationId, job.UserId, now, allowPending, ct);
             if (!allowed)
             {
                 job.SentAt = now;

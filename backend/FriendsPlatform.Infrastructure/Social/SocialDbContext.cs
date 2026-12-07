@@ -376,7 +376,7 @@ public sealed class DeliveryEvent
 public sealed class UserPreference
 {
     public Guid UserId { get; set; }
-    public string Theme { get; set; } = "system";
+    public string Theme { get; set; } = "dark";
     public string TabTitle { get; set; } = "";
     public string TabIcon { get; set; } = "default";
     public bool Compact { get; set; }

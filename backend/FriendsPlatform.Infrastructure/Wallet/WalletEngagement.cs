@@ -34,7 +34,7 @@ public sealed partial class WalletService
         if (operationId == Guid.Empty || !ValidItemId(itemId) || expectedCoins <= 0)
             throw new WalletProblem(400, "Choose an item and a valid price quote.");
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         var wallet = (await LockWallets(owner, owner, ct)).Single();
         var replay = await db.Purchases.AsNoTracking().SingleOrDefaultAsync(p =>
             p.AccountId == owner && p.OperationId == operationId, ct);
@@ -73,7 +73,7 @@ public sealed partial class WalletService
         if (itemId is not null && !ValidItemId(itemId))
             throw new WalletProblem(400, "Choose a valid frame.");
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         await LockWallets(owner, owner, ct);
         var inventory = db.Purchases.Where(p => p.AccountId == owner);
         if (itemId is not null && !await inventory.AnyAsync(row => row.ItemId == itemId, ct))
@@ -107,7 +107,7 @@ public sealed partial class WalletService
         if (operationId == Guid.Empty || challengeId is null || challengeId.Length is < 1 or > 40 || choice < 0)
             throw new WalletProblem(400, "Choose an answer and submit your attempt.");
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
-        await LockApprovedOwners(owner, owner, requireFriendship: false, ct);
+        await LockWalletOwners(owner, owner, requireFriendship: false, ct);
         var wallet = (await LockWallets(owner, owner, ct)).Single();
         var replay = await db.ChallengeAttempts.AsNoTracking().SingleOrDefaultAsync(row =>
             row.AccountId == owner && row.OperationId == operationId, ct);

@@ -14,9 +14,11 @@ public static class WalletEndpoints
         services.AddDbContext<WalletDbContext>(options => WalletDbContext.Configure(options, connection));
         services.AddSingleton(sp => TimeZoneInfo.FindSystemTimeZoneById(
             sp.GetRequiredService<IConfiguration>()["Wallet:RewardTimeZone"] ?? "Asia/Kolkata"));
-        services.AddScoped<WalletService>();
+        services.AddScoped(sp => new WalletService(sp.GetRequiredService<WalletDbContext>(), sp.GetRequiredService<TimeProvider>(),
+            sp.GetRequiredService<TimeZoneInfo>(), sp.GetRequiredService<FcmAccountPolicy>().AllowPendingAccess));
         services.AddScoped(sp => new WalletPayments(sp.GetRequiredService<TimeProvider>(),
-            sp.GetRequiredService<TimeZoneInfo>(), sp.GetRequiredService<IConfiguration>().GetValue("Wallet:ChargeFeatures", true)));
+            sp.GetRequiredService<TimeZoneInfo>(), sp.GetRequiredService<IConfiguration>().GetValue("Wallet:ChargeFeatures", true),
+            sp.GetRequiredService<FcmAccountPolicy>().AllowPendingAccess));
         return services;
     }
 

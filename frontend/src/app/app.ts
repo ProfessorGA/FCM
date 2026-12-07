@@ -31,7 +31,7 @@ export const routes: Routes = [
   { path: 'privacy', component: PublicInfo, data: { kind: 'privacy' } },
   { path: 'help', component: PublicInfo, data: { kind: 'help' } },
   { path: 'admin/login', component: AuthPage, data: { kind: 'admin' } },
-  { path: 'account/status', canActivate: [requireMode('limited')], loadComponent: () => import('./account-status').then(m => m.AccountStatus) },
+  { path: 'account/status', canActivate: [requireMode('limited', 'main')], loadComponent: () => import('./account-status').then(m => m.AccountStatus) },
   { path: 'account/support', canActivate: [requireMode('limited', 'main')], loadComponent: () => import('./support-portal').then(m => m.SupportPortal) },
   {
     path: 'app', canActivate: [requireMode('main')], canActivateChild: [requireMode('main')],
