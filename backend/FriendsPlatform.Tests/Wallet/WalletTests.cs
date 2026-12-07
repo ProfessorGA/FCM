@@ -76,7 +76,10 @@ public sealed class WalletTests
             await using var wallet = new WalletDbContext(options.Options);
             await wallet.Database.MigrateAsync(ct);
             await wallet.Database.MigrateAsync(ct);
-            Assert.Equal(first.Id, (await wallet.Wallets.AsNoTracking().SingleAsync(ct)).AccountId);
+            var provisioned = await wallet.Wallets.AsNoTracking().ToDictionaryAsync(row => row.AccountId, row => row.Balance, ct);
+            Assert.Equal(2, provisioned.Count);
+            Assert.Equal(500, provisioned[first.Id]);
+            Assert.Equal(0, provisioned[second.Id]);
             Assert.Equal(500, await wallet.Entries.SumAsync(x => x.Delta, ct));
             foreach (var status in new[] { "approved", "rejected", "approved" })
                 await identity.Database.ExecuteSqlInterpolatedAsync(
