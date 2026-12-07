@@ -61,6 +61,8 @@ The API authenticates from hashed, database-backed opaque session tokens. Accoun
 3. If you already own a domain and have same-site frontend and API subdomains, you can set `FCM_PUBLIC_API_ORIGIN` and `FCM_PUBLIC_HUB_ORIGIN` to the deployed API origin. Set the allowed Render frontend origin to your exact Vercel custom origin. Test the callback links, session cookies, cross-origin credentials, and direct WebSocket negotiation with your browser before sharing the app.
 4. Check service-worker installation over HTTPS and verify a route refresh under both /app and /admin. Hosted WebSocket upgrade behavior through external rewrites must be verified on your project. Non-WebSocket SignalR transports can reconnect if the proxy closes a long request. [Vercel rewrites](https://vercel.com/docs/routing/rewrites) · [Vercel Hobby terms](https://vercel.com/legal/terms)
 
+The frontend build stamps the shell with a release version and publishes the same version in /fcm-release.json. Serve that file with the no-store header from vercel.json. A browser or installed app on the previous release should offer an update during a foreground check. Hard refresh clears FCM’s service-worker asset files and reloads the current route from the network. [Angular service worker updates](https://angular.dev/ecosystem/service-workers/communications)
+
 ## Registration and Web Push
 
 Keep `Identity__RequireApproval=false` and `Identity__Email__Mode=Disabled` in Render. Registration requires an email address and phone number for Admin review and lets the member sign in immediately. Contact details are encrypted. Admins review them under **Administration → Users**. Rejection, suspension and removal end existing sessions. Removal archives the member so their record can be restored.

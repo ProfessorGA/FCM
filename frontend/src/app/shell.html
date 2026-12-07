@@ -47,6 +47,11 @@
         <div class="workspace-context">{{mode() === 'demo' ? 'Games only' : mode() === 'super' ? 'Elevated session' : 'Administration'}}</div>
       }
       <div class="workspace-top-actions">
+        @if (update.available() || update.needsRepair()) {
+          <button class="button app-update-chip" type="button" (click)="update.open()">
+            {{update.available() ? 'Update app' : 'Refresh app'}}
+          </button>
+        }
         <button class="button button-quiet session-button" type="button" aria-label="Session duration" [attr.aria-expanded]="extendOpen()" (click)="extendOpen.set(!extendOpen())">
           <lucide-icon [img]="icons.LockKeyhole" [size]="15" /> <span>{{remaining()}}</span>
         </button>
@@ -87,6 +92,7 @@
           @if (mode() === 'super') {
             <button type="button" [disabled]="busy()" (click)="exitElevation()"><lucide-icon [img]="icons.LockKeyhole" [size]="17" /> Exit elevation</button>
           }
+          <button type="button" (click)="accountMenu.set(false); update.open()">Refresh app</button>
           <button type="button" [disabled]="busy()" (click)="logout()"><lucide-icon [img]="icons.DoorOpen" [size]="17" /> Sign out</button>
         </div>
       }

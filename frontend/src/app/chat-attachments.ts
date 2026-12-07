@@ -28,7 +28,7 @@ export class ChatAttachments {
   }
 
   commit(lease: AttachmentLease, data: Blob) {
-    return lease.committed ? Promise.resolve() : this.api.put(lease.path + '/' + lease.id, data);
+    return lease.committed ? Promise.resolve() : this.api.upload(lease.path + '/' + lease.id, data);
   }
 
   cancel(lease: AttachmentLease) {

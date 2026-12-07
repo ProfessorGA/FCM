@@ -1,0 +1,62 @@
+.attachment-dialog {
+  width: min(100% - 24px, 34rem);
+  max-height: calc(var(--attachment-visible-height, 100dvh) - 24px);
+  overflow: hidden;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.attachment-dialog::backdrop { background: rgb(9 7 18 / 64%); }
+
+.attachment-sheet {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: inherit;
+}
+
+.attachment-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.attachment-header h2 { margin: 0; font-size: 1.1rem; }
+.attachment-body { overflow: auto; overscroll-behavior: contain; min-height: 0; padding: 14px 16px; }
+.attachment-body > :is(img, video) {
+  display: block;
+  width: 100%;
+  max-height: min(16rem, calc(var(--attachment-visible-height, 100dvh) * .35));
+  object-fit: contain;
+  border-radius: 10px;
+}
+.attachment-body audio { width: 100%; }
+.attachment-body .row { flex-wrap: wrap; }
+.attachment-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.attachment-actions {
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 10px 16px;
+}
+
+@media (max-width: 740px) {
+  .attachment-dialog {
+    position: fixed;
+    inset: auto 0 var(--attachment-bottom-offset, 0px);
+    margin: 0 auto;
+    width: min(100%, 34rem);
+    max-width: 100%;
+    max-height: calc(var(--attachment-visible-height, 100dvh) - 8px);
+    border-radius: 16px 16px 0 0;
+  }
+  .attachment-actions { padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .attachment-actions .button { min-height: 44px; }
+}

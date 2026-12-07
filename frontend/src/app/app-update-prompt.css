@@ -1,0 +1,12 @@
+.update-prompt {
+  width: min(28rem, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  color: var(--text);
+}
+.update-prompt:not([open]) { display: none; }
+.update-prompt::backdrop { background: rgb(9 7 18 / 62%); }
+.update-prompt h2 { margin: 0; }
+.update-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 370px) {
+  .update-actions .button-primary { width: 100%; }
+}

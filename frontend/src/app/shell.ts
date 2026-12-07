@@ -14,6 +14,7 @@ import { LocationPreference } from './location-preference';
 import { AvatarFrame, WalletCosmetics } from './wallet-cosmetics';
 import { WalletBalance } from './wallet-balance';
 import { ChatPreload } from './chat-preload';
+import { AppUpdate } from './app-update';
 
 const mainNavigation = [
   { label: 'Overview', path: '/app', icon: LayoutGrid, exact: true },
@@ -71,6 +72,7 @@ function adminNav(mode: Mode) {
   templateUrl: './shell.html',
 })
 export class Shell {
+  readonly update = inject(AppUpdate);
   private readonly pwa = inject(Pwa);
   private readonly router = inject(Router);
   private readonly api = inject(Api);

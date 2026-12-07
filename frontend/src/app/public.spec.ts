@@ -85,7 +85,8 @@ describe('public authentication', () => {
       expect(factorPattern.test('A-_'.repeat(14) + 'Z')).toBe(true);
       expect(factorPattern.test('12345')).toBe(false);
     }
-    expect(root.querySelector('a[href="/resend-verification"]')).not.toBeNull();
+    expect(root.querySelector('a[href="/resend-verification"]')).toBeNull();
+    expect(root.querySelector<HTMLInputElement>('input[name=shareLocation]')!.checked).toBe(true);
   });
 
   it('uses the resend endpoint and keeps the response generic', async () => {

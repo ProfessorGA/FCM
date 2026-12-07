@@ -4,13 +4,15 @@ import { requireMode } from './core';
 import { AuthPage, Landing, PublicInfo } from './public';
 import { Pwa } from './pwa';
 import { Analytics } from './analytics';
+import { AppUpdatePrompt } from './app-update-prompt';
 
 @Component({
   selector: 'fcm-root',
-  imports: [RouterOutlet],
+  imports: [RouterOutlet, AppUpdatePrompt],
   template: `
     <a class="skip-link" href="#main-content">Skip to content</a>
     <router-outlet />
+    <fcm-app-update-prompt />
   `,
 })
 export class App {

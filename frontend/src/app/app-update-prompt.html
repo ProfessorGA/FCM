@@ -1,0 +1,15 @@
+<dialog #prompt class="update-prompt card stack" aria-labelledby="app-update-heading" aria-describedby="app-update-description"
+  (cancel)="later($event)">
+  <h2 id="app-update-heading">{{update.available() ? 'An FCM update is ready' : 'Refresh FCM'}}</h2>
+  <p id="app-update-description">{{update.available() ? 'Refresh to use the latest version. Finish any unsent work first.'
+    : 'Reload this page from FCM. Finish any unsent work first.'}}</p>
+  <p class="muted">Hard refresh clears FCM’s cached app files and downloads the page again.</p>
+  @if (update.problem()) { <p class="notice error" role="alert">{{update.problem()}}</p> }
+  <div class="update-actions">
+    <button type="button" class="button button-primary" [disabled]="update.busy()" (click)="update.refresh(false)">
+      {{update.busy() ? 'Refreshing…' : 'Refresh now'}}
+    </button>
+    <button type="button" class="button" [disabled]="update.busy()" (click)="update.refresh(true)">Hard refresh</button>
+    <button type="button" class="button button-quiet" [disabled]="update.busy()" (click)="later()" autofocus>Later</button>
+  </div>
+</dialog>

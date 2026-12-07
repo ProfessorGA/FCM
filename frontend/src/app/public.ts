@@ -8,21 +8,27 @@ import { ADMIN_PASSWORD_CHANGED, Api, errorMessage, homeFor, Session, SessionSto
 import { Analytics } from './analytics';
 import { getPasskey, passkeyError, passkeysSupported } from './webauthn';
 import { isInstalledApp } from './installed-app';
+import { AppUpdate } from './app-update';
 
 @Component({
   selector: 'fcm-public-header',
   imports: [RouterLink],
   template: `
-    <header class="public-header wrap">
+    <header class="public-header wrap" [class.update-pending]="update.available() || update.needsRepair()">
       <a class="brand" routerLink="/" aria-label="FCM home"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span> FCM</a>
       <nav aria-label="Public navigation">
         <a class="public-nav-link" routerLink="/help">Help</a>
+        @if (update.available() || update.needsRepair()) {
+          <button class="button app-update-chip" type="button" (click)="update.open()">
+            {{update.available() ? 'Update app' : 'Refresh app'}}
+          </button>
+        }
         <a class="button button-quiet" routerLink="/login">Sign in</a>
       </nav>
     </header>
   `,
 })
-export class PublicHeader {}
+export class PublicHeader { readonly update = inject(AppUpdate); }
 
 @Component({
   selector: 'fcm-landing',
@@ -285,6 +291,7 @@ export class AuthPage {
           <section><h2>Access your account</h2><p>Use password recovery if you need help signing in.</p><a routerLink="/forgot-password">Recover your account</a></section>
           <section><h2>Join a game</h2><p>Open Games after signing in and enter the room code your friend shared. The same link works with either eligible credential.</p></section>
           <section><h2>When the server wakes up</h2><p>Sign-in and chat can take longer after the service has been idle. Keep the page open while it connects and retry any failed messages using their existing draft in the conversation.</p></section>
+          <section><h2>Refresh FCM</h2><button class="button" type="button" (click)="update.open()">Refresh app</button></section>
           <a class="button" routerLink="/app/help">Open support</a>
         }
         @default {
@@ -296,6 +303,7 @@ export class AuthPage {
   `,
 })
 export class PublicInfo {
+  readonly update = inject(AppUpdate);
   private readonly route = inject(ActivatedRoute);
   readonly kind = computed(() => this.route.snapshot.data['kind']);
   readonly session = inject(SessionStore);

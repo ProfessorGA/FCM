@@ -1,16 +1,20 @@
 @if (capabilities()?.enabled) {
-  <div class="chat-attachments">
-    @if (!open()) {
-      <button type="button" class="button button-quiet" (click)="open.set(true)">Add attachment</button>
-    } @else {
-      <div class="stack-tight">
+  <button type="button" class="button button-quiet" aria-haspopup="dialog" (click)="openPicker()">Add attachment</button>
+  <dialog #picker class="attachment-dialog" aria-labelledby="attachment-heading" (cancel)="cancelPicker($event)">
+    <div class="attachment-sheet">
+      <header class="attachment-header">
+        <h2 id="attachment-heading">Chat attachment</h2>
+        <button type="button" class="button button-quiet" [disabled]="busy()" (click)="closePicker()">Close</button>
+      </header>
+      <div class="attachment-body stack-tight">
         @if (problem()) { <p class="notice error" role="alert">{{problem()}}</p> }
         @if (recording(); as kind) {
           @if (kind === 'video') { <video #cameraPreview autoplay muted playsinline aria-label="Camera preview"></video> }
           @if (kind === 'audio' && waveform().length) {
             <div class="audio-waveform" aria-hidden="true">@for (level of waveform(); track $index) { <i [style.height.%]="level"></i> }</div>
           }
-          <div class="row"><span>{{paused() ? 'Paused' : 'Recording'}} {{elapsed()}} s</span>
+          <div class="row">
+            <span>{{paused() ? 'Paused' : 'Recording'}} {{elapsed()}} s</span>
             @if (kind === 'audio') { <button type="button" class="button" (click)="togglePause()">{{paused() ? 'Resume' : 'Pause'}}</button> }
             <button type="button" class="button" (click)="stop()">Stop recording</button>
           </div>
@@ -22,27 +26,20 @@
           }
           <label>Caption <input type="text" maxlength="4000" [(ngModel)]="caption" [disabled]="busy()"></label>
           <p class="line-meta">Attachment available for up to {{capabilities()?.retentionHours}} hours.</p>
-          <div class="row">
-            <button type="button" class="button button-primary" [disabled]="busy()" (click)="send()">
-              {{busy() ? 'Sending…' : 'Send for ' + attachment.coins + ' coins'}}
-            </button>
-            <button type="button" class="button" [disabled]="busy()" (click)="reset()">Discard</button>
-          </div>
         } @else {
-          <div class="row">
-            <input #photoInput class="sr-only" type="file" aria-label="Choose a photo to attach" accept="image/*" (change)="photo(photoInput)">
+          <div class="attachment-options">
+            <input #photoInput class="sr-only" type="file" aria-label="Choose a photo to attach" tabindex="-1" accept="image/*" (change)="photo(photoInput)">
             <button type="button" class="button" [disabled]="busy()" (click)="photoInput.click()">Photo</button>
-            <input #photoCamera class="sr-only" type="file" aria-label="Take a photo to attach" accept="image/*" capture="environment" (change)="photo(photoCamera)">
+            <input #photoCamera class="sr-only" type="file" aria-label="Take a photo to attach" tabindex="-1" accept="image/*" capture="environment" (change)="photo(photoCamera)">
             <button type="button" class="button" [disabled]="busy()" (click)="photoCamera.click()">Take photo</button>
-            <input #audioFile class="sr-only" type="file" aria-label="Choose an audio file" accept="audio/*" (change)="mediaFile(audioFile, 'audio')">
+            <input #audioFile class="sr-only" type="file" aria-label="Choose an audio file" tabindex="-1" accept="audio/*" (change)="mediaFile(audioFile, 'audio')">
             <button type="button" class="button" [disabled]="busy()" (click)="audioFile.click()">Audio file</button>
-            <input #videoFile class="sr-only" type="file" aria-label="Choose a video file" accept="video/*" (change)="mediaFile(videoFile, 'video')">
+            <input #videoFile class="sr-only" type="file" aria-label="Choose a video file" tabindex="-1" accept="video/*" (change)="mediaFile(videoFile, 'video')">
             <button type="button" class="button" [disabled]="busy()" (click)="videoFile.click()">Video file</button>
             @if (canRecord) {
               <button type="button" class="button" [disabled]="busy()" (click)="start('audio')">Record voice</button>
               <button type="button" class="button" [disabled]="busy()" (click)="start('video')">Record video</button>
             }
-            <button type="button" class="button button-quiet" [disabled]="busy()" (click)="reset(); open.set(false)">Close</button>
           </div>
           @if (canRecord) {
             <label>Camera <select [disabled]="busy()" [(ngModel)]="facing"><option value="user">Front</option><option value="environment">Rear</option></select></label>
@@ -50,6 +47,14 @@
           @if (busy()) { <p class="line-meta" role="status">Preparing attachment…</p> }
         }
       </div>
-    }
-  </div>
+      @if (draft(); as attachment) {
+        <footer class="attachment-actions">
+          <button type="button" class="button button-primary" [disabled]="busy()" (click)="send()">
+            {{busy() ? 'Sending…' : 'Send for ' + attachment.coins + ' coins'}}
+          </button>
+          <button type="button" class="button" [disabled]="busy()" (click)="reset()">Discard</button>
+        </footer>
+      }
+    </div>
+  </dialog>
 }

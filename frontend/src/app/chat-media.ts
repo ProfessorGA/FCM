@@ -10,6 +10,7 @@ interface Draft { kind: MediaKind; data: Blob; url: string; id: string; version:
   selector: 'fcm-chat-media',
   imports: [FormsModule],
   templateUrl: './chat-media.html',
+  styleUrl: './chat-media.css',
 })
 export class ChatMedia {
   private readonly attachments = inject(ChatAttachments);
@@ -18,13 +19,13 @@ export class ChatMedia {
   readonly capabilities = signal<{ enabled: boolean; retentionHours: number } | null>(null);
   readonly draft = signal<Draft | null>(null);
   readonly busy = signal(false);
-  readonly open = signal(false);
   readonly problem = signal('');
   readonly recording = signal<Exclude<MediaKind, 'photo'> | null>(null);
   readonly elapsed = signal(0);
   readonly paused = signal(false);
   readonly waveform = signal<number[]>([]);
   readonly camera = viewChild<ElementRef<HTMLVideoElement>>('cameraPreview');
+  private readonly picker = viewChild<ElementRef<HTMLDialogElement>>('picker');
   readonly canRecord = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
   caption = '';
   facing: 'user' | 'environment' = 'user';
@@ -47,13 +48,50 @@ export class ChatMedia {
     });
     effect(() => {
       this.conversation();
-      untracked(() => {
-        this.reset();
-        this.open.set(false);
-      });
+      untracked(() => this.closeActivePicker());
     });
-    inject(DestroyRef).onDestroy(() => this.reset());
+    const viewport = window.visualViewport;
+    viewport?.addEventListener('resize', this.positionPicker);
+    viewport?.addEventListener('scroll', this.positionPicker);
+    window.addEventListener('resize', this.positionPicker);
+    inject(DestroyRef).onDestroy(() => {
+      viewport?.removeEventListener('resize', this.positionPicker);
+      viewport?.removeEventListener('scroll', this.positionPicker);
+      window.removeEventListener('resize', this.positionPicker);
+      this.reset();
+    });
   }
+
+  openPicker() {
+    const picker = this.picker()?.nativeElement;
+    if (!picker || picker.open) return;
+    picker.showModal();
+    this.positionPicker();
+  }
+
+  closePicker() {
+    if (!this.busy()) this.closeActivePicker();
+  }
+
+  cancelPicker(event: Event) {
+    event.preventDefault();
+    this.closePicker();
+  }
+
+  private closeActivePicker() {
+    this.picker()?.nativeElement.close();
+    this.reset();
+  }
+
+  private readonly positionPicker = () => {
+    const picker = this.picker()?.nativeElement;
+    if (!picker?.open) return;
+    const viewport = window.visualViewport;
+    const visibleHeight = viewport?.height ?? window.innerHeight;
+    const obscured = Math.max(0, window.innerHeight - visibleHeight - (viewport?.offsetTop ?? 0));
+    picker.style.setProperty('--attachment-visible-height', visibleHeight + 'px');
+    picker.style.setProperty('--attachment-bottom-offset', obscured + 'px');
+  };
 
   async photo(input: HTMLInputElement) {
     const file = input.files?.[0];
@@ -79,7 +117,7 @@ export class ChatMedia {
     input.value = '';
     if (!file || this.busy()) return;
     if (!file.size || file.size > mediaLimits[kind]) {
-      this.problem.set('Choose an ' + kind + ' file up to ' + mediaLimits[kind] / 1_000_000 + ' MB.');
+      this.problem.set('Choose a file up to ' + mediaLimits[kind] / 1_000_000 + ' MB.');
       return;
     }
     const generation = this.generation;
@@ -209,8 +247,7 @@ export class ChatMedia {
       await this.attachments.commit(upload, draft.data);
       if (generation !== this.generation) return;
       this.reservation = undefined;
-      this.reset();
-      this.open.set(false);
+      this.closeActivePicker();
       this.sent.emit();
     } catch (error) {
       if (generation !== this.generation) return;

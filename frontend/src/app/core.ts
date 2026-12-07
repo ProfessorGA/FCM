@@ -51,6 +51,7 @@ export class Api {
   get<T>(path: string) { return this.request<T>('GET', path); }
   post<T>(path: string, body: unknown = {}) { return this.request<T>('POST', path, body); }
   put<T>(path: string, body: unknown) { return this.request<T>('PUT', path, body); }
+  upload<T>(path: string, body: Blob) { return this.request<T>('PUT', path, body, 120_000); }
   patch<T>(path: string, body: unknown) { return this.request<T>('PATCH', path, body); }
   delete<T>(path: string) { return this.request<T>('DELETE', path); }
 
@@ -60,11 +61,11 @@ export class Api {
     }).pipe(timeout(35000)));
   }
 
-  private request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private request<T>(method: string, path: string, body?: unknown, timeoutMs = 35_000): Promise<T> {
     return firstValueFrom(this.http.request<T>(method, this.origin + '/api/v1' + path, {
       body,
       withCredentials: true,
-    }).pipe(timeout(35000)));
+    }).pipe(timeout(timeoutMs)));
   }
 }
 

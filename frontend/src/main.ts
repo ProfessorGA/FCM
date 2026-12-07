@@ -7,6 +7,12 @@ import { App, routes } from './app/app';
 import { RUNTIME_CONFIG, RuntimeConfig } from './app/core';
 
 async function start() {
+  const currentUrl = new URL(window.location.href);
+  if (currentUrl.searchParams.has('fcm-refresh')) {
+    currentUrl.searchParams.delete('fcm-refresh');
+    currentUrl.searchParams.delete('ngsw-bypass');
+    history.replaceState(history.state, '', currentUrl);
+  }
   const config: RuntimeConfig = { apiOrigin: '', hubOrigin: '' };
   try {
     const response = await fetch('/runtime-config.json', { signal: AbortSignal.timeout(4000) });

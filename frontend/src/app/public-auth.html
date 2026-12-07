@@ -99,9 +99,6 @@
         @if (kind === 'login') { <a routerLink="/forgot-password">Forgot password?</a><a routerLink="/register">Create account</a> }
         @else if (kind === 'admin') { <a routerLink="/login">User sign in</a> }
         @else if (!success()) { <a routerLink="/login">Back to sign in</a> }
-        @if (kind === 'login' || kind === 'verify') {
-          <a routerLink="/resend-verification">Resend verification link</a>
-        }
       </div>
     }
   </div>

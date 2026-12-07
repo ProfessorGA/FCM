@@ -221,6 +221,7 @@
   .search-button:hover { background: var(--surface); color: var(--text); }
   .workspace-context { color: var(--muted); font-weight: 680; font-size: .91rem; }
   .workspace-top-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+  .app-update-chip { border-color: var(--primary); color: var(--primary); white-space: nowrap; }
   .wallet-badge { gap: 5px; padding-inline: 9px; color: var(--primary); font-variant-numeric: tabular-nums; }
   .wallet-badge span { white-space: nowrap; }
   .notification-link { position: relative; }
@@ -404,6 +405,10 @@
     .public-header nav { gap: 9px; }
     .public-nav-link { font-size: .82rem; }
     .public-header .button { min-height: 38px; padding-inline: 11px; }
+    .public-header.update-pending { height: auto; min-height: 66px; padding-block: 6px; gap: 6px; flex-wrap: wrap; }
+    .public-header.update-pending nav { margin-inline-start: auto; flex-wrap: wrap; justify-content: flex-end; }
+    .workspace-top { flex-wrap: wrap; }
+    .workspace-top-actions { flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
     .public-footer { gap: 13px; }
     .public-footer a:not(.brand) { font-size: .83rem; }
     .grid-two, .grid-three { grid-template-columns: 1fr; }
@@ -421,18 +426,15 @@
     *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   }
 }
-.chat-attachments img, .chat-attachments video, .chat-attachment-content img, .chat-attachment-content video {
+.chat-attachment-content img, .chat-attachment-content video {
   display: block;
   width: auto;
   max-width: min(100%, 440px);
   max-height: min(44vh, 420px);
   border-radius: 10px;
 }
-.chat-attachments audio, .chat-attachment-content audio {
+.chat-attachment-content audio {
   max-width: 100%;
-}
-.chat-attachments .row {
-  flex-wrap: wrap;
 }
 .audio-waveform {
   display: flex;

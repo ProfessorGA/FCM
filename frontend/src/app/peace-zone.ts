@@ -1,17 +1,54 @@
-import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, ElementRef, computed, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { DomSanitizer } from '@angular/platform-browser';
 import { SessionStore } from './core';
 
 type LocalNotes = { note: string; goal: string; mood: string };
 const blankNotes: LocalNotes = { note: '', goal: '', mood: '' };
 const phases = ['Breathe in', 'Hold gently', 'Breathe out'];
+const focusTracks = [
+  { name: 'Quiet Keys', source: '/music/quiet-keys.mp3' },
+  { name: 'Cloud Drift', source: '/music/cloud-drift.mp3' },
+];
 
 @Component({
   selector: 'fcm-peace-zone',
   imports: [FormsModule],
   template: `
-    <header class="page-head"><h1>Peace Zone</h1><p>Take a breath, start a focus session, or write privately.</p></header>
+    <header class="page-head"><h1>Peace Zone</h1><p>Listen while you work, take a breath, or write privately.</p></header>
     <div class="grid-two">
+      <section class="card stack span-2" aria-labelledby="peace-music">
+        <h2 id="peace-music">Focus music</h2>
+        <div class="focus-player">
+          <div class="stack-tight">
+            <label>Track
+              <select aria-label="Focus track" [ngModel]="selectedTrack()" (ngModelChange)="changeTrack($event)">
+                @for (track of tracks; track track.source; let index = $index) { <option [ngValue]="index">{{track.name}}</option> }
+              </select>
+            </label>
+            <audio #focusAudio controls preload="none" [src]="tracks[selectedTrack()].source" [loop]="loopTrack()"
+              aria-label="Focus music player" (play)="startFocusMusic()" (error)="musicUnavailable()"></audio>
+            <label class="check-label">
+              <input type="checkbox" [ngModel]="loopTrack()" (ngModelChange)="loopTrack.set($event)"><span>Loop track</span>
+            </label>
+            @if (musicProblem()) { <p class="notice" role="status">{{musicProblem()}}</p> }
+          </div>
+          <div class="stack-tight">
+            <h3>Live radio</h3>
+            <div class="row">
+              <button type="button" class="button" [attr.aria-expanded]="radioOpen()" (click)="toggleRadio()">
+                {{radioOpen() ? 'Close live player' : 'Show YouTube player'}}
+              </button>
+              <a target="_blank" rel="noopener noreferrer" class="text-button" href="https://www.youtube.com/@LofiGirl/live"
+                (click)="stopFocusAudio()">Open Lofi Girl on YouTube</a>
+            </div>
+          </div>
+        </div>
+        @if (radioOpen()) {
+          <iframe class="live-radio" title="Lofi Girl live radio on YouTube" [src]="liveRadio"
+            referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+        }
+      </section>
       <section class="card stack" aria-labelledby="peace-breathe">
         <h2 id="peace-breathe">Guided breathing</h2>
         <div class="breath-display">
@@ -62,12 +99,18 @@ const phases = ['Breathe in', 'Hold gently', 'Breathe out'];
     .breath-circle { width: 104px; height: 104px; border-radius: 50%; background: var(--surface); box-shadow: 0 0 0 2px var(--accent); }
     .breathing { animation: breathe 12s ease-in-out infinite; }
     .peace-clock { font-variant-numeric: tabular-nums; font-size: clamp(2.8rem, 10vw, 4.75rem); line-height: 1.15; }
+    .focus-player { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+    .focus-player audio { width: 100%; }
+    .focus-player .row { flex-wrap: wrap; }
+    .live-radio { display: block; width: min(100%, 640px); aspect-ratio: 16 / 9; min-height: 210px; border: 0; border-radius: 10px; }
+    @media (max-width: 600px) { .focus-player { grid-template-columns: 1fr; gap: 14px; } }
     @keyframes breathe { 0%, 100% { transform: scale(.85); } 33%, 50% { transform: scale(1.2); } }
     @media (prefers-reduced-motion: reduce) { .breathing { animation: none; } }
   `,
 })
 export class PeaceZone {
   private readonly store = inject(SessionStore);
+  private readonly focusAudio = viewChild<ElementRef<HTMLAudioElement>>('focusAudio');
   private readonly key = 'fcm:peace:' + (this.store.current()?.ownerId ?? '');
   private breathStart = 0;
   private audio?: AudioContext;
@@ -79,6 +122,13 @@ export class PeaceZone {
   readonly breathPhase = signal(phases[0]);
   readonly soundOn = signal(false);
   readonly soundProblem = signal('');
+  readonly tracks = focusTracks;
+  readonly selectedTrack = signal(0);
+  readonly loopTrack = signal(true);
+  readonly musicProblem = signal('');
+  readonly radioOpen = signal(false);
+  readonly liveRadio = inject(DomSanitizer)
+    .bypassSecurityTrustResourceUrl('https://www.youtube-nocookie.com/embed/jfKfPfyJRdk');
   readonly notice = signal('');
   readonly prompt = signal(0);
   readonly prompts = [
@@ -94,7 +144,7 @@ export class PeaceZone {
     const tick = setInterval(() => this.tick(), 250);
     inject(DestroyRef).onDestroy(() => {
       clearInterval(tick);
-      void this.audio?.close().catch(() => undefined);
+      void this.stopAmbient();
     });
   }
 
@@ -135,32 +185,68 @@ export class PeaceZone {
     this.finished.set(false);
   }
 
+  changeTrack(index: number) {
+    this.musicProblem.set('');
+    this.selectedTrack.set(index);
+  }
+
+  startFocusMusic() {
+    this.musicProblem.set('');
+    this.radioOpen.set(false);
+    void this.stopAmbient();
+  }
+
+  musicUnavailable() {
+    this.musicProblem.set('This track could not be loaded. Select another track or try again when you’re online.');
+  }
+
+  stopFocusAudio() {
+    this.focusAudio()?.nativeElement.pause();
+    this.radioOpen.set(false);
+    void this.stopAmbient();
+  }
+
+  toggleRadio() {
+    if (this.radioOpen()) this.radioOpen.set(false);
+    else {
+      this.stopFocusAudio();
+      this.radioOpen.set(true);
+    }
+  }
+
+  private async stopAmbient() {
+    const current = this.audio;
+    this.audio = undefined;
+    this.soundOn.set(false);
+    await current?.close().catch(() => undefined);
+  }
+
   async toggleSound() {
     this.soundProblem.set('');
     if (this.audio) {
-      await this.audio.close().catch(() => undefined);
-      this.audio = undefined;
-      this.soundOn.set(false);
+      await this.stopAmbient();
       return;
     }
+    this.focusAudio()?.nativeElement.pause();
+    this.radioOpen.set(false);
     try {
-      this.audio = new AudioContext();
-      const { sampleRate } = this.audio;
-      const buffer = this.audio.createBuffer(1, sampleRate * 3, sampleRate);
+      const audio = this.audio = new AudioContext();
+      const { sampleRate } = audio;
+      const buffer = audio.createBuffer(1, sampleRate * 3, sampleRate);
       const data = buffer.getChannelData(0);
       for (let index = 0; index < data.length; index++) data[index] = Math.random() * 2 - 1;
-      const source = this.audio.createBufferSource();
-      const filter = this.audio.createBiquadFilter();
-      const gain = this.audio.createGain();
+      const source = audio.createBufferSource();
+      const filter = audio.createBiquadFilter();
+      const gain = audio.createGain();
       filter.type = 'lowpass';
       filter.frequency.value = 350;
       gain.gain.value = .15;
       source.buffer = buffer;
       source.loop = true;
-      source.connect(filter).connect(gain).connect(this.audio.destination);
+      source.connect(filter).connect(gain).connect(audio.destination);
       source.start();
-      await this.audio.resume();
-      this.soundOn.set(true);
+      await audio.resume();
+      if (this.audio === audio) this.soundOn.set(true);
     } catch {
       await this.audio?.close().catch(() => undefined);
       this.audio = undefined;

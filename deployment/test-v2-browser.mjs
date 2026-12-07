@@ -18,7 +18,7 @@ const origin = 'http://localhost:4297';
 const { chromium } = await import(fixture.FCM_PLAYWRIGHT_MODULE
   ? pathToFileURL(resolve(fixture.FCM_PLAYWRIGHT_MODULE)).href : 'playwright');
 const mime = { '.html': 'text/html', '.js': 'application/javascript', '.css': 'text/css', '.json': 'application/json',
-  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml' };
+  '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg' };
 
 const server = createServer(async (request, response) => {
   const path = new URL(request.url, origin).pathname;
@@ -305,15 +305,17 @@ try {
     console.log('Playwright Chromium verified V2 signup, chat access policy, Admin contact review, roadmap, interest-space voting and leaderboard controls.');
     if (fixture.FCM_BROWSER_TEST_MEDIA === 'true') {
       await mobile.grantPermissions(['camera', 'microphone'], { origin });
+      await phone.setViewportSize({ width: 320, height: 480 });
       await phone.goto(origin + '/app/chats/' + fixture.FCM_BROWSER_LEGACY_CONVERSATION);
       const thread = phone.getByRole('region', { name: 'Open conversation' });
       await phone.getByRole('button', { name: 'Add attachment', exact: true }).click();
       const image = await phone.evaluate(async () => {
         const canvas = document.createElement('canvas');
-        canvas.width = canvas.height = 24;
+        canvas.width = 48;
+        canvas.height = 192;
         const context = canvas.getContext('2d');
         context.fillStyle = 'yellow';
-        context.fillRect(0, 0, 24, 24);
+        context.fillRect(0, 0, canvas.width, canvas.height);
         const blob = await new Promise(done => canvas.toBlob(done, 'image/png'));
         return [...new Uint8Array(await blob.arrayBuffer())];
       });
@@ -321,7 +323,23 @@ try {
         name: 'test.png', mimeType: 'image/png', buffer: Buffer.from(image),
       });
       await phone.getByLabel('Caption', { exact: true }).fill('An isolated browser photo');
-      await phone.getByRole('button', { name: 'Send for 10 coins' }).click();
+      const send = phone.getByRole('dialog', { name: 'Chat attachment' }).getByRole('button', { name: 'Send for 10 coins' });
+      await send.waitFor();
+      await phone.evaluate(() => {
+        Object.defineProperty(window.visualViewport, 'height', { value: 265, configurable: true });
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      });
+      assert.ok(await send.evaluate(button => {
+        const area = button.getBoundingClientRect();
+        const viewport = window.visualViewport;
+        const hit = document.elementFromPoint(area.left + area.width / 2, area.top + area.height / 2);
+        return area.top >= viewport.offsetTop && area.bottom <= viewport.offsetTop + viewport.height + 1 && button.contains(hit);
+      }), 'The attachment send action must stay inside the keyboard-sized visual viewport');
+      await send.click();
+      await phone.evaluate(() => {
+        delete window.visualViewport.height;
+        window.visualViewport.dispatchEvent(new Event('resize'));
+      });
       await thread.getByText('An isolated browser photo', { exact: true }).waitFor();
       await phone.getByRole('button', { name: 'Add attachment', exact: true }).click();
       await phone.getByRole('button', { name: 'Record voice', exact: true }).click();
@@ -345,8 +363,26 @@ try {
       const published = phone.getByRole('article').filter({ hasText: 'An isolated browser Explore photo' });
       await published.getByRole('img', { name: 'Photo shared in Explore', exact: true }).waitFor();
       await phone.waitForFunction(() => [...document.images].some(image => image.alt === 'Photo shared in Explore' && image.naturalWidth > 0));
-      console.log('Playwright Chromium verified chat and Explore photos plus voice recording with a simulated capture device.');
+      await phone.setViewportSize({ width: 390, height: 844 });
+      console.log('Playwright Chromium verified mobile attachment Send with a simulated keyboard, chat and Explore photos, and voice capture.');
     }
+    await phone.goto(origin + '/app/peace');
+    await phone.getByRole('heading', { name: 'Focus music', exact: true }).waitFor();
+    await phone.getByLabel('Focus track', { exact: true }).selectOption({ label: 'Cloud Drift' });
+    const music = phone.locator('audio[aria-label="Focus music player"]');
+    await music.evaluate(audio => { audio.muted = true; return audio.play(); });
+    await phone.waitForFunction(() => {
+      const audio = document.querySelector('audio[aria-label="Focus music player"]');
+      return !!audio && audio.currentTime > 0 && audio.currentSrc.endsWith('/music/cloud-drift.mp3');
+    });
+    await phone.route('https://www.youtube-nocookie.com/embed/**', route => route.fulfill({ body: 'Test radio player' }));
+    assert.equal(await phone.locator('iframe[title="Lofi Girl live radio on YouTube"]').count(), 0);
+    await phone.getByRole('button', { name: 'Show YouTube player' }).click();
+    await phone.getByTitle('Lofi Girl live radio on YouTube').waitFor();
+    assert.ok(await music.evaluate(audio => audio.paused));
+    await phone.getByRole('button', { name: 'Close live player' }).click();
+    await phone.getByTitle('Lofi Girl live radio on YouTube').waitFor({ state: 'detached' });
+    console.log('Playwright Chromium verified Peace Zone music playback and the optional live player controls.');
     await phone.goto(origin + '/app/studio');
     await phone.getByLabel('Board name', { exact: true }).fill('A shared browser drawing');
     await phone.getByLabel('Invite a friend', { exact: true }).selectOption({ index: 1 });

@@ -18,6 +18,7 @@
 *.dump.gpg
 *.log
 .local/
+frontend/public/fcm-release.json
 TestResults/
 
 __pycache__/
